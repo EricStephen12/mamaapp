@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Animated,
   Easing,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -72,6 +73,7 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
   onClaimReward,
 }) => {
   const achievement = getCookAchievement(mealsCookedCount);
+  const activeStreak = preferencesStore.getActiveCookStreak();
   const xpAmount =
     typeof xpAwarded === 'number'
       ? xpAwarded
@@ -79,6 +81,15 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
         ? 100
         : 50;
   const modalBottomInset = useModalBottomInset(22);
+
+  const handleShareWin = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const streakPart = activeStreak >= 2 ? ` (${activeStreak}-day streak!)` : '';
+    const msg = `🍲 Just cooked ${dishTitle} at home and saved ${savedVsTakeoutFormatted} vs delivery${streakPart} — picked in 10 seconds with Mama Dish.`;
+    try {
+      await Share.share({ message: msg });
+    } catch {}
+  };
 
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const cardScale = useRef(new Animated.Value(0.88)).current;
@@ -149,7 +160,9 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
             <SteamWisps triggerKey={dishTitle} style={styles.stageSteam} />
 
             <View style={styles.badgePill}>
-              <Text style={styles.badgePillText}>{achievement.badge}</Text>
+              <Text style={styles.badgePillText}>
+                {activeStreak >= 2 ? `🔥 ${activeStreak}-DAY STREAK` : achievement.badge}
+              </Text>
             </View>
 
             <Animated.View
@@ -206,6 +219,15 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
           >
             <Text style={styles.claimBtnText}>Continue</Text>
             <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.shareWinBtn}
+            onPress={handleShareWin}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="share-outline" size={15} color={colors.primary} />
+            <Text style={styles.shareWinText}>Share my win</Text>
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -348,5 +370,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: '#FFFFFF',
+  },
+  shareWinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
+  shareWinText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.primary,
   },
 });

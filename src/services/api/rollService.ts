@@ -41,13 +41,13 @@ export function getCurrentTimeOfDay(): 'morning' | 'lunch' | 'dinner' | 'late_ni
 export function getTimeOfDayHeading(timeOfDay: 'morning' | 'lunch' | 'dinner' | 'late_night'): string {
   switch (timeOfDay) {
     case 'morning':
-      return 'Morning Plate';
+      return 'Breakfast';
     case 'lunch':
-      return 'Midday Fuel';
+      return 'Lunch';
     case 'dinner':
-      return 'Evening Meal';
+      return 'Dinner';
     case 'late_night':
-      return 'Late Night Fix';
+      return 'Late Night';
   }
 }
 

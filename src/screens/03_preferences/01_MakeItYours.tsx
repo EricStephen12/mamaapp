@@ -252,7 +252,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
 
     const autoTimer = setTimeout(() => {
       proceedFromWelcome();
-    }, 1800);
+    }, 3400);
     return () => clearTimeout(autoTimer);
   }, [showWelcomeHandoff, welcomeOpacity, welcomeScale, proceedFromWelcome]);
 
@@ -397,74 +397,80 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
         {/* ================= STEP 1: LOCATION & WEEKLY BUDGET ================= */}
         {step === 1 && (
           <View style={styles.stepContainer}>
-            <View style={styles.titleSection}>
-              <View style={styles.onboardingMamaStage}>
-                <MamaCharacter pose="welcoming" size={82} isSpeaking={false} reactionKey={selectedCountryId} />
-              </View>
-              <Text style={styles.serifTitle}>Where are you?</Text>
-              <Text style={styles.countryGreeting} numberOfLines={2}>
-                {selectedCountry.mamaGreeting}
-              </Text>
-            </View>
-
-            <View style={styles.centerStage}>
-              <View style={styles.countryGrid}>
-                {SUPPORTED_COUNTRIES.map((country) => {
-                  const isSelected = country.id === selectedCountryId;
-                  return (
-                    <TouchableOpacity
-                      key={country.id}
-                      style={[
-                        styles.countryPill,
-                        isSelected && styles.countryPillSelected,
-                      ]}
-                      onPress={() => {
-                        Haptics.selectionAsync().catch(() => {});
-                        setSelectedCountryId(country.id);
-                        setCustomBudgetInput('');
-                        if (country.popularStaples && country.popularStaples.length > 0) {
-                          setKitchenItems([...country.popularStaples]);
-                        }
-                      }}
-                      activeOpacity={0.75}
-                    >
-                      <Text
-                        style={[
-                          styles.countrySymbol,
-                          isSelected && styles.countrySymbolSelected,
-                        ]}
-                      >
-                        {country.currencySymbol}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.countryLabel,
-                          isSelected && styles.countryLabelSelected,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {country.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Weekly Budget Pill + Optional Custom Budget Input */}
-              <View style={styles.customBudgetRow}>
-                <Text style={styles.budgetText}>
-                  Weekly budget {selectedCountry.currencySymbol}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', paddingBottom: 14 }}
+            >
+              <View style={styles.titleSection}>
+                <View style={styles.onboardingMamaStage}>
+                  <MamaCharacter pose="welcoming" size={82} isSpeaking={false} reactionKey={selectedCountryId} />
+                </View>
+                <Text style={styles.serifTitle}>Where are you?</Text>
+                <Text style={styles.countryGreeting} numberOfLines={2}>
+                  {selectedCountry.mamaGreeting}
                 </Text>
-                <TextInput
-                  value={customBudgetInput}
-                  onChangeText={setCustomBudgetInput}
-                  keyboardType="numeric"
-                  placeholder={String(selectedCountry.defaultWeeklyBudget)}
-                  placeholderTextColor={colors.primary}
-                  style={styles.customBudgetInput}
-                />
               </View>
-            </View>
+
+              <View style={[styles.centerStage, { marginTop: 14 }]}>
+                <View style={styles.countryGrid}>
+                  {SUPPORTED_COUNTRIES.map((country) => {
+                    const isSelected = country.id === selectedCountryId;
+                    return (
+                      <TouchableOpacity
+                        key={country.id}
+                        style={[
+                          styles.countryPill,
+                          isSelected && styles.countryPillSelected,
+                        ]}
+                        onPress={() => {
+                          Haptics.selectionAsync().catch(() => {});
+                          setSelectedCountryId(country.id);
+                          setCustomBudgetInput('');
+                          if (country.popularStaples && country.popularStaples.length > 0) {
+                            setKitchenItems([...country.popularStaples]);
+                          }
+                        }}
+                        activeOpacity={0.75}
+                      >
+                        <Text
+                          style={[
+                            styles.countrySymbol,
+                            isSelected && styles.countrySymbolSelected,
+                          ]}
+                        >
+                          {country.currencySymbol}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.countryLabel,
+                            isSelected && styles.countryLabelSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {country.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Weekly Budget Pill + Optional Custom Budget Input */}
+                <View style={styles.customBudgetRow}>
+                  <Text style={styles.budgetText}>
+                    Weekly budget {selectedCountry.currencySymbol}
+                  </Text>
+                  <TextInput
+                    value={customBudgetInput}
+                    onChangeText={setCustomBudgetInput}
+                    keyboardType="numeric"
+                    placeholder={String(selectedCountry.defaultWeeklyBudget)}
+                    placeholderTextColor={colors.primary}
+                    style={styles.customBudgetInput}
+                  />
+                </View>
+              </View>
+            </ScrollView>
 
             <View style={styles.bottomBar}>
               <Animated.View style={{ transform: [{ scale: primaryButtonScale }] }}>

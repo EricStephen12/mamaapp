@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useEffect } from 'react';
 import { View, StyleSheet, Animated, TouchableWithoutFeedback, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -24,10 +24,12 @@ const SPLASH_MAMAS = [
 
 export const MamaKitchenSplash: React.FC<Props> = ({ navigation, route }) => {
   const previewOnboarding = Boolean(route.params?.previewOnboarding);
-  const taglineOpacity = useRef(new Animated.Value(0)).current;
-  const taglineTranslateY = useRef(new Animated.Value(10)).current;
-  const mamasOpacity = useRef(new Animated.Value(0)).current;
-  const mamasTranslateY = useRef(new Animated.Value(14)).current;
+  const isReturningUser =
+    !previewOnboarding && preferencesStore.getKitchenPass().hasCompletedOnboarding;
+  const taglineOpacity = useRef(new Animated.Value(isReturningUser ? 1 : 0)).current;
+  const taglineTranslateY = useRef(new Animated.Value(isReturningUser ? 0 : 10)).current;
+  const mamasOpacity = useRef(new Animated.Value(isReturningUser ? 1 : 0)).current;
+  const mamasTranslateY = useRef(new Animated.Value(isReturningUser ? 0 : 14)).current;
   const hasNavigated = useRef(false);
 
   const navigateNext = useCallback(() => {
@@ -41,7 +43,17 @@ export const MamaKitchenSplash: React.FC<Props> = ({ navigation, route }) => {
     }
   }, [navigation, previewOnboarding]);
 
+  // Fast-path returning users straight into Home (~420ms) instead of making them wait 2.4s every launch
+  useEffect(() => {
+    if (!isReturningUser) return;
+    const quickTimer = setTimeout(() => {
+      navigateNext();
+    }, 420);
+    return () => clearTimeout(quickTimer);
+  }, [isReturningUser, navigateNext]);
+
   const handleAnimationEnd = () => {
+    if (isReturningUser) return;
     // Fade in tagline + 5 regional Mama medallions once logo sequence lands
     Animated.parallel([
       Animated.timing(taglineOpacity, {
@@ -93,7 +105,7 @@ export const MamaKitchenSplash: React.FC<Props> = ({ navigation, route }) => {
           <MamaKitchenLogo
             width={280}
             height={210}
-            animated={true}
+            animated={!isReturningUser}
             onAnimationEnd={handleAnimationEnd}
           />
 

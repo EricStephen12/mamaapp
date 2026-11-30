@@ -6,7 +6,6 @@ import {
   ScrollView,
   Animated,
   TouchableOpacity,
-  ActivityIndicator,
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -31,6 +30,7 @@ import { MealImageService } from '../../services/mealImageService';
 import { SavedMealCard, SavedMealItem } from './components/SavedMealCard';
 import { RegionalMamaAvatar } from '../../components/signature/RegionalMamaAvatar';
 import { MamaCharacter } from '../../components/common/MamaCharacter';
+import { CollectionGridSkeleton } from '../../components/common/ShimmerSkeleton';
 import * as Haptics from 'expo-haptics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'YourCollection'>;
@@ -313,10 +313,7 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
           ]}
         >
           {loadingMeals ? (
-            <View style={styles.loadingWrap}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={styles.loadingText}>Loading your collection...</Text>
-            </View>
+            <CollectionGridSkeleton />
           ) : (
             <>
               {/* Saved Meals 2-Column Grid */}

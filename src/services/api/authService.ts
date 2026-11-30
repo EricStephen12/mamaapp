@@ -81,6 +81,7 @@ export const authService = {
       }
     }
     await tokenStore.clearSession();
+    subscriptionService.reset().catch(() => {});
     preferencesStore.reset();
     await pantryService.clearLocalPantry();
     await savedMealsService.clearLocalSavedMeals();
@@ -91,6 +92,18 @@ export const authService = {
     return apiClient<{ message: string }>('/api/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
+      skipAuth: true,
+    });
+  },
+
+  async resetPassword(
+    email: string,
+    code: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message: string }> {
+    return apiClient<{ success: boolean; message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, newPassword }),
       skipAuth: true,
     });
   },

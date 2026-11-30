@@ -20,6 +20,8 @@ import { InputField } from '../../components/common/InputField';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 import { preferencesStore } from '../../services/preferencesStore';
 import { mamaAlert } from '../../services/mamaAlert';
+import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
+import { getCurrentTimeOfDay } from '../../services/api/rollService';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MamaKitchenSignUp'>;
 
@@ -133,13 +135,14 @@ export const MamaKitchenSignUp: React.FC<Props> = ({ navigation }) => {
   const handlePrivacy = () => {
     mamaAlert.alert(
       'Privacy Policy',
-      'We store only your name, email, kitchen preferences, saved recipes, and pantry items to personalize your meals. We never sell your personal data. You can permanently delete your account and all data at any time from Kitchen Pass > Account.'
+      'We store only your name, email, kitchen preferences, saved recipes, and pantry items to personalize your meals. We never sell your personal data. You can permanently delete your account and all data anytime in Settings > Account.'
     );
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="dark" />
+      <KitchenAtmosphere period={getCurrentTimeOfDay()} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

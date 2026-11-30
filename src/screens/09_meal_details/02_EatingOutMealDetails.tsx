@@ -75,13 +75,13 @@ export const EatingOutMealDetails: React.FC<Props> = ({ navigation, route }) => 
             No Spot Selected
           </Text>
           <Text style={{ fontSize: 14, color: colors.text.secondary, textAlign: 'center', lineHeight: 20 }}>
-            Choose a meal or takeout spot from Your Daily Edit to see restaurant details and hours.
+            Pick a meal from Home to see details.
           </Text>
           <TouchableOpacity
             style={[styles.eatOutBtn, { marginTop: 12, paddingHorizontal: 24 }]}
             onPress={() => navigation.navigate('YourDailyEdit')}
           >
-            <Text style={styles.eatOutBtnText}>Go to Daily Edit</Text>
+            <Text style={styles.eatOutBtnText}>Back to Home</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>

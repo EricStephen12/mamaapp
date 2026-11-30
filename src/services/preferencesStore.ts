@@ -301,6 +301,10 @@ export interface UserKitchenPass {
   xpAwardedDishesToday?: string[];
   bonusRollsUsedToday?: number;
   bonusRollsDateKey?: string;
+  cookStreakDays?: number;
+  lastCookDateKey?: string;
+  totalMealsCooked?: number;
+  totalSavedVsDeliveryUsd?: number;
   planTier?: 'free' | 'plus';
   dailyRollsCount?: number;
   dailyRollsDateKey?: string;
@@ -312,6 +316,15 @@ function getTodayDateKey(): string {
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getYesterdayDateKey(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
 }
 
@@ -390,6 +403,10 @@ const DEFAULT_KITCHEN_PASS: UserKitchenPass = {
   xpAwardedDishesToday: [],
   bonusRollsUsedToday: 0,
   bonusRollsDateKey: getTodayDateKey(),
+  cookStreakDays: 0,
+  lastCookDateKey: '',
+  totalMealsCooked: 0,
+  totalSavedVsDeliveryUsd: 0,
   planTier: 'free',
   dailyRollsCount: 0,
   dailyRollsDateKey: getTodayDateKey(),
@@ -599,6 +616,10 @@ export const preferencesStore = {
     let nextXpAwardsToday = isSameXpDay ? currentKitchenPass.xpAwardsToday || 0 : 0;
     let nextAwardedDishes = isSameXpDay ? currentKitchenPass.xpAwardedDishesToday || [] : [];
     let nextLastXpAwardAt = currentKitchenPass.lastXpAwardAt || 0;
+    let nextCookStreak = currentKitchenPass.cookStreakDays || 0;
+    let nextLastCookDateKey = currentKitchenPass.lastCookDateKey || '';
+    let nextTotalMealsCooked = currentKitchenPass.totalMealsCooked || 0;
+    let nextTotalSavedUsd = currentKitchenPass.totalSavedVsDeliveryUsd || 0;
 
     if (isCooked) {
       const costInLocalCurrency = getMealCostInCurrency(mealCostUsd, currentKitchenPass.currencyCode);
@@ -609,6 +630,22 @@ export const preferencesStore = {
       const alreadyAwardedDish = nextAwardedDishes.includes(normalizedDish);
       const hitDailyCap = nextXpAwardsToday >= MAX_DAILY_XP_AWARDS;
       const inCooldown = nextLastXpAwardAt > 0 && now - nextLastXpAwardAt < XP_AWARD_COOLDOWN_MS;
+
+      // Update authentic streak & delivery savings (anti-spam: skip duplicate same-day dish)
+      if (!alreadyAwardedDish) {
+        const yesterday = getYesterdayDateKey();
+        if (nextLastCookDateKey === today) {
+          nextCookStreak = Math.max(1, nextCookStreak);
+        } else if (nextLastCookDateKey === yesterday) {
+          nextCookStreak = Math.max(1, nextCookStreak) + 1;
+        } else {
+          nextCookStreak = 1;
+        }
+        nextLastCookDateKey = today;
+        nextTotalMealsCooked += 1;
+        const estSavedUsd = Math.max(1.8, Number((mealCostUsd * 1.6).toFixed(2)));
+        nextTotalSavedUsd = Number((nextTotalSavedUsd + estSavedUsd).toFixed(2));
+      }
 
       if (alreadyAwardedDish) {
         lastCookXpOutcome = { awarded: 0, reason: 'duplicate_dish' };
@@ -635,7 +672,33 @@ export const preferencesStore = {
       xpAwardsDateKey: today,
       lastXpAwardAt: nextLastXpAwardAt,
       xpAwardedDishesToday: nextAwardedDishes,
+      cookStreakDays: nextCookStreak,
+      lastCookDateKey: nextLastCookDateKey,
+      totalMealsCooked: nextTotalMealsCooked,
+      totalSavedVsDeliveryUsd: nextTotalSavedUsd,
     });
+  },
+
+  /** Active home-cooking streak (stays alive if cooked today or yesterday; resets if missed) */
+  getActiveCookStreak(): number {
+    const streak = currentKitchenPass.cookStreakDays || 0;
+    const last = currentKitchenPass.lastCookDateKey || '';
+    if (streak <= 0 || !last) return 0;
+    if (last === getTodayDateKey() || last === getYesterdayDateKey()) {
+      return streak;
+    }
+    return 0;
+  },
+
+  /** Lifetime estimated money saved vs delivery, formatted in user's local currency */
+  getTotalSavedFormatted(): string {
+    const savedUsd = currentKitchenPass.totalSavedVsDeliveryUsd || 0;
+    if (savedUsd <= 0) return '';
+    return convertMealCost(
+      savedUsd,
+      currentKitchenPass.currencyCode,
+      currentKitchenPass.currencySymbol
+    );
   },
 
   getLastCookXpOutcome(): { awarded: number; reason?: 'daily_cap' | 'cooldown' | 'duplicate_dish' } {

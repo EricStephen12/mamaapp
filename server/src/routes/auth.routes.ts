@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
@@ -10,6 +11,21 @@ export const authRouter = Router();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'mama-kitchen-secret-change-in-prod';
 const JWT_EXPIRES = '30d';
+
+// Short-lived in-memory password reset codes (hashed, 15-min TTL, max 5 verification attempts)
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const passwordResetStore = new Map<
+  string,
+  { codeHash: string; expiresAt: number; attempts: number }
+>();
+
+function hashResetCode(email: string, code: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${email}:${code}:${JWT_SECRET}`)
+    .digest('hex');
+}
 
 function makeToken(userId: string) {
   return jwt.sign({ sub: userId }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
@@ -116,7 +132,8 @@ authRouter.post('/signin', authRateLimiter, async (req: Request, res: Response) 
 
 /**
  * POST /api/auth/forgot-password
- * Sends password reset code via Resend if email exists, and returns consistent response
+ * Generates a 6-digit recovery code (15-min TTL), stores its salted SHA-256 hash,
+ * and emails it via Resend without leaking whether the email is registered.
  */
 authRouter.post('/forgot-password', authRateLimiter, async (req: Request, res: Response) => {
   try {
@@ -125,9 +142,13 @@ authRouter.post('/forgot-password', authRateLimiter, async (req: Request, res: R
       const cleanEmail = sanitizeEmail(email);
       const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
       if (user) {
-        // Generate random 6-digit verification code
-        const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-        // Send email via Resend
+        // Generate cryptographically secure 6-digit verification code
+        const resetCode = crypto.randomInt(100000, 1000000).toString();
+        passwordResetStore.set(cleanEmail, {
+          codeHash: hashResetCode(cleanEmail, resetCode),
+          expiresAt: Date.now() + RESET_CODE_TTL_MS,
+          attempts: 0,
+        });
         EmailService.sendPasswordResetEmail(cleanEmail, resetCode).catch((err) => {
           console.warn('[AUTH] Forgot-password email error:', err);
         });
@@ -136,7 +157,77 @@ authRouter.post('/forgot-password', authRateLimiter, async (req: Request, res: R
   } catch (err) {
     console.warn('[AUTH] /forgot-password handled error:', err);
   }
-  res.json({ message: 'If that email exists, a reset code has been sent.' });
+  res.json({ message: 'If that email exists, a 6-digit reset code has been sent.' });
+});
+
+/**
+ * POST /api/auth/reset-password
+ * Body: { email, code, newPassword }
+ * Verifies the 6-digit recovery code and updates the user's bcrypt password hash.
+ */
+authRouter.post('/reset-password', authRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const { email, code, newPassword } = (req.body || {}) as {
+      email?: string;
+      code?: string;
+      newPassword?: string;
+    };
+
+    if (!email || !code || !newPassword) {
+      res.status(400).json({ error: 'Email, 6-digit code, and new password are required.' });
+      return;
+    }
+    if (newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      return;
+    }
+
+    const cleanEmail = sanitizeEmail(email);
+    const cleanCode = code.trim();
+    const record = passwordResetStore.get(cleanEmail);
+
+    if (!record || Date.now() > record.expiresAt) {
+      passwordResetStore.delete(cleanEmail);
+      res.status(400).json({ error: 'Reset code expired or not found. Please request a new code.' });
+      return;
+    }
+
+    if (record.attempts >= RESET_MAX_ATTEMPTS) {
+      passwordResetStore.delete(cleanEmail);
+      res.status(429).json({ error: 'Too many invalid attempts. Please request a new reset code.' });
+      return;
+    }
+
+    const candidateHash = hashResetCode(cleanEmail, cleanCode);
+    const matches =
+      candidateHash.length === record.codeHash.length &&
+      crypto.timingSafeEqual(Buffer.from(candidateHash), Buffer.from(record.codeHash));
+
+    if (!matches) {
+      record.attempts += 1;
+      res.status(400).json({ error: 'Invalid verification code. Please check your email and try again.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
+    if (!user) {
+      passwordResetStore.delete(cleanEmail);
+      res.status(400).json({ error: 'Account not found.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+    passwordResetStore.delete(cleanEmail);
+
+    res.json({ success: true, message: 'Password updated! You can now sign in with your new password.' });
+  } catch (err) {
+    console.error('[AUTH] /reset-password error:', err);
+    res.status(500).json({ error: 'Could not update password. Please try again.' });
+  }
 });
 
 /**

@@ -23,7 +23,7 @@ export const YourEssentialsSection: React.FC<YourEssentialsSectionProps> = ({
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <Text style={styles.title}>Your Kitchen Pass</Text>
+        <Text style={styles.title}>Your Taste</Text>
         {onEdit && (
           <TouchableOpacity
             onPress={onEdit}

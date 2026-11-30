@@ -37,26 +37,78 @@ interface CategoryStaples {
   items: string[];
 }
 
-const STAPLE_CATEGORIES: CategoryStaples[] = [
-  {
-    category: 'Produce',
-    items: ['Tomatoes', 'Onions', 'Plantains', 'Garlic', 'Scotch Bonnet', 'Spinach', 'Potatoes'],
-  },
-  {
-    category: 'Proteins',
-    items: ['Eggs', 'Chicken', 'Cheddar', 'Tuna', 'Black Beans', 'Sausage'],
-  },
-  {
-    category: 'Carbs',
-    items: ['Rice', 'Bread', 'Pasta', 'Indomie', 'Yam', 'Oats'],
-  },
-  {
-    category: 'Seasonings',
-    items: ['Cooking Oil', 'Curry Powder', 'Thyme', 'Bouillon Cube', 'Soy Sauce', 'Black Pepper'],
-  },
-];
+function getStapleCategoriesForCountry(countryCode?: string): CategoryStaples[] {
+  const code = (countryCode || '').toUpperCase();
+  if (code === 'US' || code === 'CA' || code === 'AU') {
+    return [
+      {
+        category: 'Produce',
+        items: ['Tomatoes', 'Onions', 'Garlic', 'Avocado', 'Bell Peppers', 'Spinach', 'Potatoes'],
+      },
+      {
+        category: 'Proteins',
+        items: ['Eggs', 'Chicken Breast', 'Ground Beef', 'Cheddar', 'Black Beans', 'Tuna'],
+      },
+      {
+        category: 'Carbs',
+        items: ['Rice', 'Pasta', 'Tortillas', 'Sourdough', 'Bread', 'Oats'],
+      },
+      {
+        category: 'Seasonings',
+        items: ['Olive Oil', 'Garlic Powder', 'Paprika', 'Hot Sauce', 'Soy Sauce', 'Black Pepper'],
+      },
+    ];
+  }
+  if (code === 'GB' || code === 'EU') {
+    return [
+      {
+        category: 'Produce',
+        items: ['Tomatoes', 'Onions', 'Garlic', 'Mushrooms', 'Spinach', 'Potatoes', 'Bell Peppers'],
+      },
+      {
+        category: 'Proteins',
+        items: ['Eggs', 'Chicken', 'Cheddar', 'Baked Beans', 'Tuna', 'Sausage'],
+      },
+      {
+        category: 'Carbs',
+        items: ['Rice', 'Pasta', 'Sourdough', 'Bread', 'Oats', 'Couscous'],
+      },
+      {
+        category: 'Seasonings',
+        items: ['Olive Oil', 'Curry Paste', 'Pesto', 'Soy Sauce', 'Mixed Herbs', 'Black Pepper'],
+      },
+    ];
+  }
+  return [
+    {
+      category: 'Produce',
+      items: ['Tomatoes', 'Onions', 'Plantains', 'Garlic', 'Scotch Bonnet', 'Spinach', 'Potatoes'],
+    },
+    {
+      category: 'Proteins',
+      items: ['Eggs', 'Chicken', 'Sardines', 'Tuna', 'Black Beans', 'Sausage'],
+    },
+    {
+      category: 'Carbs',
+      items: ['Rice', 'Bread', 'Pasta', 'Indomie', 'Yam', 'Oats'],
+    },
+    {
+      category: 'Seasonings',
+      items: ['Cooking Oil', 'Curry Powder', 'Thyme', 'Bouillon Cube', 'Soy Sauce', 'Black Pepper'],
+    },
+  ];
+}
 
-const ALL_DEFAULT_STAPLES = STAPLE_CATEGORIES.flatMap((c) => c.items);
+function getKitchenPlaceholderForCountry(countryCode?: string): string {
+  const code = (countryCode || '').toUpperCase();
+  if (code === 'US' || code === 'CA' || code === 'AU') {
+    return 'Add anything in your kitchen (e.g. Salmon, Tortillas)...';
+  }
+  if (code === 'GB' || code === 'EU') {
+    return 'Add anything in your kitchen (e.g. Halloumi, Pesto)...';
+  }
+  return 'Add anything in your house (e.g. Sardines, Gari)...';
+}
 
 export const WhatsInYourKitchen: React.FC<Props> = ({ navigation }) => {
   const { isInsideTabs, setActiveTab } = useTabNavigation();
@@ -144,13 +196,23 @@ export const WhatsInYourKitchen: React.FC<Props> = ({ navigation }) => {
     setToastMessage('Kitchen cleared');
   };
 
+  const stapleCategories = useMemo(
+    () => getStapleCategoriesForCountry(pass.country),
+    [pass.country]
+  );
+
+  const allDefaultStaples = useMemo(
+    () => stapleCategories.flatMap((c) => c.items),
+    [stapleCategories]
+  );
+
   const displayedItems = useMemo(() => {
     if (activeCategory === 'All') {
-      return Array.from(new Set([...kitchenItems, ...ALL_DEFAULT_STAPLES]));
+      return Array.from(new Set([...kitchenItems, ...allDefaultStaples]));
     }
-    const cat = STAPLE_CATEGORIES.find((c) => c.category === activeCategory);
-    return cat ? cat.items : ALL_DEFAULT_STAPLES;
-  }, [activeCategory, kitchenItems]);
+    const cat = stapleCategories.find((c) => c.category === activeCategory);
+    return cat ? cat.items : allDefaultStaples;
+  }, [activeCategory, kitchenItems, stapleCategories, allDefaultStaples]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={isInsideTabs ? ['top'] : ['top', 'bottom']}>
@@ -238,7 +300,7 @@ export const WhatsInYourKitchen: React.FC<Props> = ({ navigation }) => {
                 <Ionicons name="search-outline" size={16} color={colors.text.muted} />
                 <TextInput
                   style={styles.customTextInput}
-                  placeholder="Add anything in your house (e.g. Sardines, Gari)..."
+                  placeholder={getKitchenPlaceholderForCountry(pass.country)}
                   placeholderTextColor={colors.text.muted}
                   value={customItemInput}
                   onChangeText={setCustomItemInput}
@@ -262,7 +324,7 @@ export const WhatsInYourKitchen: React.FC<Props> = ({ navigation }) => {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.categoryScroll}
               >
-                {['All', ...STAPLE_CATEGORIES.map((c) => c.category)].map((catName) => {
+                {['All', ...stapleCategories.map((c) => c.category)].map((catName) => {
                   const isActive = activeCategory === catName;
                   return (
                     <TouchableOpacity

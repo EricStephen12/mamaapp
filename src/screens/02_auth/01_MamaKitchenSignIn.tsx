@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
+  Modal,
   StyleSheet,
   TouchableOpacity,
   KeyboardAvoidingView,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
 import { colors } from '../../theme/colors';
@@ -18,6 +20,8 @@ import { typography } from '../../theme/typography';
 import { MamaKitchenLogo } from '../../components/common/MamaKitchenLogo';
 import { InputField } from '../../components/common/InputField';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
+import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
+import { getCurrentTimeOfDay } from '../../services/api/rollService';
 import { preferencesStore } from '../../services/preferencesStore';
 import { mamaAlert } from '../../services/mamaAlert';
 
@@ -28,6 +32,15 @@ export const MamaKitchenSignIn: React.FC<Props> = ({ navigation }) => {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  // Password Recovery Modal state
+  const [resetModalVisible, setResetModalVisible] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [resetStep, setResetStep] = useState<'request' | 'verify'>('request');
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState('');
 
   // Choreographed Entrance Animations
   const headerFade = useRef(new Animated.Value(0)).current;
@@ -102,25 +115,62 @@ export const MamaKitchenSignIn: React.FC<Props> = ({ navigation }) => {
   };
 
 
-  const handleForgotPassword = async () => {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      mamaAlert.alert(
-        'Reset Password',
-        'Enter your email address above first, then tap Forgot password so we know which account to help you recover.'
-      );
+  const handleForgotPassword = () => {
+    setResetEmail(email.trim());
+    setResetCode('');
+    setNewPassword('');
+    setResetError('');
+    setResetStep('request');
+    setResetModalVisible(true);
+  };
+
+  const handleSendResetCode = async () => {
+    const targetEmail = resetEmail.trim();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setResetError('Please enter a valid email address.');
       return;
     }
+    setResetError('');
+    setResetLoading(true);
     try {
       const { authService } = await import('../../services/api/authService');
-      await authService.forgotPassword(trimmedEmail);
-    } catch {
-      // Non-blocking: show standard recovery notice even if offline
+      await authService.forgotPassword(targetEmail);
+      setResetStep('verify');
+    } catch (err: any) {
+      setResetError(err?.message || 'Could not send reset code. Please check your connection.');
+    } finally {
+      setResetLoading(false);
     }
-    mamaAlert.alert(
-      'Password Recovery',
-      `If an account exists for ${trimmedEmail}, we have sent a password recovery code to that email address.`
-    );
+  };
+
+  const handleConfirmResetPassword = async () => {
+    const targetEmail = resetEmail.trim();
+    const cleanCode = resetCode.trim();
+    if (cleanCode.length < 6) {
+      setResetError('Enter the 6-digit code sent to your email.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setResetError('New password must be at least 8 characters.');
+      return;
+    }
+    setResetError('');
+    setResetLoading(true);
+    try {
+      const { authService } = await import('../../services/api/authService');
+      await authService.resetPassword(targetEmail, cleanCode, newPassword);
+      setEmail(targetEmail);
+      setPassword('');
+      setResetModalVisible(false);
+      mamaAlert.alert(
+        'Password Updated',
+        'Your password has been updated. Sign in with your new password.'
+      );
+    } catch (err: any) {
+      setResetError(err?.message || 'Invalid or expired code. Please try again.');
+    } finally {
+      setResetLoading(false);
+    }
   };
 
   const handleCreateAccount = () => {
@@ -139,6 +189,7 @@ export const MamaKitchenSignIn: React.FC<Props> = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="dark" />
+      <KitchenAtmosphere period={getCurrentTimeOfDay()} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -272,6 +323,98 @@ export const MamaKitchenSignIn: React.FC<Props> = ({ navigation }) => {
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Real End-to-End Password Recovery Modal */}
+      <Modal
+        visible={resetModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setResetModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.resetOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => setResetModalVisible(false)}
+          />
+          <View style={styles.resetCard}>
+            <View style={styles.resetHeader}>
+              <Text style={styles.resetTitle}>
+                {resetStep === 'request' ? 'Reset password' : 'Enter recovery code'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setResetModalVisible(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={20} color={colors.text.secondary} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.resetSubtitle}>
+              {resetStep === 'request'
+                ? 'Enter your account email and we will send a 6-digit recovery code.'
+                : `Check ${resetEmail.trim()} for your 6-digit code, then pick a new password.`}
+            </Text>
+
+            {resetError ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorBannerText}>{resetError}</Text>
+              </View>
+            ) : null}
+
+            {resetStep === 'request' ? (
+              <View style={styles.resetForm}>
+                <InputField
+                  label="EMAIL"
+                  placeholder="you@example.com"
+                  value={resetEmail}
+                  onChangeText={setResetEmail}
+                  keyboardType="email-address"
+                  autoComplete="email"
+                />
+                <PrimaryButton
+                  title="Send 6-digit code"
+                  onPress={handleSendResetCode}
+                  loading={resetLoading}
+                />
+              </View>
+            ) : (
+              <View style={styles.resetForm}>
+                <InputField
+                  label="6-DIGIT CODE"
+                  placeholder="123456"
+                  value={resetCode}
+                  onChangeText={(text) => setResetCode(text.replace(/[^0-9]/g, '').slice(0, 6))}
+                  keyboardType="number-pad"
+                />
+                <InputField
+                  label="NEW PASSWORD"
+                  placeholder="8+ characters"
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  isPassword
+                  autoComplete="new-password"
+                />
+                <PrimaryButton
+                  title="Update password"
+                  onPress={handleConfirmResetPassword}
+                  loading={resetLoading}
+                />
+                <TouchableOpacity
+                  onPress={handleSendResetCode}
+                  disabled={resetLoading}
+                  style={styles.resendLinkBtn}
+                >
+                  <Text style={styles.resendLinkText}>Resend code</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -367,6 +510,49 @@ const styles = StyleSheet.create({
     fontSize: typography.fontSize.sub,
     color: colors.primary,
     fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  resetOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(26, 30, 22, 0.56)',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  resetCard: {
+    backgroundColor: colors.background,
+    borderRadius: 24,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(218, 216, 204, 0.8)',
+    gap: 14,
+  },
+  resetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  resetTitle: {
+    fontSize: 22,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '600',
+    color: colors.text.primary,
+  },
+  resetSubtitle: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: colors.text.secondary,
+  },
+  resetForm: {
+    gap: 14,
+  },
+  resendLinkBtn: {
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  resendLinkText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primary,
     textDecorationLine: 'underline',
   },
 });

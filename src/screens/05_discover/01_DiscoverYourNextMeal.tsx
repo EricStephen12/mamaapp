@@ -39,6 +39,7 @@ import { RegionalMamaAvatar } from '../../components/signature/RegionalMamaAvata
 import { SteamWisps } from '../../components/signature/SteamWisps';
 import { MamaPlatePlaceholder } from '../../components/common/MamaPlatePlaceholder';
 import { MamaCharacter } from '../../components/common/MamaCharacter';
+import { DiscoverCardSkeleton } from '../../components/common/ShimmerSkeleton';
 import { VideoService, MealVideoData } from '../../services/videoService';
 import { MealVideoPlayer } from '../../components/MealVideoPlayer';
 
@@ -654,34 +655,27 @@ export const DiscoverYourNextMeal: React.FC<Props> = ({ navigation }) => {
           onViewableItemsChanged={onViewableItemsChanged}
           viewabilityConfig={viewabilityConfig}
           ListEmptyComponent={
-            <View style={styles.emptyFeedBox}>
-              {isFeedLoading ? (
-                <>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                  <Text style={styles.emptyFeedTitle}>
-                    Finding {kitchenPass.countryName} dishes...
-                  </Text>
-                </>
-              ) : (
-                <>
-                  <MamaCharacter pose="hungry" size={88} isSpeaking={false} />
-                  <Text style={styles.emptyFeedTitle}>
-                    Couldn&apos;t load dishes
-                  </Text>
-                  <Text style={styles.emptyFeedSub}>
-                    Check your connection and retry.
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.retryFeedBtn}
-                    onPress={() => setRetryNonce((n) => n + 1)}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                    <Text style={styles.retryFeedBtnText}>Try Again</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-            </View>
+            isFeedLoading ? (
+              <DiscoverCardSkeleton />
+            ) : (
+              <View style={styles.emptyFeedBox}>
+                <MamaCharacter pose="hungry" size={88} isSpeaking={false} />
+                <Text style={styles.emptyFeedTitle}>
+                  Couldn&apos;t load dishes
+                </Text>
+                <Text style={styles.emptyFeedSub}>
+                  Check your connection and retry.
+                </Text>
+                <TouchableOpacity
+                  style={styles.retryFeedBtn}
+                  onPress={() => setRetryNonce((n) => n + 1)}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="refresh" size={16} color="#FFFFFF" />
+                  <Text style={styles.retryFeedBtnText}>Try Again</Text>
+                </TouchableOpacity>
+              </View>
+            )
           }
           ListFooterComponent={
             feedPosts.length > 0 ? (

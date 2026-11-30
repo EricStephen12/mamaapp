@@ -357,16 +357,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
       return;
     }
 
-    if (subscriptionService.isLive()) {
-      const paywallOutcome = await subscriptionService.presentPaywall();
-      if (paywallOutcome === 'purchased' || paywallOutcome === 'restored') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        setIsPlusActive(true);
-        return;
-      }
-      if (paywallOutcome === 'cancelled') return;
-    }
-
+    // Always open our branded editorial MamaPaywallContent (connected to live Play Billing / RevenueCat packages)
     setShowPaywall(true);
   };
 
@@ -487,6 +478,23 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                         </Text>
                       </TouchableOpacity>
                     </View>
+
+                    {(() => {
+                      const streak = preferencesStore.getActiveCookStreak();
+                      const saved = preferencesStore.getTotalSavedFormatted();
+                      const cooked = currentPass.totalMealsCooked || 0;
+                      if (streak <= 0 && cooked <= 0) return null;
+                      return (
+                        <View style={styles.profileStatsStrip}>
+                          <Text style={styles.profileStatsText}>
+                            {streak > 0
+                              ? `🔥 ${streak}-day streak`
+                              : `${cooked} ${cooked === 1 ? 'meal' : 'meals'} cooked`}
+                            {saved ? `  ·  Saved ${saved} vs delivery` : ''}
+                          </Text>
+                        </View>
+                      );
+                    })()}
                   </View>
 
                   {/* Crisp Plan Card */}
@@ -1130,6 +1138,16 @@ const styles = StyleSheet.create({
   xpPillText: {
     fontSize: 13,
     fontWeight: '800',
+    color: colors.primary,
+  },
+  profileStatsStrip: {
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(36, 40, 32, 0.08)',
+  },
+  profileStatsText: {
+    fontSize: 12.5,
+    fontWeight: '700',
     color: colors.primary,
   },
   planCard: {

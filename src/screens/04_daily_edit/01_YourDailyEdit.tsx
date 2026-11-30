@@ -6,6 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Animated,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -823,6 +824,47 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             headerTitle={periodTitle}
           />
 
+          {/* Earned Home Streak & Delivery Savings Pride Pill (only shown once user cooks >= 1 meal!) */}
+          {(() => {
+            const activeStreak = preferencesStore.getActiveCookStreak();
+            const totalSaved = preferencesStore.getTotalSavedFormatted();
+            const totalCooked = kitchenPass.totalMealsCooked || 0;
+            if (activeStreak <= 0 && totalCooked <= 0) return null;
+            return (
+              <TouchableOpacity
+                style={styles.pridePill}
+                activeOpacity={0.82}
+                onPress={async () => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  const parts: string[] = [];
+                  if (activeStreak > 0) {
+                    parts.push(`${activeStreak}-day home cooking streak`);
+                  }
+                  if (totalSaved) {
+                    parts.push(`${totalSaved} saved vs delivery`);
+                  }
+                  const msg = `🔥 ${parts.join(' · ')} on Mama Dish (${Math.max(1, totalCooked)} ${
+                    Math.max(1, totalCooked) === 1 ? 'meal' : 'meals'
+                  } cooked at home).`;
+                  try {
+                    await Share.share({ message: msg });
+                  } catch {}
+                }}
+              >
+                <View style={styles.pridePillLeft}>
+                  <Ionicons name="flame" size={15} color={colors.primary} />
+                  <Text style={styles.pridePillText} numberOfLines={1}>
+                    {activeStreak > 0
+                      ? `${activeStreak}-day streak`
+                      : `${totalCooked} ${totalCooked === 1 ? 'meal' : 'meals'} cooked`}
+                    {totalSaved ? `  ·  Saved ${totalSaved}` : ''}
+                  </Text>
+                </View>
+                <Ionicons name="share-outline" size={15} color={colors.primary} />
+              </TouchableOpacity>
+            );
+          })()}
+
           {/* 3. CROSS-SCREEN INSPIRATION & KITCHEN BRIDGE */}
           <View style={styles.hubContainer}>
             <TouchableOpacity
@@ -1403,6 +1445,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: 6,
+  },
+  pridePill: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(102, 112, 74, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(102, 112, 74, 0.2)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    marginTop: 2,
+  },
+  pridePillLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+    marginRight: 8,
+  },
+  pridePillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text.primary,
   },
   hubCard: {
     flex: 1,

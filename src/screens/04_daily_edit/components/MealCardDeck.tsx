@@ -8,7 +8,6 @@ import {
   Animated,
   Dimensions,
   FlatList,
-  ActivityIndicator,
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
@@ -25,6 +24,7 @@ import { SteamWisps } from '../../../components/signature/SteamWisps';
 import { MamaSealStamp } from '../../../components/signature/MamaSealStamp';
 import { MamaPlatePlaceholder } from '../../../components/common/MamaPlatePlaceholder';
 import { MamaCharacter } from '../../../components/common/MamaCharacter';
+import { HomeCardSkeleton } from '../../../components/common/ShimmerSkeleton';
 import { playCardSnapHaptics } from '../../../utils/mamaHaptics';
 
 interface MealCardDeckProps {
@@ -362,37 +362,30 @@ export const MealCardDeck: React.FC<MealCardDeckProps> = ({
       {/* 1. THE FULL-SPACE AUTO-SCROLLING TILTED CAROUSEL */}
       <View style={styles.carouselStage}>
         {meals.length === 0 ? (
-          <View style={styles.emptyPosterCard}>
-            <SteamWisps triggerKey={kitchenPass.country} style={styles.emptySteam} />
-            {isLoadingDeck || isRolling ? (
-              <>
-                <ActivityIndicator size="large" color={colors.primary} />
-                <Text style={styles.emptyPosterTitle}>
-                  Picking {kitchenPass.countryName} dishes...
-                </Text>
-              </>
-            ) : (
-              <>
-                <MamaCharacter pose="hungry" size={88} isSpeaking={false} />
-                <Text style={styles.emptyPosterTitle}>
-                  Couldn&apos;t load dishes
-                </Text>
-                <Text style={styles.emptyPosterSub}>
-                  Check your connection and retry.
-                </Text>
-                {onRetryDeck ? (
-                  <TouchableOpacity
-                    style={styles.emptyRetryBtn}
-                    onPress={onRetryDeck}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="refresh" size={16} color="#FFFFFF" />
-                    <Text style={styles.emptyRetryBtnText}>Try Again</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </>
-            )}
-          </View>
+          isLoadingDeck || isRolling ? (
+            <HomeCardSkeleton width={CARD_WIDTH} height={CARD_HEIGHT - 64} />
+          ) : (
+            <View style={styles.emptyPosterCard}>
+              <SteamWisps triggerKey={kitchenPass.country} style={styles.emptySteam} />
+              <MamaCharacter pose="hungry" size={88} isSpeaking={false} />
+              <Text style={styles.emptyPosterTitle}>
+                Couldn&apos;t load dishes
+              </Text>
+              <Text style={styles.emptyPosterSub}>
+                Check your connection and retry.
+              </Text>
+              {onRetryDeck ? (
+                <TouchableOpacity
+                  style={styles.emptyRetryBtn}
+                  onPress={onRetryDeck}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="refresh" size={16} color="#FFFFFF" />
+                  <Text style={styles.emptyRetryBtnText}>Try Again</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )
         ) : (
           <Animated.FlatList
             ref={flatListRef}

@@ -3,21 +3,29 @@ import {
   Modal,
   View,
   Text,
+  Image,
+  Linking,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors } from '../../theme/colors';
+import { typography } from '../../theme/typography';
 import { preferencesStore } from '../../services/preferencesStore';
 import { subscriptionService, MamaOfferingsBundle } from '../../services/subscriptionService';
 import { mamaAlert } from '../../services/mamaAlert';
 import { MamaCharacter } from './MamaCharacter';
 import { KitchenAtmosphere } from '../signature/KitchenAtmosphere';
 import { MamaAlertHost } from './MamaAlertHost';
+import { ShimmerBlock } from './ShimmerSkeleton';
+
+const PAYWALL_HERO_IMAGE = require('../../../assets/paywall-hero.jpg');
+const SITE_URL = (process.env.EXPO_PUBLIC_SITE_URL || '').replace(/\/$/, '');
 
 export interface MamaPaywallProps {
   onClose: () => void;
@@ -46,16 +54,49 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
   const [selectedPlan, setSelectedPlan] = useState<PlanType>('monthly');
   const [loading, setLoading] = useState(false);
   const [offerings, setOfferings] = useState<MamaOfferingsBundle | null>(null);
+  const [loadingOfferings, setLoadingOfferings] = useState<boolean>(() =>
+    subscriptionService.isLive()
+  );
 
   useEffect(() => {
     let mounted = true;
-    subscriptionService.getAvailablePackages().then((bundle) => {
-      if (mounted) setOfferings(bundle);
-    }).catch(() => {});
+    subscriptionService
+      .getAvailablePackages()
+      .then((bundle) => {
+        if (mounted) setOfferings(bundle);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setLoadingOfferings(false);
+      });
     return () => {
       mounted = false;
     };
   }, []);
+
+  const handleOpenTerms = () => {
+    Haptics.selectionAsync().catch(() => {});
+    if (SITE_URL) {
+      Linking.openURL(`${SITE_URL}/terms.html`).catch(() => {});
+      return;
+    }
+    mamaAlert.alert(
+      'Terms of Service',
+      'Mama Dish Pro unlocks unlimited daily rolls, free healthy meal swaps, and 2x home-cook XP. Subscriptions renew automatically through your Google Play or App Store account unless canceled at least 24 hours before the renewal date.'
+    );
+  };
+
+  const handleOpenPrivacy = () => {
+    Haptics.selectionAsync().catch(() => {});
+    if (SITE_URL) {
+      Linking.openURL(`${SITE_URL}/privacy.html`).catch(() => {});
+      return;
+    }
+    mamaAlert.alert(
+      'Privacy Policy',
+      'Purchases are processed securely by Google Play or Apple — Mama Dish never sees or stores your card details. We never sell your personal data, and you can delete your account anytime in Settings > Account.'
+    );
+  };
 
   const monthlyPrice = offerings?.monthly?.product?.priceString
     ? `${offerings.monthly.product.priceString}/mo`
@@ -157,241 +198,297 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
 
   const topInset = Math.max(insets.top, 24);
   const bottomInset = Math.max(insets.bottom, 18);
+  const heroHeight = topInset + 166;
 
   return (
     <View style={styles.container}>
       <KitchenAtmosphere period="dinner" />
 
-      {/* Top Header bar with Safe-Area aware Close / Skip and Restore */}
-      <View style={[styles.topBar, { paddingTop: topInset + 10 }]}>
-        {isOnboarding ? (
-          <TouchableOpacity
-            style={styles.skipPillBtn}
-            onPress={onClose}
-            hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
-            accessibilityRole="button"
-            accessibilityLabel="Continue with Free"
-          >
-            <Text style={styles.skipPillText}>Not now</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={styles.closeBtn}
-            onPress={onClose}
-            hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-            accessibilityRole="button"
-            accessibilityLabel="Close paywall"
-          >
-            <Ionicons name="close" size={24} color={colors.text.primary} />
-          </TouchableOpacity>
-        )}
-
-        <TouchableOpacity
-          style={styles.restoreBtn}
-          onPress={handleRestore}
-          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
-          disabled={loading}
-          accessibilityRole="button"
-          accessibilityLabel="Restore purchases"
-        >
-          <Text style={styles.restoreText}>Restore</Text>
-        </TouchableOpacity>
-      </View>
-
       <ScrollView
         style={styles.scrollArea}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: bottomInset + (isOnboarding ? 132 : 96) },
+          { paddingBottom: bottomInset + (isOnboarding ? 136 : 102) },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero Branding */}
-        <View style={styles.heroSection}>
-          {isOnboarding ? (
-            <View style={styles.welcomeEyebrow}>
-              <Text style={styles.welcomeEyebrowText}>
-                {countryName ? `${countryName.toUpperCase()} KITCHEN READY` : 'YOUR KITCHEN IS READY'}
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={styles.avatarWrap}>
-            <MamaCharacter pose="judging" size={96} isSpeaking={false} />
-            <View style={styles.proBadge}>
-              <Text style={styles.proBadgeText}>PRO</Text>
-            </View>
-          </View>
-
-          <Text style={styles.heroTitle}>
-            {isOnboarding ? "Don't stop at 2 rolls a day." : 'Mama Dish Pro'}
-          </Text>
-          <Text style={styles.heroSubtitle}>
-            {isOnboarding
-              ? budgetLabel
-                ? `Your ${budgetLabel} week is set. Unlock unlimited rolls & instant healthy swaps.`
-                : 'Free caps at 2 rolls/day. Unlock unlimited picks & instant healthy swaps.'
-              : 'Unlimited meal decisions. Zero daily caps.'}
-          </Text>
+        {/* Full-Bleed Editorial Kitchen Hero Banner */}
+        <View style={[styles.heroBanner, { height: heroHeight }]}>
+          <Image
+            source={PAYWALL_HERO_IMAGE}
+            style={styles.heroBannerImage}
+            resizeMode="cover"
+          />
+          <Svg
+            width="100%"
+            height="100%"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          >
+            <Defs>
+              <LinearGradient id="paywallHeroFade" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#1B1F16" stopOpacity="0.58" />
+                <Stop offset="0.38" stopColor="#1B1F16" stopOpacity="0.16" />
+                <Stop offset="0.72" stopColor="#F8F5EF" stopOpacity="0.78" />
+                <Stop offset="1" stopColor="#F8F5EF" stopOpacity="1" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100" height="100" fill="url(#paywallHeroFade)" />
+          </Svg>
         </View>
 
-        {/* Crisp Free vs Pro Comparison Card on Onboarding, or Perks Card on default */}
-        {isOnboarding ? (
-          <View style={styles.compareCard}>
-            <View style={styles.compareHeaderRow}>
-              <Text style={styles.compareColFeature}>WHAT YOU GET</Text>
-              <Text style={styles.compareColFree}>FREE</Text>
-              <Text style={styles.compareColPro}>PRO</Text>
-            </View>
-
-            <View style={styles.perkDivider} />
-
-            <View style={styles.compareRow}>
-              <Text style={styles.compareLabel}>Daily Dice Rolls</Text>
-              <Text style={styles.compareValFree}>2 / day</Text>
-              <Text style={styles.compareValPro}>Unlimited</Text>
-            </View>
-
-            <View style={styles.perkDivider} />
-
-            <View style={styles.compareRow}>
-              <Text style={styles.compareLabel}>Healthy Swaps</Text>
-              <Text style={styles.compareValFree}>50 XP</Text>
-              <Text style={styles.compareValPro}>Free</Text>
-            </View>
-
-            <View style={styles.perkDivider} />
-
-            <View style={styles.compareRow}>
-              <Text style={styles.compareLabel}>Home-Cook XP</Text>
-              <Text style={styles.compareValFree}>1x</Text>
-              <Text style={styles.compareValPro}>2x Faster</Text>
-            </View>
-          </View>
-        ) : (
-          <View style={styles.perksCard}>
-            <View style={styles.perkRow}>
-              <View style={styles.perkIconWrap}>
-                <Ionicons name="dice" size={20} color={colors.primary} />
-              </View>
-              <View style={styles.perkTextWrap}>
-                <Text style={styles.perkTitle}>Unlimited Daily Rolls</Text>
-                <Text style={styles.perkDesc}>Roll until you land on the exact meal you want.</Text>
+        <View style={styles.bodyPadding}>
+          {/* Hero Branding straddling the Editorial Banner */}
+          <View style={styles.heroSection}>
+            <View style={styles.avatarStage}>
+              <MamaCharacter pose="delighted" size={92} isSpeaking={false} />
+              <View style={styles.proBadge}>
+                <Text style={styles.proBadgeText}>PRO</Text>
               </View>
             </View>
 
-            <View style={styles.perkDivider} />
-
-            <View style={styles.perkRow}>
-              <View style={styles.perkIconWrap}>
-                <Ionicons name="leaf" size={20} color={colors.primary} />
-              </View>
-              <View style={styles.perkTextWrap}>
-                <Text style={styles.perkTitle}>Free Healthy Swaps</Text>
-                <Text style={styles.perkDesc}>Lighter variations on any dish with zero XP cost.</Text>
-              </View>
-            </View>
-
-            <View style={styles.perkDivider} />
-
-            <View style={styles.perkRow}>
-              <View style={styles.perkIconWrap}>
-                <Ionicons name="flame" size={20} color={colors.primary} />
-              </View>
-              <View style={styles.perkTextWrap}>
-                <Text style={styles.perkTitle}>2x Kitchen XP</Text>
-                <Text style={styles.perkDesc}>Earn +100 XP every time you cook at home.</Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Plan Selector */}
-        <Text style={styles.sectionHeader}>CHOOSE YOUR PASS</Text>
-
-        {/* Monthly Option */}
-        <TouchableOpacity
-          style={[
-            styles.planOption,
-            selectedPlan === 'monthly' && styles.planOptionActive,
-          ]}
-          onPress={() => {
-            Haptics.selectionAsync().catch(() => {});
-            setSelectedPlan('monthly');
-          }}
-          activeOpacity={0.88}
-        >
-          <View style={styles.planRadio}>
-            <View
-              style={[
-                styles.planRadioInner,
-                selectedPlan === 'monthly' && styles.planRadioInnerActive,
-              ]}
-            />
-          </View>
-          <View style={styles.planInfo}>
-            <View style={styles.planTitleRow}>
-              <Text style={styles.planTitle}>Monthly Pass</Text>
-              <View style={styles.pillTag}>
-                <Text style={styles.pillTagText}>POPULAR</Text>
-              </View>
-            </View>
-            <Text style={styles.planSub}>Flexible, cancel anytime</Text>
-          </View>
-          <View style={styles.planPriceCol}>
-            <Text style={styles.planPriceMain}>{monthlyPrice}</Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* Yearly Option */}
-        <TouchableOpacity
-          style={[
-            styles.planOption,
-            selectedPlan === 'yearly' && styles.planOptionActive,
-          ]}
-          onPress={() => {
-            Haptics.selectionAsync().catch(() => {});
-            setSelectedPlan('yearly');
-          }}
-          activeOpacity={0.88}
-        >
-          <View style={styles.planRadio}>
-            <View
-              style={[
-                styles.planRadioInner,
-                selectedPlan === 'yearly' && styles.planRadioInnerActive,
-              ]}
-            />
-          </View>
-          <View style={styles.planInfo}>
-            <View style={styles.planTitleRow}>
-              <Text style={styles.planTitle}>Yearly Pass</Text>
-              <View style={[styles.pillTag, styles.pillTagHighlight]}>
-                <Text style={[styles.pillTagText, styles.pillTagTextHighlight]}>
-                  SAVE 17%
+            {isOnboarding ? (
+              <View style={styles.welcomeEyebrow}>
+                <Text style={styles.welcomeEyebrowText}>
+                  {countryName ? `${countryName.toUpperCase()} KITCHEN READY` : 'YOUR KITCHEN IS READY'}
                 </Text>
               </View>
-            </View>
-            <Text style={styles.planSub}>{yearly.perMonth} billed annually</Text>
-          </View>
-          <View style={styles.planPriceCol}>
-            <Text style={styles.planPriceMain}>{yearly.total}</Text>
-          </View>
-        </TouchableOpacity>
+            ) : null}
 
-        {/* Legal / Guarantee note */}
-        <Text style={styles.legalNote}>
-          {"Cancel anytime in your phone's App Store / Google Play subscriptions. No hidden fees."}
-        </Text>
+            <Text style={styles.heroTitle}>
+              {isOnboarding ? "Don't stop at 2 rolls a day." : 'Mama Dish Pro'}
+            </Text>
+            <Text style={styles.heroSubtitle}>
+              {isOnboarding
+                ? budgetLabel
+                  ? `Your ${budgetLabel} week is set. Unlock unlimited rolls & instant healthy swaps.`
+                  : 'Free caps at 2 rolls/day. Unlock unlimited picks & instant healthy swaps.'
+                : 'Unlimited meal decisions. Zero daily caps.'}
+            </Text>
+          </View>
+
+          {/* Crisp Free vs Pro Comparison Card on Onboarding, or Perks Card on default */}
+          {isOnboarding ? (
+            <View style={styles.compareCard}>
+              <View style={styles.compareHeaderRow}>
+                <Text style={styles.compareColFeature}>WHAT YOU GET</Text>
+                <Text style={styles.compareColFree}>FREE</Text>
+                <Text style={styles.compareColPro}>PRO</Text>
+              </View>
+
+              <View style={styles.perkDivider} />
+
+              <View style={styles.compareRow}>
+                <Text style={styles.compareLabel}>Daily Dice Rolls</Text>
+                <Text style={styles.compareValFree}>2 / day</Text>
+                <Text style={styles.compareValPro}>Unlimited</Text>
+              </View>
+
+              <View style={styles.perkDivider} />
+
+              <View style={styles.compareRow}>
+                <Text style={styles.compareLabel}>Healthy Swaps</Text>
+                <Text style={styles.compareValFree}>50 XP</Text>
+                <Text style={styles.compareValPro}>Free</Text>
+              </View>
+
+              <View style={styles.perkDivider} />
+
+              <View style={styles.compareRow}>
+                <Text style={styles.compareLabel}>Home-Cook XP</Text>
+                <Text style={styles.compareValFree}>1x</Text>
+                <Text style={styles.compareValPro}>2x Faster</Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.perksCard}>
+              <View style={styles.perkRow}>
+                <View style={styles.perkIconWrap}>
+                  <Ionicons name="dice" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.perkTextWrap}>
+                  <Text style={styles.perkTitle}>Unlimited Daily Rolls</Text>
+                  <Text style={styles.perkDesc}>Roll until you land on the exact meal you want.</Text>
+                </View>
+              </View>
+
+              <View style={styles.perkDivider} />
+
+              <View style={styles.perkRow}>
+                <View style={styles.perkIconWrap}>
+                  <Ionicons name="leaf" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.perkTextWrap}>
+                  <Text style={styles.perkTitle}>Free Healthy Swaps</Text>
+                  <Text style={styles.perkDesc}>Lighter variations on any dish with zero XP cost.</Text>
+                </View>
+              </View>
+
+              <View style={styles.perkDivider} />
+
+              <View style={styles.perkRow}>
+                <View style={styles.perkIconWrap}>
+                  <Ionicons name="flame" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.perkTextWrap}>
+                  <Text style={styles.perkTitle}>2x Kitchen XP</Text>
+                  <Text style={styles.perkDesc}>Earn +100 XP every time you cook at home.</Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Plan Selector */}
+          <Text style={styles.sectionHeader}>CHOOSE YOUR PASS</Text>
+
+          {/* Monthly Option */}
+          <TouchableOpacity
+            style={[
+              styles.planOption,
+              selectedPlan === 'monthly' && styles.planOptionActive,
+            ]}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setSelectedPlan('monthly');
+            }}
+            activeOpacity={0.88}
+          >
+            <View style={styles.planRadio}>
+              <View
+                style={[
+                  styles.planRadioInner,
+                  selectedPlan === 'monthly' && styles.planRadioInnerActive,
+                ]}
+              />
+            </View>
+            <View style={styles.planInfo}>
+              <View style={styles.planTitleRow}>
+                <Text style={styles.planTitle}>Monthly Pass</Text>
+                <View style={styles.pillTag}>
+                  <Text style={styles.pillTagText}>POPULAR</Text>
+                </View>
+              </View>
+              <Text style={styles.planSub}>Flexible, cancel anytime</Text>
+            </View>
+            <View style={styles.planPriceCol}>
+              {loadingOfferings ? (
+                <ShimmerBlock width={62} height={16} borderRadius={6} />
+              ) : (
+                <Text style={styles.planPriceMain}>{monthlyPrice}</Text>
+              )}
+            </View>
+          </TouchableOpacity>
+
+          {/* Yearly Option */}
+          <TouchableOpacity
+            style={[
+              styles.planOption,
+              selectedPlan === 'yearly' && styles.planOptionActive,
+            ]}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setSelectedPlan('yearly');
+            }}
+            activeOpacity={0.88}
+          >
+            <View style={styles.planRadio}>
+              <View
+                style={[
+                  styles.planRadioInner,
+                  selectedPlan === 'yearly' && styles.planRadioInnerActive,
+                ]}
+              />
+            </View>
+            <View style={styles.planInfo}>
+              <View style={styles.planTitleRow}>
+                <Text style={styles.planTitle}>Yearly Pass</Text>
+                <View style={[styles.pillTag, styles.pillTagHighlight]}>
+                  <Text style={[styles.pillTagText, styles.pillTagTextHighlight]}>
+                    SAVE 17%
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.planSub}>{yearly.perMonth} billed annually</Text>
+            </View>
+            <View style={styles.planPriceCol}>
+              {loadingOfferings ? (
+                <ShimmerBlock width={68} height={16} borderRadius={6} />
+              ) : (
+                <Text style={styles.planPriceMain}>{yearly.total}</Text>
+              )}
+            </View>
+          </TouchableOpacity>
+
+          {/* Store-Compliant Renewal & Legal Footer */}
+          <Text style={styles.legalNote}>
+            Auto-renews unless canceled at least 24 hours before renewal in Google Play or App Store subscriptions.
+          </Text>
+          <View style={styles.legalLinksRow}>
+            <TouchableOpacity
+              onPress={handleOpenTerms}
+              hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
+            >
+              <Text style={styles.legalLinkText}>Terms of Service</Text>
+            </TouchableOpacity>
+            <Text style={styles.legalDot}>·</Text>
+            <TouchableOpacity
+              onPress={handleOpenPrivacy}
+              hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
+            >
+              <Text style={styles.legalLinkText}>Privacy Policy</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </ScrollView>
+
+      {/* Floating Glass Top Bar pinned above the Editorial Hero */}
+      <View
+        style={[styles.topBar, { paddingTop: topInset + 8 }]}
+        pointerEvents="box-none"
+      >
+        {isOnboarding ? (
+          <TouchableOpacity
+            style={styles.glassPillBtn}
+            onPress={onClose}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel="Continue with Free"
+          >
+            <Text style={styles.glassPillText}>Not now</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={styles.glassCloseBtn}
+            onPress={onClose}
+            hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+            accessibilityRole="button"
+            accessibilityLabel="Close paywall"
+          >
+            <Ionicons name="close" size={21} color="#FFFFFF" />
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          style={styles.glassPillBtn}
+          onPress={handleRestore}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel="Restore purchases"
+        >
+          <Text style={styles.glassPillText}>Restore</Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Floating Bottom CTA Button (+ clear soft-paywall Free option on onboarding) */}
       <View style={[styles.bottomBar, { paddingBottom: bottomInset + 12 }]}>
         <TouchableOpacity
-          style={[styles.ctaButton, loading && styles.ctaButtonDisabled]}
+          style={[styles.ctaButton, (loading || loadingOfferings) && styles.ctaButtonDisabled]}
           onPress={handlePurchase}
           activeOpacity={0.88}
-          disabled={loading}
+          disabled={loading || loadingOfferings}
         >
           {loading ? (
             <ActivityIndicator color="#FFFFFF" />
@@ -450,53 +547,87 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     paddingBottom: 10,
-    zIndex: 10,
+    zIndex: 20,
   },
-  closeBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(36, 40, 32, 0.10)',
+  glassCloseBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(20, 24, 18, 0.48)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  restoreBtn: {
-    paddingHorizontal: 12,
+  glassPillBtn: {
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: 'rgba(102, 112, 74, 0.12)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(20, 24, 18, 0.48)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
   },
-  restoreText: {
-    fontSize: 13,
+  glassPillText: {
+    fontSize: 12.5,
     fontWeight: '700',
-    color: colors.primary,
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
   },
   scrollArea: {
     flex: 1,
   },
   scrollContent: {
+    paddingTop: 0,
+  },
+  heroBanner: {
+    width: '100%',
+    overflow: 'hidden',
+    backgroundColor: '#242A1E',
+  },
+  heroBannerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  bodyPadding: {
     paddingHorizontal: 22,
-    paddingTop: 8,
   },
   heroSection: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginTop: -56,
+    marginBottom: 18,
   },
-  avatarWrap: {
+  avatarStage: {
     position: 'relative',
-    marginBottom: 14,
+    width: 106,
+    height: 106,
+    borderRadius: 53,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+    borderWidth: 3,
+    borderColor: 'rgba(255, 255, 255, 0.92)',
+    shadowColor: '#242820',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 16,
+    elevation: 6,
   },
   proBadge: {
     position: 'absolute',
-    bottom: -4,
-    right: -4,
+    bottom: 2,
+    right: -2,
     backgroundColor: colors.primary,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 10,
     borderWidth: 2,
@@ -506,11 +637,13 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '900',
     color: '#FFFFFF',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
   },
   heroTitle: {
-    fontSize: 26,
-    fontWeight: '900',
+    fontSize: 28,
+    lineHeight: 34,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '600',
     color: colors.text.primary,
     letterSpacing: -0.4,
     marginBottom: 6,
@@ -521,7 +654,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: colors.text.secondary,
     textAlign: 'center',
-    maxWidth: 290,
+    maxWidth: 296,
   },
   perksCard: {
     backgroundColor: 'rgba(255, 255, 255, 0.82)',
@@ -656,7 +789,25 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
     textAlign: 'center',
     marginTop: 10,
-    marginHorizontal: 16,
+    marginHorizontal: 12,
+  },
+  legalLinksRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  legalLinkText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: colors.primary,
+    textDecorationLine: 'underline',
+  },
+  legalDot: {
+    fontSize: 12,
+    color: colors.text.muted,
   },
   bottomBar: {
     position: 'absolute',

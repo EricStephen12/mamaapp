@@ -314,7 +314,7 @@ export const AtHomeMealDetails: React.FC<Props> = ({ navigation, route }) => {
             style={[styles.cookedButton, { marginTop: 12, paddingHorizontal: 24 }]}
             onPress={() => navigation.navigate('YourDailyEdit')}
           >
-            <Text style={styles.cookedButtonText}>Go to Daily Edit</Text>
+            <Text style={styles.cookedButtonText}>Back to Home</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -827,7 +827,7 @@ export const AtHomeMealDetails: React.FC<Props> = ({ navigation, route }) => {
                     {isHealthyRemix
                       ? 'Healthy ✓'
                       : healthyUnlocked || preferencesStore.isMamaPlus()
-                      ? 'Healthy · Plus'
+                      ? 'Healthy · Pro'
                       : 'Healthy · 50 XP'}
                   </Text>
                 </TouchableOpacity>
