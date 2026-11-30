@@ -167,7 +167,7 @@ export class VideoService {
     ingredients?: string[],
   ): Promise<VideoResult | null> {
     const rapidApiKey = process.env.RAPIDAPI_KEY;
-    const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-video-no-watermark2.p.rapidapi.com';
+    const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
 
     if (!rapidApiKey) {
       console.warn('[VideoService] RAPIDAPI_KEY is not configured in environment.');
@@ -205,7 +205,10 @@ export class VideoService {
       const query = this.buildSearchQuery(dishName, ingredients);
 
       try {
-        const url = `https://${rapidApiHost}/feed/search?keywords=${encodeURIComponent(query)}&count=5&cursor=0`;
+        const searchPath =
+          process.env.RAPIDAPI_TIKTOK_SEARCH_PATH ||
+          (rapidApiHost.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
+        const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=5&cursor=0`;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 10000);
 
