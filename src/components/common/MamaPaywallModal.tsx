@@ -528,7 +528,14 @@ export const MamaPaywallModal: React.FC<MamaPaywallProps & { visible: boolean }>
 }) => {
   if (!visible) return null;
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
       <MamaPaywallContent
         onClose={onClose}
         onSubscribed={onSubscribed}

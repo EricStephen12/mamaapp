@@ -290,6 +290,8 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="none"
       onRequestClose={handleClose}
     >

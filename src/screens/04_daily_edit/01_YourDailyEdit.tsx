@@ -21,7 +21,7 @@ import { mamaAlert } from '../../services/mamaAlert';
 import { BottomNavigation, NavTab } from '../../components/navigation/BottomNavigation';
 import { useTabNavigation } from '../../context/TabNavigationContext';
 import { TactileToast } from '../../components/common/TactileToast';
-import { MamaCharacter, MamaPose } from '../../components/common/MamaCharacter';
+import { MamaPose } from '../../components/common/MamaCharacter';
 import {
   preferencesStore,
   UserKitchenPass,
@@ -759,17 +759,43 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             },
           ]}
         >
-          {/* Cheeky Mama Check-In: pops up ONLY if user actually spent time on a recipe without logging it */}
-          {pendingCheckIn ? (
+          {/* 1. HERO CAROUSEL & ROLL ACTION (Tactile Curated 3-Poster Deck) */}
+          <MealCardDeck
+            meals={mealsDeck}
+            activeIndex={activeMealIndex}
+            onSelectMealIndex={handleSelectMealIndex}
+            kitchenPass={kitchenPass}
+            isRolling={isRolling}
+            isLoadingDeck={isLoadingDeck}
+            onRetryDeck={() => loadLiveDeckForPass(mealPeriod, kitchenPass, pantryItems, true)}
+            onPressCard={handleCookMeal}
+            onRollPress={handleRollAgain}
+            onCyclePeriod={handleCycleMealPeriod}
+            headerTitle={periodTitle}
+          />
+
+          {/* Compact Cook Check-In Strip (sits neatly BELOW the hero card when deck is loaded) */}
+          {pendingCheckIn && mealsDeck.length > 0 ? (
             <View style={styles.checkInCard}>
               <View style={styles.checkInTopRow}>
-                <MamaCharacter pose="judging" size={56} isSpeaking={false} />
                 <View style={styles.checkInTextWrap}>
-                  <Text style={styles.checkInEyebrow}>QUICK CHECK-IN</Text>
-                  <Text style={styles.checkInPrompt}>
-                    Did you cook <Text style={styles.checkInDish}>{pendingCheckIn.title}</Text>?
+                  <Text style={styles.checkInEyebrow}>COOK CHECK-IN</Text>
+                  <Text style={styles.checkInPrompt} numberOfLines={2}>
+                    Did you make <Text style={styles.checkInDish}>{pendingCheckIn.title}</Text>?
                   </Text>
                 </View>
+                <TouchableOpacity
+                  style={styles.checkInCloseBtn}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    preferencesStore.clearPendingCookCheckIn();
+                    setPendingCheckIn(null);
+                  }}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityLabel="Dismiss check-in"
+                >
+                  <Ionicons name="close" size={16} color={colors.text.muted} />
+                </TouchableOpacity>
               </View>
               <View style={styles.checkInActions}>
                 <TouchableOpacity
@@ -790,8 +816,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                     });
                   }}
                 >
-                  <Ionicons name="restaurant" size={14} color="#FFFFFF" />
-                  <Text style={styles.checkInBtnPrimaryText}>Yes, I ate!</Text>
+                  <Ionicons name="checkmark-circle" size={15} color="#FFFFFF" />
+                  <Text style={styles.checkInBtnPrimaryText}>Yes, cooked it</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.checkInBtnSecondary}
@@ -800,29 +826,14 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                     Haptics.selectionAsync().catch(() => {});
                     preferencesStore.clearPendingCookCheckIn();
                     setPendingCheckIn(null);
-                    setToastMessage('Haha fair enough! Let’s find tonight’s real plate.');
+                    setToastMessage('No worries! Let’s pick tonight’s plate.');
                   }}
                 >
-                  <Text style={styles.checkInBtnSecondaryText}>Just peeking</Text>
+                  <Text style={styles.checkInBtnSecondaryText}>Not yet</Text>
                 </TouchableOpacity>
               </View>
             </View>
           ) : null}
-
-          {/* 1. HERO CAROUSEL & ROLL ACTION (Tactile Curated 3-Poster Deck) */}
-          <MealCardDeck
-            meals={mealsDeck}
-            activeIndex={activeMealIndex}
-            onSelectMealIndex={handleSelectMealIndex}
-            kitchenPass={kitchenPass}
-            isRolling={isRolling}
-            isLoadingDeck={isLoadingDeck}
-            onRetryDeck={() => loadLiveDeckForPass(mealPeriod, kitchenPass, pantryItems, true)}
-            onPressCard={handleCookMeal}
-            onRollPress={handleRollAgain}
-            onCyclePeriod={handleCycleMealPeriod}
-            headerTitle={periodTitle}
-          />
 
           {/* Earned Home Streak & Delivery Savings Pride Pill (only shown once user cooks >= 1 meal!) */}
           {(() => {
@@ -997,18 +1008,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                 label: `Unlock Mama Pro (${rollLimitPrice || '$1/mo'})`,
                 variant: 'primary',
                 icon: 'ribbon',
-                onPress: async () => {
+                onPress: () => {
                   setRollLimitPrice(null);
-                  const outcome = await subscriptionService.presentPaywallIfNeeded();
-                  if (outcome === 'purchased' || outcome === 'restored') {
-                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                    setToastMessage('Welcome to Mama Dish Pro! Unlimited rolls unlocked.');
-                    setPendingRolledMeal(null);
-                    setRollRevealVisible(true);
-                    executeRoll();
-                  } else if (outcome === 'unavailable' || outcome === 'error') {
-                    setPaywallModalVisible(true);
-                  }
+                  setPaywallModalVisible(true);
                 },
               },
               ...(bonusAlreadyUsed
@@ -1693,37 +1695,42 @@ const styles = StyleSheet.create({
   },
   checkInCard: {
     marginHorizontal: 16,
-    marginBottom: 12,
+    marginTop: 10,
+    marginBottom: 4,
     backgroundColor: 'rgba(255, 252, 247, 0.96)',
-    borderRadius: 20,
-    padding: 14,
+    borderRadius: 18,
+    padding: 13,
     borderWidth: 1,
-    borderColor: 'rgba(102, 112, 74, 0.28)',
-    shadowColor: '#242820',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
-    gap: 12,
+    borderColor: 'rgba(102, 112, 74, 0.2)',
+    gap: 10,
   },
   checkInTopRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  checkInCloseBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(36, 40, 32, 0.06)',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'center',
   },
   checkInTextWrap: {
     flex: 1,
     gap: 2,
   },
   checkInEyebrow: {
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.9,
     color: colors.primary,
   },
   checkInPrompt: {
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 14,
+    lineHeight: 19,
     color: colors.text.primary,
     fontWeight: '500',
   },

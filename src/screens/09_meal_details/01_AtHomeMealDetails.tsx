@@ -174,22 +174,8 @@ export const AtHomeMealDetails: React.FC<Props> = ({ navigation, route }) => {
     });
   };
 
-  // Distinguish actual cooking from quick 5-second browsing:
-  // if the user lingers on this recipe for 35s+, remember it so Mama can warmly check in later!
-  useEffect(() => {
-    if (!params?.title) return;
-    const engageTimer = setTimeout(() => {
-      if (!hasCookedRef.current && params?.title) {
-        const baseCost = typeof params.costNumeric === 'number' ? params.costNumeric : 2.0;
-        preferencesStore.setPendingCookCheckIn({
-          mealId: params.id || params.title,
-          title: params.title,
-          estCost: baseCost * portions,
-        });
-      }
-    }, 35000);
-    return () => clearTimeout(engageTimer);
-  }, [params?.id, params?.title, params?.costNumeric, portions]);
+  // Note: Cook check-in only triggers on explicit cooking actions (markCookingIntent: checking off
+  // ingredients, starting a step timer, or entering Cook Mode), never just from passively browsing a recipe.
 
   // Countdown timer loop
   useEffect(() => {

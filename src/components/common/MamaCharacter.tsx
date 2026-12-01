@@ -406,7 +406,8 @@ export const MamaCharacter: React.FC<MamaCharacterProps> = ({
           : '8deg';
 
   // Exact arm layer geometry pinned to left & right shoulder sockets
-  const armBoxPx = size * (150 / 260);
+  // Expanded 210x210 viewBox (-30..-30 -> center stays at 75,75) so the wooden spoon tip never clips!
+  const armBoxPx = size * (210 / 260);
   const leftShoulderX = size * (62 / 260);
   const rightShoulderX = size * (198 / 260);
   const shoulderY = size * (146 / 260);
@@ -477,7 +478,7 @@ export const MamaCharacter: React.FC<MamaCharacterProps> = ({
               transform: [{ rotate: leftArmRotate }],
             }}
           >
-            <Svg width={armBoxPx} height={armBoxPx} viewBox="0 0 150 150">
+            <Svg width={armBoxPx} height={armBoxPx} viewBox="-30 -30 210 210">
               <Path
                 d="M 79 75 Q 51 63 47 47"
                 fill="none"
@@ -511,7 +512,7 @@ export const MamaCharacter: React.FC<MamaCharacterProps> = ({
               transform: [{ rotate: rightArmRotate }],
             }}
           >
-            <Svg width={armBoxPx} height={armBoxPx} viewBox="0 0 150 150">
+            <Svg width={armBoxPx} height={armBoxPx} viewBox="-30 -30 210 210">
               {showSpoon ? (
                 <G transform="translate(99, 49) rotate(12)">
                   <Rect
@@ -777,6 +778,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    overflow: 'visible',
   },
   layerFill: {
     position: 'absolute',

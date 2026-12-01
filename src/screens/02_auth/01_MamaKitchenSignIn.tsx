@@ -328,6 +328,8 @@ export const MamaKitchenSignIn: React.FC<Props> = ({ navigation }) => {
       <Modal
         visible={resetModalVisible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setResetModalVisible(false)}
       >

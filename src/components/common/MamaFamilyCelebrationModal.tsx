@@ -150,7 +150,14 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClaimReward}>
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="none"
+      onRequestClose={onClaimReward}
+    >
       <Animated.View
         style={[styles.backdrop, { paddingBottom: modalBottomInset, opacity: backdropOpacity }]}
       >

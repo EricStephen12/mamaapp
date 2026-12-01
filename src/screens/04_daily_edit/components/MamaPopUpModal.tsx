@@ -92,6 +92,8 @@ export const MamaPopUpModal: React.FC<MamaPopUpModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="none"
       onRequestClose={onClose}
     >

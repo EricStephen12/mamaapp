@@ -3,15 +3,17 @@ import {
   Modal,
   View,
   Text,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
   Animated,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors } from '../../theme/colors';
+import { typography } from '../../theme/typography';
 import { MamaCharacter, MamaPose } from './MamaCharacter';
-import { useModalBottomInset } from '../../hooks/useBottomNavInset';
 
 export interface MamaMomentAction {
   label: string;
@@ -47,7 +49,9 @@ export const MamaMomentModal: React.FC<MamaMomentModalProps> = ({
 }) => {
   const opacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(0.88)).current;
-  const modalBottomInset = useModalBottomInset(22);
+  const insets = useSafeAreaInsets();
+  const topPad = Math.max(insets.top, 20);
+  const bottomPad = Math.max(insets.bottom, 22);
 
   const bowlPose: MamaPose =
     mood === 'judging' || mood === 'auntie'
@@ -85,72 +89,90 @@ export const MamaMomentModal: React.FC<MamaMomentModalProps> = ({
     <Animated.View
       style={[
         styles.backdrop,
-        { paddingBottom: modalBottomInset },
+        { paddingTop: topPad, paddingBottom: bottomPad },
         inline && styles.inlineBackdrop,
         { opacity },
       ]}
     >
       <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
       <Animated.View style={[styles.card, { transform: [{ scale }] }]}>
-        {/* Single Unified Living Mama Bowl */}
-        <View style={styles.avatarStage}>
-          <MamaCharacter pose={bowlPose} size={90} isSpeaking={false} />
-        </View>
+        <TouchableOpacity
+          style={styles.closeBtn}
+          onPress={onClose}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
+          <Ionicons name="close" size={17} color={colors.text.secondary} />
+        </TouchableOpacity>
 
-        <View style={styles.eyebrowPill}>
-          <Text style={styles.eyebrowText}>{eyebrow}</Text>
-        </View>
+        <ScrollView
+          style={styles.cardScroll}
+          contentContainerStyle={styles.cardContent}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          {/* Single Unified Living Mama Bowl */}
+          <View style={styles.avatarStage}>
+            <MamaCharacter pose={bowlPose} size={86} isSpeaking={false} />
+          </View>
 
-        <Text style={styles.title}>{title}</Text>
-        {message ? <Text style={styles.message}>{message}</Text> : null}
+          <View style={styles.eyebrowPill}>
+            <Text style={styles.eyebrowText}>{eyebrow}</Text>
+          </View>
 
-        <View style={styles.actionsWrap}>
-          {actions.map((action, idx) => {
-            const variant = action.variant || (idx === 0 ? 'primary' : 'secondary');
-            return (
-              <TouchableOpacity
-                key={`${action.label}-${idx}`}
-                style={[
-                  styles.actionBtn,
-                  variant === 'primary' && styles.actionBtnPrimary,
-                  variant === 'secondary' && styles.actionBtnSecondary,
-                  variant === 'destructive' && styles.actionBtnDestructive,
-                  variant === 'ghost' && styles.actionBtnGhost,
-                ]}
-                activeOpacity={0.85}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  action.onPress();
-                }}
-              >
-                {action.icon ? (
-                  <Ionicons
-                    name={action.icon}
-                    size={16}
-                    color={
-                      variant === 'primary'
-                        ? '#FFFFFF'
-                        : variant === 'destructive'
-                          ? '#B9382C'
-                          : colors.primary
-                    }
-                  />
-                ) : null}
-                <Text
+          <Text style={styles.title}>{title}</Text>
+          {message ? <Text style={styles.message}>{message}</Text> : null}
+
+          <View style={styles.actionsWrap}>
+            {actions.map((action, idx) => {
+              const variant = action.variant || (idx === 0 ? 'primary' : 'secondary');
+              return (
+                <TouchableOpacity
+                  key={`${action.label}-${idx}`}
                   style={[
-                    styles.actionText,
-                    variant === 'primary' && styles.actionTextPrimary,
-                    variant === 'secondary' && styles.actionTextSecondary,
-                    variant === 'destructive' && styles.actionTextDestructive,
-                    variant === 'ghost' && styles.actionTextGhost,
+                    styles.actionBtn,
+                    variant === 'primary' && styles.actionBtnPrimary,
+                    variant === 'secondary' && styles.actionBtnSecondary,
+                    variant === 'destructive' && styles.actionBtnDestructive,
+                    variant === 'ghost' && styles.actionBtnGhost,
                   ]}
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    action.onPress();
+                  }}
                 >
-                  {action.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                  {action.icon ? (
+                    <Ionicons
+                      name={action.icon}
+                      size={16}
+                      color={
+                        variant === 'primary'
+                          ? '#FFFFFF'
+                          : variant === 'destructive'
+                            ? '#B9382C'
+                            : colors.primary
+                      }
+                    />
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.actionText,
+                      variant === 'primary' && styles.actionTextPrimary,
+                      variant === 'secondary' && styles.actionTextSecondary,
+                      variant === 'destructive' && styles.actionTextDestructive,
+                      variant === 'ghost' && styles.actionTextGhost,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {action.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
       </Animated.View>
     </Animated.View>
   );
@@ -160,7 +182,14 @@ export const MamaMomentModal: React.FC<MamaMomentModalProps> = ({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="none"
+      onRequestClose={onClose}
+    >
       {overlayBody}
     </Modal>
   );
@@ -169,10 +198,10 @@ export const MamaMomentModal: React.FC<MamaMomentModalProps> = ({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(20, 24, 16, 0.7)',
+    backgroundColor: 'rgba(20, 24, 16, 0.72)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 22,
+    paddingHorizontal: 20,
   },
   inlineBackdrop: {
     position: 'absolute',
@@ -185,23 +214,42 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 360,
+    maxWidth: 356,
+    maxHeight: '86%',
     backgroundColor: colors.background,
-    borderRadius: 26,
+    borderRadius: 28,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(102, 112, 74, 0.22)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.26,
+    shadowRadius: 22,
+    elevation: 12,
+  },
+  closeBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    zIndex: 5,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(36, 40, 32, 0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardScroll: {
+    width: '100%',
+  },
+  cardContent: {
     paddingHorizontal: 22,
     paddingTop: 22,
     paddingBottom: 18,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(102, 112, 74, 0.24)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 10,
   },
   avatarStage: {
-    marginBottom: 12,
+    marginBottom: 8,
   },
   eyebrowPill: {
     backgroundColor: 'rgba(102, 112, 74, 0.12)',
@@ -217,8 +265,10 @@ const styles = StyleSheet.create({
     color: colors.primary,
   },
   title: {
-    fontSize: 20,
-    fontWeight: '900',
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '600',
     color: colors.text.primary,
     textAlign: 'center',
     letterSpacing: -0.3,
@@ -229,7 +279,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: colors.text.secondary,
     textAlign: 'center',
-    marginBottom: 20,
+    marginBottom: 18,
   },
   actionsWrap: {
     width: '100%',

@@ -113,6 +113,8 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="none"
       onRequestClose={onClose}
     >
@@ -281,6 +283,8 @@ export const DishRewardModal: React.FC<DishRewardModalProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="none"
       onRequestClose={onClaimReward}
     >
