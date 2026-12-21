@@ -22,7 +22,7 @@ import {
 import { pantryService } from '../../services/api/pantryService';
 import { getCurrentTimeOfDay, rollService } from '../../services/api/rollService';
 import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
-import { livingMamaService, EatingMode } from '../../services/livingMamaService';
+import { livingMamaService } from '../../services/livingMamaService';
 import { playRevealThudHaptics } from '../../utils/mamaHaptics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MakeItYours'>;
@@ -60,32 +60,6 @@ const GOAL_CARDS: {
   { id: 'balanced', title: 'Daily Energy', subtitle: 'Steady all-day fuel', icon: 'fitness-outline' },
 ];
 
-const EATING_MODES: {
-  id: EatingMode | 'both';
-  title: string;
-  subtitle: string;
-  icon: keyof typeof Ionicons.glyphMap;
-}[] = [
-  {
-    id: 'home',
-    title: 'Mostly Cooking',
-    subtitle: 'Simple home meals & quick recipes',
-    icon: 'restaurant-outline',
-  },
-  {
-    id: 'outside',
-    title: 'Mostly Buying Out',
-    subtitle: 'Smart street & restaurant picks',
-    icon: 'bag-handle-outline',
-  },
-  {
-    id: 'both',
-    title: 'A Mix of Both',
-    subtitle: 'Switch Home / Buying Out anytime',
-    icon: 'swap-horizontal-outline',
-  },
-];
-
 const QUICK_STAPLES = [
   'Eggs',
   'Chicken',
@@ -110,11 +84,10 @@ const QUICK_DIET_SKIPS = [
 
 export const MakeItYours: React.FC<Props> = ({ navigation }) => {
   const existingPass = preferencesStore.getKitchenPass();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [selectedGoal, setSelectedGoal] = useState<BodyGoal>(
     existingPass.bodyGoal || 'muscle_gym'
   );
-  const [selectedMode, setSelectedMode] = useState<EatingMode | 'both'>('home');
   const [selectedCountryId, setSelectedCountryId] = useState<string>(() =>
     detectDefaultCountryId(existingPass.country)
   );
@@ -133,18 +106,16 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
     SUPPORTED_COUNTRIES.find((c) => c.id === selectedCountryId) || SUPPORTED_COUNTRIES[0];
 
   const finishOnboarding = useCallback(
-    (overrides?: { goal?: BodyGoal; mode?: EatingMode | 'both' }) => {
+    (overrideGoal?: BodyGoal) => {
       if (hasLaunchedRef.current) return;
       hasLaunchedRef.current = true;
       playRevealThudHaptics();
 
-      const finalGoal = overrides?.goal || selectedGoal;
-      const finalModeChoice = overrides?.mode || selectedMode;
-      const effectiveMode: EatingMode = finalModeChoice === 'outside' ? 'outside' : 'home';
+      const finalGoal = overrideGoal || selectedGoal;
       const goalCfg = BODY_GOAL_CONFIG[finalGoal] || BODY_GOAL_CONFIG.balanced;
       const staples = selectedStaples.length > 0 ? selectedStaples : ['Eggs', 'Chicken', 'Fish'];
 
-      livingMamaService.setEatingMode(effectiveMode);
+      livingMamaService.setEatingMode('home');
       rollService.resetForRegionChange();
       pantryService
         .syncItems(staples.map((name) => ({ name, category: 'pantryStaples' })))
@@ -161,19 +132,13 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
 
       navigation.replace('YourDailyEdit');
     },
-    [selectedGoal, selectedMode, selectedCountryId, selectedStaples, selectedDiets, navigation]
+    [selectedGoal, selectedCountryId, selectedStaples, selectedDiets, navigation]
   );
 
   const handlePickGoal = (goalId: BodyGoal) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSelectedGoal(goalId);
     setStep(2);
-  };
-
-  const handlePickMode = (mode: EatingMode | 'both') => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setSelectedMode(mode);
-    setStep(3);
   };
 
   const toggleStaple = (item: string) => {
@@ -195,15 +160,15 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
       <StatusBar style="dark" />
       <KitchenAtmosphere period={getCurrentTimeOfDay()} />
 
-      {/* Minimal TikTok-style Top Bar */}
+      {/* Minimal 2-Step TikTok-Style Top Bar */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
-          {step > 1 ? (
+          {step === 2 ? (
             <TouchableOpacity
               style={styles.backBtn}
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
-                setStep((s) => (s === 3 ? 2 : 1));
+                setStep(1);
               }}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityLabel="Go back"
@@ -237,7 +202,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
 
       {/* Progress Bar */}
       <View style={styles.progressTrackWrap}>
-        <View style={[styles.progressTrackFill, { width: `${(step / 3) * 100}%` }]} />
+        <View style={[styles.progressTrackFill, { width: `${(step / 2) * 100}%` }]} />
       </View>
 
       {showCountryPicker ? (
@@ -281,7 +246,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
       >
         {step === 1 ? (
           <View style={styles.stepWrap}>
-            <Text style={styles.stepEyebrow}>STEP 1 OF 3</Text>
+            <Text style={styles.stepEyebrow}>STEP 1 OF 2</Text>
             <Text style={styles.headline}>Pick your food goal</Text>
             <Text style={styles.subhead}>
               Your feed tunes immediately to what you tap.
@@ -330,53 +295,9 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
               })}
             </View>
           </View>
-        ) : step === 2 ? (
-          <View style={styles.stepWrap}>
-            <Text style={styles.stepEyebrow}>STEP 2 OF 3</Text>
-            <Text style={styles.headline}>How do you usually eat?</Text>
-            <Text style={styles.subhead}>
-              We’ll show real meals that match your day. You can switch anytime.
-            </Text>
-
-            <View style={styles.modeList}>
-              {EATING_MODES.map((opt) => {
-                const selected = opt.id === selectedMode;
-                return (
-                  <TouchableOpacity
-                    key={opt.id}
-                    style={[styles.modeCard, selected && styles.modeCardSelected]}
-                    onPress={() => handlePickMode(opt.id)}
-                    activeOpacity={0.84}
-                  >
-                    <View
-                      style={[
-                        styles.modeIconCircle,
-                        selected && styles.modeIconCircleSelected,
-                      ]}
-                    >
-                      <Ionicons
-                        name={opt.icon}
-                        size={22}
-                        color={selected ? '#FFFFFF' : colors.primary}
-                      />
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.modeTitle}>{opt.title}</Text>
-                      <Text style={styles.modeSub}>{opt.subtitle}</Text>
-                    </View>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={18}
-                      color={colors.text.secondary}
-                    />
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
         ) : (
           <View style={styles.stepWrap}>
-            <Text style={styles.stepEyebrow}>STEP 3 OF 3 · OPTIONAL</Text>
+            <Text style={styles.stepEyebrow}>STEP 2 OF 2 · OPTIONAL</Text>
             <Text style={styles.headline}>Foods you love or skip</Text>
             <Text style={styles.subhead}>
               Quick tap so we never show foods you don’t eat.
@@ -426,8 +347,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
         )}
       </ScrollView>
 
-      {/* Bottom CTA on Step 3 (Steps 1 & 2 auto-advance on 1 tap!) */}
-      {step === 3 ? (
+      {step === 2 ? (
         <View style={styles.footerWrap}>
           <TouchableOpacity
             style={styles.startBtn}
@@ -604,44 +524,6 @@ const styles = StyleSheet.create({
   },
   goalCardSubSelected: {
     color: 'rgba(255, 255, 255, 0.85)',
-  },
-  modeList: {
-    gap: 11,
-  },
-  modeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(36, 40, 32, 0.08)',
-  },
-  modeCardSelected: {
-    borderColor: colors.primary,
-    backgroundColor: 'rgba(88, 103, 58, 0.06)',
-  },
-  modeIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(88, 103, 58, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeIconCircleSelected: {
-    backgroundColor: colors.primary,
-  },
-  modeTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: colors.text.primary,
-  },
-  modeSub: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: colors.text.secondary,
   },
   groupLabel: {
     fontSize: 13.5,

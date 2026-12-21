@@ -143,18 +143,12 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     pantryService.getCachedPantry().map((i) => i.name)
   );
 
-  const [eatingMode, setEatingMode] = useState<EatingMode>(
-    () => livingMamaService.getState().eatingMode
-  );
+  const [eatingMode, setEatingMode] = useState<EatingMode>('home');
 
   const [candidateMeals, setCandidateMeals] = useState<RolledMeal[]>(() => {
-    const mode = livingMamaService.getState().eatingMode;
     const period = getCurrentTimeOfDay();
     const pass = preferencesStore.getKitchenPass();
-    const base =
-      mode === 'outside'
-        ? getOutsideSmartMealDeck(period, pass)
-        : getInitialMealDeck(period, pass, 10);
+    const base = getInitialMealDeck(period, pass, 10);
     return livingMamaService.rankMealsForUser(
       base,
       savedMealsService.getCachedMeals().map((m) => m.title.toLowerCase())
@@ -164,10 +158,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [deckVideos, setDeckVideos] = useState<Record<string, MealVideoData>>(() => {
     const initial: Record<string, MealVideoData> = {};
     const pass = preferencesStore.getKitchenPass();
-    const mode = livingMamaService.getState().eatingMode;
     const seed = getInitialMealDeck(getCurrentTimeOfDay(), pass, 10);
     seed.forEach((m) => {
-      const hit = VideoService.getCachedVideo(m.title, { goal: pass.bodyGoal, mode });
+      const hit = VideoService.getCachedVideo(m.title, { goal: pass.bodyGoal, mode: 'home' });
       if (hit?.videoUrl) {
         initial[m.title] = hit;
       }
@@ -1647,47 +1640,11 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         </View>
       ) : null}
 
-      {/* Goal & At Home / Buying Out Switcher */}
+      {/* Goal Switcher & Weekly Plan Progress */}
       {goalPickerOpen ? (
         <View
           style={[styles.goalPopover, { top: Math.max(insets.top + 52, 60) }]}
         >
-          <View style={styles.modeSwitchRow}>
-            <TouchableOpacity
-              style={[
-                styles.modeOptionBtn,
-                eatingMode === 'home' && styles.modeOptionBtnActive,
-              ]}
-              onPress={() => handleSelectEatingMode('home')}
-            >
-              <Text
-                style={[
-                  styles.modeOptionText,
-                  eatingMode === 'home' && styles.modeOptionTextActive,
-                ]}
-              >
-                At Home
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.modeOptionBtn,
-                eatingMode === 'outside' && styles.modeOptionBtnActive,
-              ]}
-              onPress={() => handleSelectEatingMode('outside')}
-            >
-              <Text
-                style={[
-                  styles.modeOptionText,
-                  eatingMode === 'outside' && styles.modeOptionTextActive,
-                ]}
-              >
-                Buying Out
-              </Text>
-            </TouchableOpacity>
-          </View>
-
           <View style={styles.goalChipsWrap}>
             {GOAL_CHIP_ORDER.map((gId) => {
               const cfg = BODY_GOAL_CONFIG[gId];
