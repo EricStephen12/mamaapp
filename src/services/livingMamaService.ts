@@ -116,6 +116,7 @@ interface PersistedMamaBrain {
   styleNote: string;
   memories: MamaMemoryItem[];
   todayPlates: LoggedPlateItem[];
+  plateHistory: LoggedPlateItem[];
   recentTurns: MamaChatTurn[];
   lingeredDishes: string[];
   fastSkippedDishes: string[];
@@ -128,6 +129,7 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   styleNote: '',
   memories: [],
   todayPlates: [],
+  plateHistory: [],
   recentTurns: [],
   lingeredDishes: [],
   fastSkippedDishes: [],
@@ -136,11 +138,42 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   eatingMode: 'home',
 };
 
-function getTodayKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-    now.getDate()
+function formatDateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
   ).padStart(2, '0')}`;
+}
+
+function getTodayKey(): string {
+  return formatDateKey(new Date());
+}
+
+const HISTORY_RETENTION_DAYS = 90;
+const HISTORY_MAX_ITEMS = 300;
+
+function prunePlateHistory(items: LoggedPlateItem[]): LoggedPlateItem[] {
+  const cutoff = Date.now() - HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  return items
+    .filter((p) => p && p.dateKey && (p.timestamp || 0) >= cutoff)
+    .slice(-HISTORY_MAX_ITEMS);
+}
+
+function mergePlatesById(a: LoggedPlateItem[], b: LoggedPlateItem[]): LoggedPlateItem[] {
+  const map = new Map<string, LoggedPlateItem>();
+  for (const item of [...a, ...b]) {
+    if (item && item.id) {
+      map.set(item.id, item);
+    }
+  }
+  return prunePlateHistory(
+    Array.from(map.values()).sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0))
+  );
+}
+
+function getDateKeyPercent(dateKey: string): number {
+  const plates = brainState.plateHistory.filter((p) => p.dateKey === dateKey);
+  const sum = plates.reduce((acc, p) => acc + (Number(p.goalDelta) || 25), 0);
+  return Math.max(0, Math.min(100, sum));
 }
 
 function getBrainStorageKey(): string {
@@ -183,12 +216,12 @@ async function writeStorage(key: string, value: string): Promise<void> {
 
 function notifyBrainListeners(): void {
   const today = getTodayKey();
-  if (brainState.todayPlates.some((p) => p.dateKey !== today)) {
-    brainState = {
-      ...brainState,
-      todayPlates: brainState.todayPlates.filter((p) => p.dateKey === today),
-    };
-  }
+  const prunedHistory = prunePlateHistory(brainState.plateHistory);
+  brainState = {
+    ...brainState,
+    plateHistory: prunedHistory,
+    todayPlates: prunedHistory.filter((p) => p.dateKey === today),
+  };
   listeners.forEach((fn) => fn(brainState));
   writeStorage(getBrainStorageKey(), JSON.stringify(brainState)).catch(() => {});
 }
@@ -450,13 +483,15 @@ export const livingMamaService = {
       const parsed = safeParseJson<Partial<PersistedMamaBrain>>(raw);
       if (parsed) {
         const today = getTodayKey();
+        const legacyToday = Array.isArray(parsed.todayPlates) ? parsed.todayPlates : [];
+        const savedHistory = Array.isArray(parsed.plateHistory) ? parsed.plateHistory : [];
+        const mergedHistory = mergePlatesById(savedHistory, legacyToday);
         brainState = {
           ...DEFAULT_BRAIN,
           ...parsed,
           memories: Array.isArray(parsed.memories) ? parsed.memories.slice(-40) : [],
-          todayPlates: Array.isArray(parsed.todayPlates)
-            ? parsed.todayPlates.filter((p) => p && p.dateKey === today)
-            : [],
+          plateHistory: mergedHistory,
+          todayPlates: mergedHistory.filter((p) => p.dateKey === today),
           recentTurns: Array.isArray(parsed.recentTurns) ? parsed.recentTurns.slice(-12) : [],
           seenDishes: Array.isArray(parsed.seenDishes) ? parsed.seenDishes.slice(-36) : [],
           preferredMuted: typeof parsed.preferredMuted === 'boolean' ? parsed.preferredMuted : true,
@@ -471,7 +506,7 @@ export const livingMamaService = {
     if (brainState.todayPlates.some((p) => p.dateKey !== today)) {
       brainState = {
         ...brainState,
-        todayPlates: brainState.todayPlates.filter((p) => p.dateKey === today),
+        todayPlates: brainState.plateHistory.filter((p) => p.dateKey === today),
       };
     }
     return brainState;
@@ -484,7 +519,7 @@ export const livingMamaService = {
 
   getTodayGoalProgress(): { percent: number; platesCount: number; lastVerdict?: string } {
     const today = getTodayKey();
-    const plates = brainState.todayPlates.filter((p) => p.dateKey === today);
+    const plates = brainState.plateHistory.filter((p) => p.dateKey === today);
     const rawSum = plates.reduce((acc, p) => acc + (Number(p.goalDelta) || 25), 0);
     const percent = Math.max(0, Math.min(100, rawSum));
     return {
@@ -496,16 +531,82 @@ export const livingMamaService = {
 
   getTodayPlates(): LoggedPlateItem[] {
     const today = getTodayKey();
-    return brainState.todayPlates
+    return brainState.plateHistory
       .filter((p) => p.dateKey === today)
       .slice()
       .reverse();
   },
 
+  getPlatesForDate(dateKey: string): LoggedPlateItem[] {
+    return brainState.plateHistory
+      .filter((p) => p.dateKey === dateKey)
+      .slice()
+      .reverse();
+  },
+
+  getWeeklyStrip(): { dateKey: string; dayLetter: string; percent: number; count: number; isToday: boolean }[] {
+    const letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    const today = new Date();
+    const out: { dateKey: string; dayLetter: string; percent: number; count: number; isToday: boolean }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const key = formatDateKey(d);
+      const dayPlates = brainState.plateHistory.filter((p) => p.dateKey === key);
+      out.push({
+        dateKey: key,
+        dayLetter: letters[d.getDay()],
+        percent: getDateKeyPercent(key),
+        count: dayPlates.length,
+        isToday: i === 0,
+      });
+    }
+    return out;
+  },
+
+  getPlanStreak(): number {
+    const loggedDates = new Set(brainState.plateHistory.map((p) => p.dateKey));
+    if (loggedDates.size === 0) return 0;
+    const cursor = new Date();
+    const todayKey = formatDateKey(cursor);
+    if (!loggedDates.has(todayKey)) {
+      cursor.setDate(cursor.getDate() - 1);
+      if (!loggedDates.has(formatDateKey(cursor))) return 0;
+    }
+    let streak = 0;
+    while (loggedDates.has(formatDateKey(cursor))) {
+      streak += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return streak;
+  },
+
+  getCalendarMonthSummary(year: number, monthIndex: number): Record<string, { percent: number; count: number }> {
+    const prefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}-`;
+    const map: Record<string, { percent: number; count: number }> = {};
+    for (const plate of brainState.plateHistory) {
+      if (!plate.dateKey.startsWith(prefix)) continue;
+      if (!map[plate.dateKey]) {
+        map[plate.dateKey] = { percent: 0, count: 0 };
+      }
+      map[plate.dateKey].count += 1;
+      map[plate.dateKey].percent = Math.min(
+        100,
+        map[plate.dateKey].percent + (Number(plate.goalDelta) || 25)
+      );
+    }
+    return map;
+  },
+
   removeLoggedPlate(plateId: string): void {
-    const next = brainState.todayPlates.filter((p) => p.id !== plateId);
-    if (next.length === brainState.todayPlates.length) return;
-    brainState = { ...brainState, todayPlates: next };
+    const nextHistory = brainState.plateHistory.filter((p) => p.id !== plateId);
+    if (nextHistory.length === brainState.plateHistory.length) return;
+    const today = getTodayKey();
+    brainState = {
+      ...brainState,
+      plateHistory: nextHistory,
+      todayPlates: nextHistory.filter((p) => p.dateKey === today),
+    };
     notifyBrainListeners();
   },
 
@@ -558,6 +659,87 @@ export const livingMamaService = {
     }
 
     return [...unseen, ...seen];
+  },
+
+  /**
+   * TikTok-style local feed ranker using dwell/linger, saves, fast-skips, and a 70/30
+   * exploit/explore blend so every session feels more personal without repeating stale clips.
+   */
+  rankMealsForUser<T extends { title: string; ingredients?: { name: string }[] }>(
+    meals: T[],
+    savedTitlesLower: string[] = []
+  ): T[] {
+    if (meals.length <= 2) return meals;
+    const savedSet = new Set(savedTitlesLower.map((t) => t.toLowerCase()));
+    const lingeredSet = new Set(brainState.lingeredDishes.map((t) => t.toLowerCase()));
+    const skippedSet = new Set(brainState.fastSkippedDishes.map((t) => t.toLowerCase()));
+    const seenRank = new Map<string, number>();
+    brainState.seenDishes.forEach((t, idx) => seenRank.set(t, idx + 1));
+
+    // Extract liked & disliked ingredient keywords from behavior
+    const tokenize = (s: string) =>
+      s
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !['with', 'grilled', 'boiled', 'bowl', 'plate', 'clean', 'fresh'].includes(w));
+
+    const positiveWords = new Set<string>();
+    const negativeWords = new Set<string>();
+    brainState.lingeredDishes.forEach((t) => tokenize(t).forEach((w) => positiveWords.add(w)));
+    savedTitlesLower.forEach((t) => tokenize(t).forEach((w) => positiveWords.add(w)));
+    brainState.fastSkippedDishes.forEach((t) => tokenize(t).forEach((w) => negativeWords.add(w)));
+
+    const scored = meals.map((m) => {
+      const lower = m.title.toLowerCase();
+      let score = 0;
+      if (!seenRank.has(lower)) score += 6; // always favor unseen dishes
+      else score -= (seenRank.get(lower) || 0) * 0.25;
+      if (lingeredSet.has(lower)) score += 2;
+      if (savedSet.has(lower)) score += 3;
+      if (skippedSet.has(lower)) score -= 8;
+
+      const words = tokenize(`${m.title} ${(m.ingredients || []).map((i) => i.name).join(' ')}`);
+      words.forEach((w) => {
+        if (positiveWords.has(w)) score += 1.5;
+        if (negativeWords.has(w)) score -= 1.2;
+      });
+      return { meal: m, score, unseen: !seenRank.has(lower) };
+    });
+
+    const sorted = [...scored].sort((a, b) => b.score - a.score);
+    const topMatches = sorted.filter((_, idx) => idx % 3 !== 2).map((x) => x.meal);
+    const explorePool = sorted
+      .filter((x, idx) => idx % 3 === 2 || x.unseen)
+      .map((x) => x.meal);
+
+    const out: T[] = [];
+    const used = new Set<string>();
+    let ti = 0;
+    let ei = 0;
+    while (out.length < meals.length) {
+      const pickExplore = out.length % 3 === 2;
+      const source = pickExplore ? explorePool : topMatches;
+      let cursor = pickExplore ? ei : ti;
+      while (cursor < source.length && used.has(source[cursor].title.toLowerCase())) {
+        cursor += 1;
+      }
+      if (pickExplore) ei = cursor;
+      else ti = cursor;
+
+      if (cursor < source.length) {
+        const picked = source[cursor];
+        used.add(picked.title.toLowerCase());
+        out.push(picked);
+        if (pickExplore) ei += 1;
+        else ti += 1;
+      } else {
+        const fallback = sorted.find((x) => !used.has(x.meal.title.toLowerCase()));
+        if (!fallback) break;
+        used.add(fallback.meal.title.toLowerCase());
+        out.push(fallback.meal);
+      }
+    }
+    return out;
   },
 
   setEatingMode(mode: EatingMode): void {
@@ -614,7 +796,7 @@ export const livingMamaService = {
     source: EatingMode;
   }): LoggedPlateItem {
     const entry: LoggedPlateItem = {
-      id: `plate-${Date.now()}`,
+      id: `plate-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       dishName: item.dishName,
       verdictTag: item.verdictTag,
       goalDelta: Math.max(5, Math.min(45, Math.round(item.goalDelta || 28))),
@@ -622,9 +804,11 @@ export const livingMamaService = {
       timestamp: Date.now(),
       dateKey: getTodayKey(),
     };
+    const nextHistory = prunePlateHistory([...brainState.plateHistory, entry]);
     brainState = {
       ...brainState,
-      todayPlates: [...brainState.todayPlates.filter((p) => p.dateKey === entry.dateKey), entry],
+      plateHistory: nextHistory,
+      todayPlates: nextHistory.filter((p) => p.dateKey === entry.dateKey),
     };
     this.addMemory(
       `Ate ${entry.dishName} (${entry.source === 'outside' ? 'bought out' : 'at home'}) — ${entry.verdictTag}`

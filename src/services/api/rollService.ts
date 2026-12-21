@@ -443,29 +443,107 @@ const SLIM_BLOCKED_TERMS = [
   'shawarma',
   'corned beef',
   'fried rice',
-  'jollof spaghetti',
-  'jollof pasta',
+  'jollof',
+  'spaghetti',
+  'pasta',
+  'macaroni',
+  'pancake',
   'bread & fried',
   'toast & hot tea',
   'peanut butter',
+  'mayo',
+  'mayonnaise',
+  'pizza',
+  'burger',
 ];
 
 const CLEAR_SKIN_BLOCKED_TERMS = [
   'deep-fry',
   'deep-fried',
   'fried yam',
+  'fried plantain',
+  'dodo',
+  'fried rice',
+  'jollof',
   'indomie',
   'instant noodle',
   'sausage',
   'shawarma',
   'corned beef',
   'butter',
-  'toast & hot tea',
+  'toast',
+  'white bread',
+  'pasta',
+  'spaghetti',
+  'macaroni',
+  'garri',
+  'eba',
+  'egusi',
+  'pancake',
+  'cheese',
+  'cream',
+  'mayo',
+  'mayonnaise',
+  'milk',
+  'sugar',
+  'syrup',
+  'pizza',
+  'burger',
+  'palm oil',
+];
+
+const CLEAR_SKIN_POSITIVE_TERMS = [
+  'salmon',
+  'mackerel',
+  'tilapia',
+  'catfish',
+  'sardine',
+  'tuna',
+  'fish',
+  'avocado',
+  'spinach',
+  'ugu',
+  'greens',
+  'tomato',
+  'cucumber',
+  'sweet potato',
+  'carrot',
+  'oats',
+  'berries',
+  'ginger',
+  'broccoli',
+  'cabbage',
+  'pepper soup',
+];
+
+const SLIM_POSITIVE_TERMS = [
+  'grilled',
+  'boiled',
+  'steamed',
+  'roasted',
+  'poached',
+  'soup',
+  'broth',
+  'salad',
+  'spinach',
+  'ugu',
+  'greens',
+  'cucumber',
+  'cabbage',
+  'broccoli',
+  'fish',
+  'catfish',
+  'tilapia',
+  'salmon',
+  'tuna',
+  'chicken breast',
+  'skinless chicken',
+  'egg',
 ];
 
 /**
- * Strict guard so a user targeting Slim & Debloat or Clear Skin is NEVER handed
- * deep-fried yam, sausage pasta, butter toast, instant noodles, or heavy shawarma.
+ * Strict guard combining blocklist + positive whole-food requirements so Clear Skin
+ * and Slim & Debloat NEVER serve fried, heavy-oil, sugary, or comfort-junk dishes.
  */
 export function isMealGoalAppropriate(meal: RolledMeal, goal?: string): boolean {
   if (!goal || goal === 'balanced' || goal === 'add_weight' || goal === 'curves_glutes') {
@@ -473,13 +551,23 @@ export function isMealGoalAppropriate(meal: RolledMeal, goal?: string): boolean 
   }
   const text = `${meal.title} ${meal.subtitle} ${meal.ingredients.map((i) => i.name).join(' ')} ${meal.steps.join(' ')}`.toLowerCase();
   if (goal === 'reduce_weight') {
-    return !SLIM_BLOCKED_TERMS.some((term) => text.includes(term));
+    const hasBlocked = SLIM_BLOCKED_TERMS.some((term) => text.includes(term));
+    const hasPositive = SLIM_POSITIVE_TERMS.some((term) => text.includes(term));
+    return !hasBlocked && hasPositive;
   }
   if (goal === 'clear_skin') {
-    return !CLEAR_SKIN_BLOCKED_TERMS.some((term) => text.includes(term));
+    const hasBlocked = CLEAR_SKIN_BLOCKED_TERMS.some((term) => text.includes(term));
+    const hasPositive = CLEAR_SKIN_POSITIVE_TERMS.some((term) => text.includes(term));
+    return !hasBlocked && hasPositive;
   }
   if (goal === 'muscle_gym') {
-    return !['toast & hot tea', 'fried yam', 'instant noodle'].some((term) => text.includes(term));
+    const blocked = ['toast & hot tea', 'fried yam', 'instant noodle', 'indomie', 'pancake'].some((t) =>
+      text.includes(t)
+    );
+    const hasProtein = ['chicken', 'beef', 'steak', 'suya', 'turkey', 'fish', 'salmon', 'tuna', 'sardine', 'egg', 'beans', 'tofu', 'shrimp'].some(
+      (t) => text.includes(t)
+    );
+    return !blocked && hasProtein;
   }
   return true;
 }
@@ -758,14 +846,14 @@ function getGoalCuratedHomeMeals(
       timeOfDay,
       cookTimeMinutes: 7,
       estCost: 1.4,
-      mamaTip: 'Skip heavy refined sugar — ripe banana gives natural glow-friendly sweetness.',
+      mamaTip: 'Use water or unsweetened oat/almond milk — dairy can trigger breakouts for some.',
       ingredients: [
         { name: 'Rolled Oats', amount: '1 cup' },
         { name: 'Ripe Banana', amount: '1' },
-        { name: 'Water or Plant Milk', amount: '1 cup' },
+        { name: 'Water or Unsweetened Plant Base', amount: '1 cup' },
       ],
       steps: [
-        'Simmer oats in water or unsweetened milk for 4–5 minutes.',
+        'Simmer oats in water for 4–5 minutes.',
         'Top with sliced ripe banana and a pinch of cinnamon.',
       ],
     },
@@ -787,7 +875,78 @@ function getGoalCuratedHomeMeals(
         'Serve with ripe avocado slices, fresh tomato, and black pepper.',
       ],
     },
-    ...slimMeals.slice(0, 3),
+    {
+      id: 'skin-cucumber-ginger-chicken',
+      title: 'Ginger Chicken & Greens Broth',
+      subtitle: 'Anti-inflammatory warm ginger broth with greens and lean chicken.',
+      timeOfDay,
+      cookTimeMinutes: 18,
+      estCost: 2.6,
+      mamaTip: 'Fresh ginger and leafy greens calm redness and keep digestion smooth.',
+      ingredients: [
+        { name: 'Skinless Chicken', amount: '180g' },
+        { name: 'Fresh Ginger & Garlic', amount: '1 tbsp' },
+        { name: 'Spinach & Tomato', amount: '2 cups' },
+      ],
+      steps: [
+        'Simmer chicken with grated ginger, garlic, and onion for 14 mins.',
+        'Add chopped tomato and spinach until bright green and tender.',
+      ],
+    },
+    {
+      id: 'skin-grilled-tilapia-greens',
+      title: 'Grilled Tilapia & Cucumber Salad',
+      subtitle: 'Clean oil-free grilled fish with hydrating cucumber and fresh tomato.',
+      timeOfDay,
+      cookTimeMinutes: 18,
+      estCost: 2.8,
+      mamaTip: 'Hydrating veggies + omega fats feed calm, clear skin.',
+      ingredients: [
+        { name: 'Tilapia Fillet', amount: '1 whole' },
+        { name: 'Cucumber & Tomato', amount: '1.5 cups' },
+        { name: 'Lemon & Fresh Herbs', amount: '1 squeeze' },
+      ],
+      steps: [
+        'Season fish with garlic, ginger, salt, and pepper; grill 14 mins.',
+        'Serve with crisp cucumber, tomato, and fresh lemon juice.',
+      ],
+    },
+    {
+      id: 'skin-spinach-omelette',
+      title: 'Spinach & Tomato Egg Omelette',
+      subtitle: 'Light green omelette rich in vitamin A, zinc, and antioxidants.',
+      timeOfDay,
+      cookTimeMinutes: 9,
+      estCost: 1.6,
+      mamaTip: 'Cook gently on low heat with 1 tsp olive oil for clean glow fuel.',
+      ingredients: [
+        { name: 'Eggs', amount: '3 large' },
+        { name: 'Fresh Spinach', amount: '2 cups' },
+        { name: 'Tomato & Onion', amount: '1/2 cup' },
+      ],
+      steps: [
+        'Wilt spinach, tomato, and onion lightly for 2 minutes.',
+        'Pour seasoned whisked eggs over top and fold gently.',
+      ],
+    },
+    {
+      id: 'skin-sardine-avocado-bowl',
+      title: 'Sardine, Cucumber & Avocado Bowl',
+      subtitle: 'Affordable omega-3 powerhouse that visibly calms inflammation.',
+      timeOfDay,
+      cookTimeMinutes: 6,
+      estCost: 1.9,
+      mamaTip: 'Sardines pack more skin-healing omega-3s than almost any budget food.',
+      ingredients: [
+        { name: 'Sardines in Water or Olive Oil', amount: '1 tin' },
+        { name: 'Avocado', amount: '1/2' },
+        { name: 'Cucumber & Red Onion', amount: '1 cup' },
+      ],
+      steps: [
+        'Arrange sliced cucumber, tomato, and diced avocado in a bowl.',
+        'Top with sardines, lime juice, and cracked black pepper.',
+      ],
+    },
   ];
 
   const muscleMeals: RolledMeal[] = isWestern
@@ -966,10 +1125,86 @@ function getGoalCuratedHomeMeals(
     },
   ];
 
+  const bulkMeals: RolledMeal[] = [
+    {
+      id: 'bulk-oats-pb-banana',
+      title: 'Peanut Oats & Banana Bowl',
+      subtitle: 'Calorie-dense clean breakfast packed with complex carbs and healthy fats.',
+      timeOfDay,
+      cookTimeMinutes: 7,
+      estCost: 1.6,
+      mamaTip: '2 tbsp peanut butter easily adds ~200 clean calories with zero junk.',
+      ingredients: [
+        { name: 'Rolled Oats', amount: '1.2 cups' },
+        { name: 'Peanut Butter', amount: '2 tbsp' },
+        { name: 'Banana & Milk', amount: '1 serving' },
+      ],
+      steps: [
+        'Simmer oats with milk for 5 minutes until thick.',
+        'Swirl in peanut butter and top with sliced banana.',
+      ],
+    },
+    {
+      id: 'bulk-beans-plantain-egg',
+      title: 'Honey Beans, Plantain & Eggs',
+      subtitle: 'High-calorie whole-food combo for steady clean weight gain.',
+      timeOfDay,
+      cookTimeMinutes: 20,
+      estCost: 2.4,
+      mamaTip: 'Add 2 boiled eggs or fish on top to boost protein with the carbs.',
+      ingredients: [
+        { name: 'Honey Beans', amount: '1.5 cups' },
+        { name: 'Ripe Plantain', amount: '1 large' },
+        { name: 'Eggs', amount: '2 boiled' },
+      ],
+      steps: [
+        'Warm honey beans gently with diced onions and oil.',
+        'Boil or pan-brown ripe plantain slices and serve with eggs.',
+      ],
+    },
+    {
+      id: 'bulk-chicken-rice-avocado',
+      title: 'Chicken, Rice & Avocado Bowl',
+      subtitle: 'Hearty muscle-building plate rich in carbs, protein, and healthy fats.',
+      timeOfDay,
+      cookTimeMinutes: 18,
+      estCost: 3.1,
+      mamaTip: 'Healthy fats from avocado help hit your calorie target effortlessly.',
+      ingredients: [
+        { name: 'Grilled Chicken', amount: '200g' },
+        { name: 'Cooked Rice', amount: '1.5 cups' },
+        { name: 'Avocado', amount: '1/2 ripe' },
+      ],
+      steps: [
+        'Sear seasoned chicken breast or thigh 5 mins per side.',
+        'Serve over generous warm rice with sliced avocado.',
+      ],
+    },
+    {
+      id: 'bulk-yam-egg-sardine',
+      title: 'Boiled Yam, Eggs & Sardines',
+      subtitle: 'Dense real-food energy plate with serious protein.',
+      timeOfDay,
+      cookTimeMinutes: 15,
+      estCost: 2.3,
+      mamaTip: 'Quick, cheap, and super effective when you are trying to fill out.',
+      ingredients: [
+        { name: 'Puna Yam', amount: '4 slices' },
+        { name: 'Eggs', amount: '3 large' },
+        { name: 'Sardines', amount: '1 tin' },
+      ],
+      steps: [
+        'Boil yam slices until fork-tender.',
+        'Serve with soft-scrambled eggs and warm peppered sardines.',
+      ],
+    },
+  ];
+
   if (goal === 'reduce_weight') return slimMeals;
   if (goal === 'clear_skin') return skinMeals;
   if (goal === 'muscle_gym') return muscleMeals;
   if (goal === 'curves_glutes') return curvesMeals;
+  if (goal === 'add_weight') return bulkMeals;
   return [];
 }
 
@@ -1060,76 +1295,48 @@ export function getInitialMealDeck(
     .sort((a, b) => scoreMealForGoal(b, goal) - scoreMealForGoal(a, goal));
 
   const combined = [...combinedStrict, ...adjacentPool];
-  return combined.length > 0
-    ? combined.slice(0, count)
+  if (combined.length > 0) {
+    return combined.slice(0, count);
+  }
+  return curatedForGoal.length > 0
+    ? curatedForGoal
     : getFilteredCatalogMeals(timeOfDay, currentPass, true).slice(0, count);
 }
 
 /**
- * Curated smart outside / street / restaurant picks when user toggles "Buying Out"
+ * Curated smart outside / street / restaurant picks strictly tagged per BodyGoal
+ * so switching goals in "Buying Out" mode returns genuinely matching orders.
  */
 export function getOutsideSmartMealDeck(
   timeOfDay: 'morning' | 'lunch' | 'dinner' | 'late_night',
   pass?: UserKitchenPass
 ): RolledMeal[] {
   const currentPass = pass || preferencesStore.getKitchenPass();
+  const goal = currentPass.bodyGoal || 'balanced';
   const isWestern = ['US', 'CA', 'GB', 'UK', 'EU', 'AU'].includes(
     (currentPass.country || '').toUpperCase()
   );
 
-  const africanOutside: RolledMeal[] = [
+  type TaggedOutside = RolledMeal & { goals: string[] };
+
+  const africanOutside: TaggedOutside[] = [
     {
-      id: 'out-grilled-chicken-dodo',
-      title: 'Grilled Chicken & Plantain',
-      subtitle: 'Chargrilled chicken quarter with sweet roasted bole or dodo',
+      id: 'out-tilapia-salad',
+      title: 'Grilled Tilapia & Garden Salad',
+      subtitle: 'Whole flame-grilled fish with crisp cucumber, cabbage & tomato',
       timeOfDay,
       cookTimeMinutes: 5,
-      estCost: 3.2,
-      mamaTip: 'Ask for extra pepper sauce on the side and light oil on the plantain.',
+      estCost: 3.4,
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'balanced'],
+      mamaTip: 'Ask for no mayo on the salad — just lime, pepper, and grilled fish.',
       ingredients: [
-        { name: 'Grilled Chicken', amount: '1 quarter' },
-        { name: 'Roasted Plantain', amount: '1 medium' },
-        { name: 'Cabbage & Onion Slaw', amount: '1 scoop' },
+        { name: 'Grilled Tilapia', amount: '1 whole' },
+        { name: 'Cucumber, Tomato & Cabbage', amount: '1 bowl' },
+        { name: 'Fresh Pepper Sauce', amount: 'on the side' },
       ],
       steps: [
-        'Order flame-grilled chicken breast or thigh instead of deep-fried.',
-        'Pair with roasted plantain (bole) or lightly fried dodo + fresh cabbage.',
-      ],
-    },
-    {
-      id: 'out-suya-cabbage',
-      title: 'Beef Suya & Fresh Cabbage',
-      subtitle: 'High-protein spiced lean beef skewers with onions & tomatoes',
-      timeOfDay,
-      cookTimeMinutes: 5,
-      estCost: 2.5,
-      mamaTip: 'Skip sugary soda with suya — chilled water or unsweetened zobo keeps your stomach flat.',
-      ingredients: [
-        { name: 'Lean Beef Suya', amount: '2 skewers' },
-        { name: 'Fresh Cabbage & Tomato', amount: '1 bowl' },
-        { name: 'Yaji Spice', amount: 'to taste' },
-      ],
-      steps: [
-        'Grab 2 lean steak suya skewers (ask for less fat trimmings).',
-        'Load up on the sliced cabbage, onions, and fresh tomatoes.',
-      ],
-    },
-    {
-      id: 'out-jollof-grilled-fish',
-      title: 'Jollof Rice & Grilled Croaker',
-      subtitle: 'Smoky party jollof paired with whole grilled fish',
-      timeOfDay,
-      cookTimeMinutes: 5,
-      estCost: 3.5,
-      mamaTip: 'Keep the rice to one neat scoop and let the whole grilled fish do the heavy lifting.',
-      ingredients: [
-        { name: 'Grilled Fish', amount: '1 whole' },
-        { name: 'Jollof Rice', amount: '1 scoop' },
-        { name: 'Steamed Greens', amount: '1 side' },
-      ],
-      steps: [
-        'Pick grilled or peppered fish over fried meat.',
-        'Ask for one moderate scoop of jollof plus extra greens or salad without mayo.',
+        'Order grilled fish instead of deep-fried.',
+        'Pair with fresh cucumber/cabbage salad and skip creamy dressing.',
       ],
     },
     {
@@ -1139,38 +1346,173 @@ export function getOutsideSmartMealDeck(
       timeOfDay,
       cookTimeMinutes: 5,
       estCost: 3.0,
-      mamaTip: 'Zero heavy frying oil — pure protein and warming spices for lean recovery.',
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'balanced'],
+      mamaTip: 'Zero heavy frying oil — pure protein and warming spices for calm skin and flat stomach.',
       ingredients: [
-        { name: 'Fresh Fish', amount: '2 steaks' },
+        { name: 'Fresh Catfish', amount: '2 steaks' },
         { name: 'Pepper Soup Broth', amount: '1 bowl' },
-        { name: 'Boiled Yam (Optional)', amount: '2 slices' },
+        { name: 'Scent Leaf & Ginger', amount: '1 handful' },
       ],
       steps: [
-        'Order fresh fish or goat meat pepper soup.',
-        'Add 2 pieces of boiled yam or agidi only if you need post-gym carbs.',
+        'Order fresh fish pepper soup without extra oil.',
+        'Drink water alongside — skips bloat completely.',
       ],
     },
     {
-      id: 'out-shawarma-clean',
-      title: 'Chicken Shawarma (Light Cream)',
-      subtitle: 'Double-chicken wrap without heavy mayonnaise overload',
+      id: 'out-chicken-peppersoup',
+      title: 'Chicken Pepper Soup',
+      subtitle: 'Clean spiced protein broth with zero grease overload',
       timeOfDay,
       cookTimeMinutes: 5,
       estCost: 2.8,
-      mamaTip: 'Tell the vendor light cream, extra grilled chicken and cabbage — saves 300+ empty grease calories.',
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'balanced'],
+      mamaTip: 'Ask for chicken pieces without heavy oil on top.',
       ingredients: [
-        { name: 'Grilled Chicken Strips', amount: 'double' },
-        { name: 'Cabbage & Carrot', amount: 'plenty' },
-        { name: 'Flatbread Wrap', amount: '1 wrap' },
+        { name: 'Lean Chicken', amount: '1 bowl' },
+        { name: 'Herbal Pepper Soup Broth', amount: '1 bowl' },
+        { name: 'Scent Leaf & Onion', amount: '1 garnish' },
       ],
       steps: [
-        'Ask for chicken shawarma without hotdog sausage and light on mayo cream.',
-        'Extra shredded cabbage and pepper keeps it filling and high-protein.',
+        'Order chicken pepper soup as your main clean protein meal.',
+        'Skip fried sides when cutting or targeting clear skin.',
+      ],
+    },
+    {
+      id: 'out-suya-cabbage',
+      title: 'Beef Suya & Fresh Cabbage',
+      subtitle: 'High-protein spiced lean beef skewers with onions & tomatoes',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 2.5,
+      goals: ['muscle_gym', 'reduce_weight', 'curves_glutes', 'balanced'],
+      mamaTip: 'Ask for lean pieces and extra fresh cabbage, tomato, and onion.',
+      ingredients: [
+        { name: 'Lean Beef Suya', amount: '2 skewers' },
+        { name: 'Fresh Cabbage & Tomato', amount: '1 bowl' },
+        { name: 'Yaji Spice', amount: 'to taste' },
+      ],
+      steps: [
+        'Grab 2 lean steak suya skewers (less fat trimmings).',
+        'Load up on the sliced cabbage, onions, and fresh tomatoes.',
+      ],
+    },
+    {
+      id: 'out-grilled-chicken-salad',
+      title: 'Grilled Chicken & Coleslaw (No Mayo)',
+      subtitle: 'Chargrilled chicken quarter paired with crisp crunchy greens',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 3.1,
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'balanced'],
+      mamaTip: 'Skipping mayonnaise dressing keeps both your skin and waist happy.',
+      ingredients: [
+        { name: 'Grilled Chicken', amount: '1 quarter' },
+        { name: 'Cabbage, Carrot & Tomato', amount: '1 scoop' },
+        { name: 'Pepper Sauce', amount: 'on the side' },
+      ],
+      steps: [
+        'Pick flame-grilled chicken instead of crispy fried.',
+        'Ask for plain cabbage salad without sweet mayo cream.',
+      ],
+    },
+    {
+      id: 'out-boiled-egg-avocado',
+      title: 'Boiled Eggs, Avocado & Salad',
+      subtitle: 'Quick street/cafe clean protein & healthy glow fats',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 1.9,
+      goals: ['clear_skin', 'reduce_weight', 'curves_glutes', 'balanced'],
+      mamaTip: 'Simple whole foods that never spike blood sugar.',
+      ingredients: [
+        { name: 'Boiled Eggs', amount: '2–3' },
+        { name: 'Ripe Avocado', amount: '1/2' },
+        { name: 'Tomato & Cucumber', amount: '1 plate' },
+      ],
+      steps: [
+        'Grab boiled eggs + fresh avocado and tomato from a food vendor or cafe.',
+        'Pair with chilled water instead of sugary drinks.',
+      ],
+    },
+    {
+      id: 'out-grilled-chicken-plantain',
+      title: 'Grilled Chicken & Roasted Plantain',
+      subtitle: 'Chargrilled chicken quarter with sweet roasted bole',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 3.2,
+      goals: ['curves_glutes', 'muscle_gym', 'add_weight', 'balanced'],
+      mamaTip: 'Roasted bole gives clean slow carbs without frying oil.',
+      ingredients: [
+        { name: 'Grilled Chicken', amount: '1 quarter' },
+        { name: 'Roasted Plantain (Bole)', amount: '1 medium' },
+        { name: 'Pepper & Onion Sauce', amount: 'on the side' },
+      ],
+      steps: [
+        'Order roasted plantain (bole) with grilled chicken or fish.',
+        'Add fresh sauce on the side.',
+      ],
+    },
+    {
+      id: 'out-jollof-grilled-fish',
+      title: 'Jollof Rice & Grilled Croaker',
+      subtitle: 'Smoky party jollof paired with whole grilled fish',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 3.5,
+      goals: ['add_weight', 'curves_glutes', 'muscle_gym', 'balanced'],
+      mamaTip: 'Keep the rice to one neat scoop and let the whole grilled fish do the heavy lifting.',
+      ingredients: [
+        { name: 'Grilled Fish', amount: '1 whole' },
+        { name: 'Jollof Rice', amount: '1 scoop' },
+        { name: 'Steamed Greens', amount: '1 side' },
+      ],
+      steps: [
+        'Pick grilled or peppered fish over fried meat.',
+        'Pair with one scoop of jollof plus fresh salad.',
       ],
     },
   ];
 
-  const westernOutside: RolledMeal[] = [
+  const westernOutside: TaggedOutside[] = [
+    {
+      id: 'out-salmon-avocado-poke',
+      title: 'Salmon & Avocado Bowl',
+      subtitle: 'Omega-rich salmon, cucumber, edamame & greens',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 3.8,
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'curves_glutes', 'balanced'],
+      mamaTip: 'Skip spicy mayo — light soy/ponzu and avocado feed glowing skin cleanly.',
+      ingredients: [
+        { name: 'Fresh Salmon', amount: '150g' },
+        { name: 'Avocado & Cucumber', amount: '1 cup' },
+        { name: 'Edamame & Greens', amount: '1 cup' },
+      ],
+      steps: [
+        'Choose fresh salmon with cucumber, greens, and avocado.',
+        'Ask for dressing on the side.',
+      ],
+    },
+    {
+      id: 'out-grilled-chicken-greens',
+      title: 'Grilled Chicken & Greens Bowl',
+      subtitle: 'Chargrilled chicken, cucumber, tomato & olive oil lemon',
+      timeOfDay,
+      cookTimeMinutes: 5,
+      estCost: 3.4,
+      goals: ['clear_skin', 'reduce_weight', 'muscle_gym', 'balanced'],
+      mamaTip: 'Skip heavy creamy dressings and croutons for lean clear-skin fuel.',
+      ingredients: [
+        { name: 'Grilled Chicken', amount: '160g' },
+        { name: 'Spinach, Cucumber & Tomato', amount: '2 cups' },
+        { name: 'Olive Oil & Lemon', amount: '1 tbsp' },
+      ],
+      steps: [
+        'Pick grilled chicken over crispy breaded.',
+        'Top with fresh salsa or lemon olive oil.',
+      ],
+    },
     {
       id: 'out-chicken-rice-bowl',
       title: 'Grilled Chicken & Rice Bowl',
@@ -1178,33 +1520,16 @@ export function getOutsideSmartMealDeck(
       timeOfDay,
       cookTimeMinutes: 5,
       estCost: 3.5,
-      mamaTip: 'Skip sour cream and heavy mayo sauces — salsa and avocado keep your skin and macros clean.',
+      goals: ['muscle_gym', 'curves_glutes', 'add_weight', 'balanced'],
+      mamaTip: 'Skip sour cream — salsa and avocado keep macros clean.',
       ingredients: [
         { name: 'Grilled Chicken', amount: '1.5x portion' },
         { name: 'Rice & Black Beans', amount: '1 cup' },
         { name: 'Avocado & Salsa', amount: '1 scoop' },
       ],
       steps: [
-        'Order a grilled chicken bowl with light rice, black beans, and fajita veggies.',
-        'Top with fresh salsa and guacamole instead of creamy dressings.',
-      ],
-    },
-    {
-      id: 'out-salmon-avocado-poke',
-      title: 'Salmon & Avocado Bowl',
-      subtitle: 'Omega-rich salmon, cucumber, edamame & warm rice',
-      timeOfDay,
-      cookTimeMinutes: 5,
-      estCost: 3.8,
-      mamaTip: 'Best outside order for clear glowing skin and lean muscle protein.',
-      ingredients: [
-        { name: 'Fresh Salmon', amount: '150g' },
-        { name: 'Avocado & Cucumber', amount: '1 cup' },
-        { name: 'Edamame & Rice', amount: '1 cup' },
-      ],
-      steps: [
-        'Choose fresh salmon or tuna with edamame, cucumber, and avocado.',
-        'Ask for ponzu or light soy ginger on the side instead of spicy mayo.',
+        'Order a grilled chicken bowl with black beans and fajita veggies.',
+        'Top with fresh salsa and guacamole.',
       ],
     },
     {
@@ -1214,49 +1539,30 @@ export function getOutsideSmartMealDeck(
       timeOfDay,
       cookTimeMinutes: 5,
       estCost: 4.0,
-      mamaTip: 'Swap deep-fried fries for roasted sweet potato or a side salad.',
+      goals: ['muscle_gym', 'curves_glutes', 'add_weight', 'clear_skin', 'balanced'],
+      mamaTip: 'Swap fries for roasted sweet potato and broccoli.',
       ingredients: [
         { name: 'Grilled Sirloin', amount: '180g' },
         { name: 'Roasted Sweet Potato', amount: '1 medium' },
         { name: 'Steamed Broccoli', amount: '1 cup' },
       ],
       steps: [
-        'Order grilled steak or rotisserie chicken quarter.',
-        'Pick baked sweet potato and greens instead of fries.',
-      ],
-    },
-    {
-      id: 'out-turkey-avocado-wrap',
-      title: 'Grilled Chicken Avocado Wrap',
-      subtitle: 'High-protein wrap loaded with greens and tomatoes',
-      timeOfDay,
-      cookTimeMinutes: 5,
-      estCost: 3.0,
-      mamaTip: 'Pair with sparkling water instead of sugary iced tea.',
-      ingredients: [
-        { name: 'Grilled Chicken Breast', amount: '140g' },
-        { name: 'Avocado & Greens', amount: '1 handful' },
-        { name: 'Whole Wheat Wrap', amount: '1 wrap' },
-      ],
-      steps: [
-        'Pick grilled chicken or turkey breast (never crispy breaded).',
-        'Add avocado, tomato, and greens with mustard or light vinaigrette.',
+        'Order grilled steak with baked sweet potato and greens.',
+        'Skip buttery sauces.',
       ],
     },
   ];
 
-  const base = (isWestern ? westernOutside : africanOutside).filter(
-    (m) =>
-      isMealDietCompliant(m, currentPass) &&
-      isMealGoalAppropriate(m, currentPass.bodyGoal)
+  const source = isWestern ? westernOutside : africanOutside;
+  const matched = source.filter(
+    (m) => m.goals.includes(goal) && isMealDietCompliant(m, currentPass)
   );
-  const pool = base.length > 0
-    ? base
-    : (isWestern ? westernOutside : africanOutside).filter((m) =>
-        isMealDietCompliant(m, currentPass)
-      );
+  const pool =
+    matched.length > 0
+      ? matched
+      : source.filter((m) => isMealDietCompliant(m, currentPass));
   return [...pool].sort(
-    (a, b) => scoreMealForGoal(b, currentPass.bodyGoal) - scoreMealForGoal(a, currentPass.bodyGoal)
+    (a, b) => scoreMealForGoal(b, goal) - scoreMealForGoal(a, goal)
   );
 }
 

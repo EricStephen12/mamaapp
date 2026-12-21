@@ -172,14 +172,23 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
     const dish = (req.body?.dish || req.query.dish || req.body?.prompt || req.query.prompt || '') as string;
     const ingredients = (req.body?.ingredients as string[]) || undefined;
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query.forceRefresh === 'true');
+    const goal = (req.body?.goal || req.query.goal) as string | undefined;
+    const mode = (req.body?.mode || req.query.mode) as string | undefined;
 
     if (!dish && (!ingredients || ingredients.length === 0)) {
       res.status(400).json({ error: 'dish name or ingredients required' });
       return;
     }
 
-    const result = await VideoService.searchCookingVideo(dish, ingredients, forceRefresh);
-    res.json({ success: !!result, video: result });
+    const result = await VideoService.searchCookingVideo(dish, ingredients, forceRefresh, {
+      goal,
+      mode,
+    });
+    res.json({
+      success: !!result,
+      video: result,
+      alternates: result?.alternates || [],
+    });
   } catch (error) {
     console.error('[API public] /api/videos/search error:', error);
     res.status(500).json({ error: 'Failed to search video' });

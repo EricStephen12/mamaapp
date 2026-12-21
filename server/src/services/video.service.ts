@@ -21,6 +21,7 @@ export interface VideoResult {
   author: VideoAuthor;
   source: 'tiktok' | 'cache';
   cached?: boolean;
+  alternates?: Omit<VideoResult, 'alternates'>[];
 }
 
 // L1 In-Memory Cache (0ms, per instance)
@@ -166,6 +167,7 @@ export class VideoService {
     dishName: string,
     ingredients?: string[],
     forceRefresh: boolean = false,
+    options?: { goal?: string; mode?: string },
   ): Promise<VideoResult | null> {
     const rapidApiKey = process.env.RAPIDAPI_KEY;
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
@@ -175,7 +177,10 @@ export class VideoService {
       return null;
     }
 
-    const cacheKey = this.normalizeCacheKey(dishName);
+    const baseKey = this.normalizeCacheKey(dishName);
+    const modeTag = options?.mode === 'outside' ? 'out' : 'home';
+    const goalTag = options?.goal && options.goal !== 'balanced' ? options.goal : 'gen';
+    const cacheKey = `${baseKey}__${modeTag}_${goalTag}`;
 
     // 1. L1 In-Memory Cache (instant 0ms)
     if (!forceRefresh) {
@@ -208,8 +213,8 @@ export class VideoService {
         return null;
       }
 
-      // 5. Fresh RapidAPI Fetch (only runs ONCE per dish every 3.5 hours globally!)
-      const query = this.buildSearchQuery(dishName, ingredients);
+      // 5. Fresh RapidAPI Fetch (only runs ONCE per dish+goal every 3.5 hours globally!)
+      const query = this.buildSearchQuery(dishName, ingredients, options);
 
       try {
         const searchPath =
@@ -246,21 +251,27 @@ export class VideoService {
           return null;
         }
 
-        const video = this.pickBestCookingVideo(json.data.videos);
-        if (!video) return null;
+        const ranked = this.rankTopCookingVideos(json.data.videos, 4);
+        if (ranked.length === 0) return null;
 
-        const result: VideoResult = {
-          id: video.video_id || video.aweme_id || String(Date.now()),
-          videoUrl: video.play || video.wmplay,
-          coverUrl: video.cover || video.origin_cover || '',
-          title: video.title || dishName,
-          duration: typeof video.duration === 'number' ? video.duration : 0,
+        const mapItem = (v: any): Omit<VideoResult, 'alternates'> => ({
+          id: v.video_id || v.aweme_id || String(Date.now()),
+          videoUrl: v.play || v.wmplay,
+          coverUrl: v.cover || v.origin_cover || '',
+          title: v.title || dishName,
+          duration: typeof v.duration === 'number' ? v.duration : 0,
           author: {
-            nickname: video.author?.nickname || 'Food Creator',
-            unique_id: video.author?.unique_id || 'chef',
-            avatar: video.author?.avatar,
+            nickname: v.author?.nickname || 'Food Creator',
+            unique_id: v.author?.unique_id || 'chef',
+            avatar: v.author?.avatar,
           },
           source: 'tiktok',
+        });
+
+        const [primary, ...rest] = ranked.map(mapItem);
+        const result: VideoResult = {
+          ...primary,
+          alternates: rest.length > 0 ? rest : undefined,
         };
 
         // Write to both L1 (Memory) and L2 (Shared Neon Postgres)
@@ -280,30 +291,49 @@ export class VideoService {
   }
 
   /**
-   * Refines the search query so TikTok returns authentic recipe and cooking videos.
+   * Goal-intent TikTok search query builder so results match the user's actual category
+   * instead of generic tutorials (e.g. "healthy clear skin", "high protein", "what to order").
    */
-  private static buildSearchQuery(dishName: string, ingredients?: string[]): string {
+  private static buildSearchQuery(
+    dishName: string,
+    ingredients?: string[],
+    options?: { goal?: string; mode?: string },
+  ): string {
     let cleaned = this.normalizeCacheKey(dishName);
 
     if (ingredients && ingredients.length > 0 && cleaned.split(' ').length < 2) {
       cleaned += ` ${ingredients.slice(0, 2).join(' ')}`;
     }
 
-    if (!/recipe|cook|food/i.test(cleaned)) {
-      cleaned += ' recipe';
+    if (options?.mode === 'outside') {
+      if (!/order|street|restaurant|healthy/i.test(cleaned)) {
+        cleaned += ' healthy food order';
+      }
+      return cleaned;
     }
 
-    return cleaned;
+    switch (options?.goal) {
+      case 'clear_skin':
+        return /skin|glow/i.test(cleaned) ? cleaned : `${cleaned} healthy clear skin meal`;
+      case 'reduce_weight':
+        return /low cal|weight loss|debloat/i.test(cleaned) ? cleaned : `${cleaned} healthy low calorie`;
+      case 'muscle_gym':
+        return /protein|gym/i.test(cleaned) ? cleaned : `${cleaned} high protein`;
+      case 'curves_glutes':
+        return /protein|healthy/i.test(cleaned) ? cleaned : `${cleaned} healthy protein meal`;
+      default:
+        return /recipe|cook|food/i.test(cleaned) ? cleaned : `${cleaned} recipe`;
+    }
   }
 
   /**
-   * Filters results to prefer short, lightweight cooking videos (10-45s, lower bitrate)
-   * so streams start quickly even on slower mobile networks.
+   * Ranks up to `limit` short, lightweight, engaging clips (10-45s, lower bitrate, higher views/likes)
+   * so we can cache a multi-creator pool per dish/goal with zero extra API calls.
    */
-  private static pickBestCookingVideo(videos: any[]): any | null {
-    if (!videos.length) return null;
+  private static rankTopCookingVideos(videos: any[], limit: number = 4): any[] {
+    if (!videos.length) return [];
     const valid = videos.filter((v) => !v.is_ad && (v.play || v.wmplay));
-    if (!valid.length) return null;
+    if (!valid.length) return [];
 
     const estimateBitrateScore = (v: any): number => {
       const url = String(v.play || v.wmplay || '');
@@ -312,19 +342,39 @@ export class VideoService {
       if (typeof v.size === 'number' && typeof v.duration === 'number' && v.duration > 0) {
         return Math.round((v.size * 8) / (v.duration * 1000));
       }
-      return 1500;
+      return 1400;
+    };
+
+    const engagementBonus = (v: any): number => {
+      const plays = Number(v.play_count || v.stats?.playCount || 0);
+      const likes = Number(v.digg_count || v.stats?.diggCount || 0);
+      if (plays <= 0 && likes <= 0) return 0;
+      const bonus = Math.min(700, Math.round(Math.log10(plays + likes * 4 + 1) * 110));
+      return -bonus; // lower score = better
     };
 
     const scoreVideo = (v: any): number => {
       const dur = typeof v.duration === 'number' ? v.duration : 60;
       let durPenalty = 0;
       if (dur >= 10 && dur <= 45) durPenalty = 0;
-      else if (dur > 45 && dur <= 75) durPenalty = 1200;
+      else if (dur > 45 && dur <= 75) durPenalty = 1100;
       else if (dur > 75 && dur <= 120) durPenalty = 2400;
       else durPenalty = 4000;
-      return durPenalty + estimateBitrateScore(v);
+      return durPenalty + estimateBitrateScore(v) + engagementBonus(v);
     };
 
-    return [...valid].sort((a, b) => scoreVideo(a) - scoreVideo(b))[0];
+    const dedupedByAuthor: any[] = [];
+    const seenAuthors = new Set<string>();
+    const sorted = [...valid].sort((a, b) => scoreVideo(a) - scoreVideo(b));
+
+    for (const v of sorted) {
+      const authorKey = String(v.author?.unique_id || v.video_id || Math.random());
+      if (seenAuthors.has(authorKey)) continue;
+      seenAuthors.add(authorKey);
+      dedupedByAuthor.push(v);
+      if (dedupedByAuthor.length >= limit) break;
+    }
+
+    return dedupedByAuthor.length > 0 ? dedupedByAuthor : sorted.slice(0, limit);
   }
 }

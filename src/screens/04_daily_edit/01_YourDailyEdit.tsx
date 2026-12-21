@@ -59,9 +59,11 @@ import { useUserDataBank } from '../../context/UserDataBankContext';
 import {
   livingMamaService,
   getDishGoalBenefit,
+  getDishSpecificSignal,
   EatingMode,
   MamaCommandAction,
   VisionScanResult,
+  LoggedPlateItem,
 } from '../../services/livingMamaService';
 import {
   LivingMamaPresence,
@@ -71,6 +73,7 @@ import { RecipeHalfSheet } from './components/RecipeHalfSheet';
 import { MamaVisionScanModal } from './components/MamaVisionScanModal';
 import { MamaTalkSheetModal } from './components/MamaTalkSheetModal';
 import { RollRevealModal } from './components/RollRevealModal';
+import { FoodCalendarModal } from './components/FoodCalendarModal';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'YourDailyEdit'>;
 
@@ -152,18 +155,19 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       mode === 'outside'
         ? getOutsideSmartMealDeck(period, pass)
         : getInitialMealDeck(period, pass, 10);
-    return livingMamaService.rotateMealsForFreshLaunch(base);
+    return livingMamaService.rankMealsForUser(
+      base,
+      savedMealsService.getCachedMeals().map((m) => m.title.toLowerCase())
+    );
   });
 
   const [deckVideos, setDeckVideos] = useState<Record<string, MealVideoData>>(() => {
     const initial: Record<string, MealVideoData> = {};
-    const seed = getInitialMealDeck(
-      getCurrentTimeOfDay(),
-      preferencesStore.getKitchenPass(),
-      10
-    );
+    const pass = preferencesStore.getKitchenPass();
+    const mode = livingMamaService.getState().eatingMode;
+    const seed = getInitialMealDeck(getCurrentTimeOfDay(), pass, 10);
     seed.forEach((m) => {
-      const hit = VideoService.getCachedVideo(m.title);
+      const hit = VideoService.getCachedVideo(m.title, { goal: pass.bodyGoal, mode });
       if (hit?.videoUrl) {
         initial[m.title] = hit;
       }
@@ -205,6 +209,12 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [todayPlates, setTodayPlates] = useState(() =>
     livingMamaService.getTodayPlates()
   );
+  const [weeklyStrip, setWeeklyStrip] = useState(() =>
+    livingMamaService.getWeeklyStrip()
+  );
+  const [planStreak, setPlanStreak] = useState(() =>
+    livingMamaService.getPlanStreak()
+  );
   const [mamaState, setMamaState] = useState<MamaPresenceState>('idle');
   const [mamaPose, setMamaPose] = useState<MamaPose>('welcoming');
   const [mamaCaption, setMamaCaption] = useState<string | null>(null);
@@ -217,6 +227,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   // Popovers & Modals
   const [periodMenuOpen, setPeriodMenuOpen] = useState<boolean>(false);
   const [goalPickerOpen, setGoalPickerOpen] = useState<boolean>(false);
+  const [calendarVisible, setCalendarVisible] = useState<boolean>(false);
   const [scannerVisible, setScannerVisible] = useState<boolean>(false);
   const [talkSheetVisible, setTalkSheetVisible] = useState<boolean>(false);
 
@@ -321,6 +332,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       setEatingMode(state.eatingMode);
       setGoalProgress(livingMamaService.getTodayGoalProgress());
       setTodayPlates(livingMamaService.getTodayPlates());
+      setWeeklyStrip(livingMamaService.getWeeklyStrip());
+      setPlanStreak(livingMamaService.getPlanStreak());
     });
     return () => {
       unsubPrefs();
@@ -379,14 +392,17 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       setSwitchingLabel(label);
 
       // Probe top 3 candidate dishes in parallel so we land directly on a verified playing video
-      const probeSlice = seedMeals.slice(0, 3);
+      const rankedSeed = livingMamaService.rankMealsForUser(seedMeals, savedTitles);
+      const probeSlice = rankedSeed.slice(0, 3);
+      const videoOpts = { goal: pass.bodyGoal, mode };
       const probeResults = await Promise.all(
         probeSlice.map(async (meal) => {
-          const cached = VideoService.getCachedVideo(meal.title);
+          const cached = VideoService.getCachedVideo(meal.title, videoOpts);
           if (cached?.videoUrl) return { meal, video: cached };
           const fetched = await VideoService.resolveCookingVideo(
             meal.title,
-            meal.ingredients?.map((i) => i.name)
+            meal.ingredients?.map((i) => i.name),
+            videoOpts
           );
           return { meal, video: fetched };
         })
@@ -409,7 +425,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       });
 
       const probedSet = new Set(probeSlice.map((m) => m.title));
-      seedMeals.forEach((m) => {
+      rankedSeed.forEach((m) => {
         if (!probedSet.has(m.title)) rest.push(m);
       });
 
@@ -421,7 +437,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       }
 
       const ordered =
-        readyFirst.length > 0 ? [...readyFirst, ...rest] : seedMeals;
+        readyFirst.length > 0 ? [...readyFirst, ...rest] : rankedSeed;
       setCandidateMeals(ordered);
       setActiveIndex(0);
       setIsVideoPaused(false);
@@ -432,7 +448,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         topUpStreamInBackground(reqId, period, pass, pantry);
       }
     },
-    [topUpStreamInBackground]
+    [topUpStreamInBackground, savedTitles]
   );
 
   // Record every meal the user actually settles on so future launches open fresh
@@ -492,8 +508,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       .slice(safeIndex, safeIndex + 4)
       .filter((m): m is RolledMeal => Boolean(m && m.title));
 
+    const videoOpts = { goal: kitchenPass.bodyGoal, mode: eatingMode };
     windowMeals.forEach((meal) => {
-      const cached = VideoService.getCachedVideo(meal.title);
+      const cached = VideoService.getCachedVideo(meal.title, videoOpts);
       if (cached?.videoUrl && !deckVideos[meal.title]) {
         Promise.resolve().then(() => {
           setDeckVideos((prev) =>
@@ -512,7 +529,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       inFlightVideosRef.current.add(meal.title);
       VideoService.resolveCookingVideo(
         meal.title,
-        meal.ingredients?.map((i) => i.name)
+        meal.ingredients?.map((i) => i.name),
+        videoOpts
       )
         .then((video) => {
           if (video?.videoUrl) {
@@ -530,7 +548,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       rollService
         .rollNextMeal(mealPeriod, activeMeal?.title)
         .then((moreMeal) => {
-          if (moreMeal) {
+          if (moreMeal && isMealGoalAppropriate(moreMeal, kitchenPass.bodyGoal)) {
             setCandidateMeals((prev) =>
               prev.some((m) => m.title.toLowerCase() === moreMeal.title.toLowerCase())
                 ? prev
@@ -540,7 +558,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         })
         .catch(() => { });
     }
-  }, [safeIndex, streamMeals, deckVideos, noVideoTitles, mealPeriod, activeMeal, eatingMode]);
+  }, [safeIndex, streamMeals, deckVideos, noVideoTitles, mealPeriod, activeMeal, eatingMode, kitchenPass.bodyGoal]);
 
   // Handle meals injected from Saved collection
   useEffect(() => {
@@ -625,6 +643,12 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       const updatedPass = preferencesStore.setBodyGoal(nextGoal);
       const cfg = BODY_GOAL_CONFIG[nextGoal];
       const currentShown = activeMeal ? [activeMeal.title] : [];
+
+      // Clear per-goal video lookup caches so each category loads its own goal-intent clips cleanly
+      setDeckVideos({});
+      setNoVideoTitles({});
+      inFlightVideosRef.current.clear();
+      refreshedVideoTitlesRef.current.clear();
 
       const freshSeed =
         eatingMode === 'outside'
@@ -713,7 +737,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       if (chosen) {
         const video = await VideoService.resolveCookingVideo(
           chosen.title,
-          chosen.ingredients?.map((i) => i.name)
+          chosen.ingredients?.map((i) => i.name),
+          { goal: kitchenPass.bodyGoal, mode: eatingMode }
         );
         if (video?.videoUrl) {
           setDeckVideos((prev) => ({ ...prev, [chosen!.title]: video }));
@@ -1158,22 +1183,26 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     Linking.openURL(url).catch(() => { });
   };
 
-  const handleVideoPlaybackFailed = useCallback((meal: RolledMeal, failedUrl: string) => {
-    if (refreshedVideoTitlesRef.current.has(meal.title)) return;
-    refreshedVideoTitlesRef.current.add(meal.title);
-    VideoService.invalidateCachedVideo(meal.title);
-    VideoService.resolveCookingVideo(
-      meal.title,
-      meal.ingredients?.map((i) => i.name),
-      { forceFresh: true }
-    )
-      .then((fresh) => {
-        if (fresh?.videoUrl && fresh.videoUrl !== failedUrl) {
-          setDeckVideos((prev) => ({ ...prev, [meal.title]: fresh }));
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const handleVideoPlaybackFailed = useCallback(
+    (meal: RolledMeal, failedUrl: string) => {
+      if (refreshedVideoTitlesRef.current.has(meal.title)) return;
+      refreshedVideoTitlesRef.current.add(meal.title);
+      const videoOpts = { goal: kitchenPass.bodyGoal, mode: eatingMode };
+      VideoService.invalidateCachedVideo(meal.title, videoOpts);
+      VideoService.resolveCookingVideo(
+        meal.title,
+        meal.ingredients?.map((i) => i.name),
+        { ...videoOpts, forceFresh: true }
+      )
+        .then((fresh) => {
+          if (fresh?.videoUrl && fresh.videoUrl !== failedUrl) {
+            setDeckVideos((prev) => ({ ...prev, [meal.title]: fresh }));
+          }
+        })
+        .catch(() => {});
+    },
+    [kitchenPass.bodyGoal, eatingMode]
+  );
 
   const renderFullBleedSlide = ({
     item,
@@ -1183,7 +1212,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     index: number;
   }) => {
     const isCurrent = index === safeIndex;
-    const resolvedVideo = deckVideos[item.title] || VideoService.getCachedVideo(item.title);
+    const resolvedVideo =
+      deckVideos[item.title] ||
+      VideoService.getCachedVideo(item.title, {
+        goal: kitchenPass.bodyGoal,
+        mode: eatingMode,
+      });
+    const dishSignal = getDishSpecificSignal(item, kitchenPass.bodyGoal, eatingMode);
     const rawCover = resolvedVideo?.coverUrl || item.imageUrl;
     const validCoverUrl = MealImageService.isValidImageUrl(rawCover)
       ? rawCover.trim()
@@ -1218,6 +1253,11 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       }
       : undefined;
 
+    const tiltDeg = index % 2 === 0 ? '-2.1deg' : '1.9deg';
+    const backTiltDeg = index % 2 === 0 ? '2.1deg' : '-1.9deg';
+    const frameTop = Math.max(insets.top + 60, 68);
+    const frameBottom = Math.max(insets.bottom + 18, 24);
+
     return (
       <Animated.View
         style={[
@@ -1226,68 +1266,93 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           slideTransform,
         ]}
       >
-        {validCoverUrl ? (
-          <Image
-            source={{ uri: validCoverUrl }}
-            style={styles.fullBleedMedia}
-            resizeMode="cover"
-          />
-        ) : (
-          <Animated.View
-            style={[styles.darkVelvetLoader, { opacity: shimmerPulse }]}
-          />
-        )}
+        {/* Subtle counter-tilted back card gives a stacked, editorial print feel */}
+        <View
+          pointerEvents="none"
+          style={[
+            styles.tiltedBackCard,
+            {
+              top: frameTop + 6,
+              bottom: frameBottom - 2,
+              transform: [{ rotate: backTiltDeg }, { scale: 0.965 }],
+            },
+          ]}
+        />
 
-        {isCurrent && resolvedVideo?.videoUrl ? (
-          <MealVideoPlayer
-            key={resolvedVideo.videoUrl}
-            videoId={resolvedVideo.id}
-            videoUrl={resolvedVideo.videoUrl}
-            posterUrl={validCoverUrl}
-            isActive={
-              isCurrent &&
-              !isVideoPaused &&
-              isScreenFocused &&
-              (!isInsideTabs || activeTab === 'edit') &&
-              !scannerVisible &&
-              !pickRevealVisible &&
-              !passModalVisible
-            }
-            ducked={isAudioDucked}
-            minimalChrome
-            externalMuted={isStreamMuted}
-            playbackSpeed={isCurrent && isSpeedBoosted ? 2 : 1}
-            showScrubber={isCurrent}
-            scrubberBottom={Math.max(insets.bottom, 6)}
-            onPlaybackFailed={(failedUrl) => handleVideoPlaybackFailed(item, failedUrl)}
-            creator={resolvedVideo.author}
-          />
-        ) : null}
+        {/* Signature slightly tilted rounded video card */}
+        <View
+          style={[
+            styles.tiltedVideoFrame,
+            {
+              top: frameTop,
+              bottom: frameBottom,
+              transform: [{ rotate: tiltDeg }],
+            },
+          ]}
+        >
+          {validCoverUrl ? (
+            <Image
+              source={{ uri: validCoverUrl }}
+              style={styles.fullBleedMedia}
+              resizeMode="cover"
+            />
+          ) : (
+            <Animated.View
+              style={[styles.darkVelvetLoader, { opacity: shimmerPulse }]}
+            />
+          )}
 
-        {/* Subtle Feathered Top & Bottom Gradients */}
-        <View style={styles.topGradientWrap} pointerEvents="none">
-          <Svg width="100%" height="100%">
-            <Defs>
-              <LinearGradient id="topFade" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#080A07" stopOpacity="0.48" />
-                <Stop offset="100%" stopColor="#080A07" stopOpacity="0" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#topFade)" />
-          </Svg>
-        </View>
+          {isCurrent && resolvedVideo?.videoUrl ? (
+            <MealVideoPlayer
+              key={resolvedVideo.videoUrl}
+              videoId={resolvedVideo.id}
+              videoUrl={resolvedVideo.videoUrl}
+              posterUrl={validCoverUrl}
+              isActive={
+                isCurrent &&
+                !isVideoPaused &&
+                isScreenFocused &&
+                (!isInsideTabs || activeTab === 'edit') &&
+                !scannerVisible &&
+                !pickRevealVisible &&
+                !passModalVisible
+              }
+              ducked={isAudioDucked}
+              minimalChrome
+              externalMuted={isStreamMuted}
+              playbackSpeed={isCurrent && isSpeedBoosted ? 2 : 1}
+              showScrubber={isCurrent}
+              scrubberBottom={10}
+              onPlaybackFailed={(failedUrl) => handleVideoPlaybackFailed(item, failedUrl)}
+              creator={resolvedVideo.author}
+            />
+          ) : null}
 
-        <View style={styles.bottomGradientWrap} pointerEvents="none">
-          <Svg width="100%" height="100%">
-            <Defs>
-              <LinearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#080A07" stopOpacity="0" />
-                <Stop offset="55%" stopColor="#080A07" stopOpacity="0.22" />
-                <Stop offset="100%" stopColor="#080A07" stopOpacity="0.68" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#bottomFade)" />
-          </Svg>
+          {/* Subtle Feathered Top & Bottom Gradients inside card */}
+          <View style={styles.topGradientWrap} pointerEvents="none">
+            <Svg width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="topFade" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#080A07" stopOpacity="0.4" />
+                  <Stop offset="100%" stopColor="#080A07" stopOpacity="0" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#topFade)" />
+            </Svg>
+          </View>
+
+          <View style={styles.bottomGradientWrap} pointerEvents="none">
+            <Svg width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#080A07" stopOpacity="0" />
+                  <Stop offset="55%" stopColor="#080A07" stopOpacity="0.24" />
+                  <Stop offset="100%" stopColor="#080A07" stopOpacity="0.72" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#bottomFade)" />
+            </Svg>
+          </View>
         </View>
 
         {/* Center tap zone: single-tap pause/play, double-tap save, hold for 2x */}
@@ -1331,11 +1396,11 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           </View>
         ) : null}
 
-        {/* ONE SLEEK, SCULPTED FOOD CAPSULE (Zero scattered mini-pills, zero AI buzzwords) */}
+        {/* ONE SLEEK, SCULPTED FOOD CAPSULE (stays straight for crisp readability) */}
         <View
           style={[
             styles.bottomStoryWrap,
-            { bottom: Math.max(insets.bottom + 22, 30) },
+            { bottom: Math.max(insets.bottom + 36, 44) },
           ]}
           pointerEvents="box-none"
         >
@@ -1352,6 +1417,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                 {item.title}
               </Text>
               <Text style={styles.dishCapsuleMeta} numberOfLines={1}>
+                {dishSignal.metricPill}
+                {'  ·  '}
                 {eatingMode === 'outside'
                   ? 'Outside pick'
                   : `${item.cookTimeMinutes} min`}
@@ -1644,6 +1711,41 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             })}
           </View>
 
+          {/* 7-Day Weekly Strip + Open Full Food Calendar */}
+          <View style={styles.weeklyStripSection}>
+            <View style={styles.weeklyHeaderRow}>
+              <Text style={styles.todayPlatesHeading}>
+                {planStreak >= 1 ? `${planStreak}-day streak` : 'This week'}
+              </Text>
+              <TouchableOpacity
+                style={styles.openCalendarBtn}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setGoalPickerOpen(false);
+                  setCalendarVisible(true);
+                }}
+              >
+                <Ionicons name="calendar-outline" size={13} color="#D9E5C3" />
+                <Text style={styles.openCalendarText}>Calendar</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.weekDotsRow}>
+              {weeklyStrip.map((day) => (
+                <View key={day.dateKey} style={styles.weekDotItem}>
+                  <View
+                    style={[
+                      styles.weekDotCircle,
+                      day.percent >= 60 && styles.weekDotFilled,
+                      day.count > 0 && day.percent < 60 && styles.weekDotPartial,
+                      day.isToday && styles.weekDotToday,
+                    ]}
+                  />
+                  <Text style={styles.weekDotLetter}>{day.dayLetter}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+
           {/* Today's Logged Plates (Real Editable Daily List) */}
           {todayPlates.length > 0 ? (
             <View style={styles.todayPlatesBlock}>
@@ -1868,6 +1970,25 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         onClaimReward={() => setCelebrationMeal(null)}
       />
 
+      <FoodCalendarModal
+        visible={calendarVisible}
+        goalLabel={activeGoalCfg.shortLabel}
+        streakCount={planStreak}
+        onClose={() => setCalendarVisible(false)}
+        onRelogPlate={(plate: LoggedPlateItem) => {
+          livingMamaService.logPlateCheck({
+            dishName: plate.dishName,
+            verdictTag: plate.verdictTag,
+            goalDelta: plate.goalDelta,
+            source: plate.source,
+          });
+          flashActionEcho(`+${plate.goalDelta}% · Logged again`);
+        }}
+        onRemovePlate={(plateId: string) => {
+          livingMamaService.removeLoggedPlate(plateId);
+        }}
+      />
+
       <KitchenPassModal
         visible={passModalVisible}
         onClose={() => setPassModalVisible(false)}
@@ -1899,7 +2020,31 @@ const styles = StyleSheet.create({
   slidePage: {
     position: 'relative',
     overflow: 'hidden',
-    backgroundColor: '#111310',
+    backgroundColor: '#121510',
+  },
+  tiltedBackCard: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    borderRadius: 28,
+    backgroundColor: '#1B2017',
+    borderWidth: 1,
+    borderColor: 'rgba(217, 229, 195, 0.14)',
+  },
+  tiltedVideoFrame: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    borderRadius: 28,
+    overflow: 'hidden',
+    backgroundColor: '#191D16',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 252, 247, 0.18)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.45,
+    shadowRadius: 20,
+    elevation: 14,
   },
   fullBleedMedia: {
     position: 'absolute',
@@ -1972,6 +2117,65 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255, 255, 255, 0.12)',
     paddingTop: 10,
     gap: 7,
+  },
+  weeklyStripSection: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
+    paddingTop: 10,
+    gap: 8,
+  },
+  weeklyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  openCalendarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 11,
+    backgroundColor: 'rgba(217, 229, 195, 0.14)',
+  },
+  openCalendarText: {
+    color: '#D9E5C3',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  weekDotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+  },
+  weekDotItem: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  weekDotCircle: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  weekDotFilled: {
+    backgroundColor: colors.primary,
+    borderColor: '#D9E5C3',
+  },
+  weekDotPartial: {
+    backgroundColor: 'rgba(88, 103, 58, 0.4)',
+    borderColor: 'rgba(217, 229, 195, 0.65)',
+  },
+  weekDotToday: {
+    borderColor: '#FFFCF7',
+    borderWidth: 1.5,
+  },
+  weekDotLetter: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: 'rgba(248, 245, 239, 0.65)',
   },
   todayPlatesHeading: {
     fontSize: 11,
