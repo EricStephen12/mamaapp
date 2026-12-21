@@ -6,9 +6,11 @@
  */
 import { tokenStore } from './tokenStore';
 
-const BASE_URL = (
+export const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL || 'https://mama-backend-0k9s.onrender.com'
 ).replace(/\/$/, '');
+
+const BASE_URL = API_BASE_URL;
 
 export function wakeBackendServer(): void {
   fetch(`${BASE_URL}/api/health`).catch(() => {});

@@ -1,44 +1,52 @@
 import type { ImageSourcePropType } from 'react-native';
 
 /**
- * Meal Poster / Placeholder Resolver
- * Zero Unsplash or external mock photos.
- * Uses Mama Kitchen's single minimal SVG plate placeholder (or local plate PNG fallback)
- * whenever a live cooking video thumbnail is not active.
+ * Meal Poster / Image URL Validator
+ * Guarantees non-HTTP schemes (such as legacy 'mama://plate-placeholder') NEVER reach
+ * React Native <Image source={{ uri }} />, preventing 'No suitable image URL loader' errors.
  */
 
 export const MAMA_MEAL_PLACEHOLDER_ASSET: ImageSourcePropType = require('../../assets/meal-placeholder.png');
-export const MAMA_MEAL_PLACEHOLDER_URI = 'mama://plate-placeholder';
+export const MAMA_MEAL_PLACEHOLDER_URI = '';
 
 export const MealImageService = {
   /**
-   * True when the URL is empty, points to our internal placeholder sentinel,
-   * or is a stale external Unsplash mock URL from an older app cache.
+   * True only when `url` is a real network HTTP(S) image URL (not empty, not mama://, not mock).
+   */
+  isValidImageUrl(url?: string | null): url is string {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return false;
+    if (
+      trimmed.includes('unsplash.com') ||
+      trimmed.includes('pexels.com') ||
+      trimmed.includes('picsum.photos')
+    ) {
+      return false;
+    }
+    return true;
+  },
+
+  /**
+   * True when the URL is empty, points to a legacy internal sentinel, or is a mock URL.
    */
   isPlaceholderImage(url?: string | null): boolean {
-    if (!url) return true;
-    const trimmed = url.trim();
-    if (!trimmed) return true;
-    if (trimmed === MAMA_MEAL_PLACEHOLDER_URI || trimmed.startsWith('mama://')) return true;
-    if (trimmed.includes('unsplash.com') || trimmed.includes('pexels.com') || trimmed.includes('picsum.photos')) {
-      return true;
-    }
-    return false;
+    return !MealImageService.isValidImageUrl(url);
   },
 
   /**
    * Backwards-compatible alias used across collection/cards to detect placeholders.
    */
   isCatalogImage(url?: string | null): boolean {
-    return MealImageService.isPlaceholderImage(url);
+    return !MealImageService.isValidImageUrl(url);
   },
 
   /**
-   * Returns either the real non-mock image URI source or the bundled minimal plate asset.
+   * Returns either a valid HTTP(S) image URI source or the bundled asset fallback.
    */
   getImageSource(url?: string | null): ImageSourcePropType {
-    if (!MealImageService.isPlaceholderImage(url) && url) {
-      return { uri: url };
+    if (MealImageService.isValidImageUrl(url)) {
+      return { uri: url.trim() };
     }
     return MAMA_MEAL_PLACEHOLDER_ASSET;
   },
@@ -55,12 +63,9 @@ export const MealImageService = {
     meals: { title: string; ingredients?: { name: string }[]; imageUrl?: string }[],
     _cuisineAnchor: string = 'african_caribbean'
   ): string[] {
-    return meals.map((meal) => {
-      if (meal.imageUrl && !MealImageService.isPlaceholderImage(meal.imageUrl)) {
-        return meal.imageUrl;
-      }
-      return MAMA_MEAL_PLACEHOLDER_URI;
-    });
+    return meals.map((meal) =>
+      MealImageService.isValidImageUrl(meal.imageUrl) ? meal.imageUrl.trim() : ''
+    );
   },
 
   resolveMealImage(

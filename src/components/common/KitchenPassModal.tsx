@@ -18,7 +18,6 @@ import { typography } from '../../theme/typography';
 import {
   preferencesStore,
   BodyGoal,
-  FREE_DAILY_ROLL_LIMIT,
   SUPPORTED_COUNTRIES,
   SUPPORTED_CURRENCIES,
   SupportedCountry,
@@ -91,12 +90,20 @@ const DIETARY_OPTIONS = [
 const BODY_GOAL_OPTIONS: {
   id: BodyGoal;
   title: string;
-  icon: 'body-outline' | 'leaf-outline' | 'restaurant-outline' | 'fitness-outline';
+  icon:
+    | 'body-outline'
+    | 'leaf-outline'
+    | 'restaurant-outline'
+    | 'fitness-outline'
+    | 'barbell-outline'
+    | 'water-outline';
 }[] = [
-  { id: 'balanced', title: 'Balanced', icon: 'fitness-outline' },
-  { id: 'reduce_weight', title: 'Lose Weight', icon: 'leaf-outline' },
-  { id: 'add_weight', title: 'Gain Weight', icon: 'restaurant-outline' },
-  { id: 'curves_glutes', title: 'Curves & Glutes', icon: 'body-outline' },
+  { id: 'muscle_gym', title: 'Gym Muscle', icon: 'barbell-outline' },
+  { id: 'curves_glutes', title: 'Curves & Hips', icon: 'body-outline' },
+  { id: 'reduce_weight', title: 'Slim & Debloat', icon: 'leaf-outline' },
+  { id: 'clear_skin', title: 'Clear Skin', icon: 'water-outline' },
+  { id: 'add_weight', title: 'Clean Bulk', icon: 'restaurant-outline' },
+  { id: 'balanced', title: 'Daily Energy', icon: 'fitness-outline' },
 ];
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
@@ -460,10 +467,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                             {displayName}
                           </Text>
                           <Text style={styles.profileEmail} numberOfLines={1}>
-                            {user?.email ||
-                              (isPlusActive
-                                ? 'Mama Pro'
-                                : `${preferencesStore.getRemainingDailyRolls()}/${FREE_DAILY_ROLL_LIMIT} rolls left today`)}
+                            {user?.email || (isPlusActive ? 'Mama Pro' : 'Free plan')}
                           </Text>
                         </View>
                       </View>
@@ -512,8 +516,8 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                       </Text>
                       <Text style={[styles.planCardSub, isPlusActive && styles.planCardSubActive]}>
                         {isPlusActive
-                          ? 'Unlimited rolls · 2x XP'
-                          : `Unlimited rolls · ${preferencesStore.getLocalizedPlusPrice()}`}
+                          ? 'Unlimited plate scans & Mama coaching'
+                          : `Unlimited plate scans · ${preferencesStore.getLocalizedPlusPrice()}`}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -543,7 +547,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                         <View style={styles.listIconCircle}>
                           <Ionicons name="phone-portrait-outline" size={17} color={colors.primary} />
                         </View>
-                        <Text style={styles.listRowLabel}>Shake to Roll</Text>
+                        <Text style={styles.listRowLabel}>Shake to Pick</Text>
                       </View>
                       <View style={[styles.switchTrack, shakeEnabled && styles.switchTrackOn]}>
                         <View style={[styles.switchThumb, shakeEnabled && styles.switchThumbOn]} />

@@ -28,7 +28,6 @@ import {
 import { savedMealsService } from '../../services/api/savedMealsService';
 import { MealImageService } from '../../services/mealImageService';
 import { SavedMealCard, SavedMealItem } from './components/SavedMealCard';
-import { RegionalMamaAvatar } from '../../components/signature/RegionalMamaAvatar';
 import { MamaCharacter } from '../../components/common/MamaCharacter';
 import { CollectionGridSkeleton } from '../../components/common/ShimmerSkeleton';
 import * as Haptics from 'expo-haptics';
@@ -155,44 +154,6 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
     savedMealsService.removeMeal(item.id);
   };
 
-  const handleOpenMeal = (item: SavedMealItem) => {
-    const raw = activeEntries.find((e) => e.id === item.id);
-    if (!raw) return;
-
-    if (raw.type === 'eating_out' || raw.targetScreen === 'EatingOutMealDetails') {
-      navigation.navigate('EatingOutMealDetails', {
-        dishName: raw.title,
-        spotName: raw.spotName || 'Local spot',
-        distance: raw.cookTimeOrDistance,
-        price: item.cost,
-        vibe: raw.vibe || 'Cozy neighbourhood spot',
-        image: item.imageUrl || raw.imageUrl,
-      });
-      return;
-    }
-
-    navigation.navigate('AtHomeMealDetails', {
-      id: raw.id,
-      title: raw.title,
-      subtitle: 'From your saved collection',
-      cookTime: raw.cookTimeOrDistance,
-      gear: kitchenPass.cookingGearLabel || '1 Pan',
-      estCost: item.cost.split(' est.')[0] || '$2.50',
-      costNumeric: raw.baseCostUsd,
-      image: item.imageUrl || raw.imageUrl,
-      steps: raw.steps || [
-        'Warm your pan over medium heat with cooking oil.',
-        'Cook ingredients until golden and fragrant.',
-        'Plate warm and enjoy.',
-      ],
-      ingredients: raw.ingredients || [
-        { name: 'Core staple', amount: '1 portion' },
-        { name: 'Seasonings', amount: 'To taste' },
-      ],
-      mamaTip: `One of your saved favorites! Let's get your ${kitchenPass.cookingGearLabel || '1 pan'} sizzling.`,
-    });
-  };
-
   const handleRollToday = (item: SavedMealItem) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const raw = activeEntries.find((e) => e.id === item.id);
@@ -249,32 +210,29 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <StatusBar style="dark" />
 
-      {/* 1. UNIFIED STATUS TOP BAR (Matches YourDailyEdit & Discover) */}
+      {/* 1. UNIFIED STATUS TOP BAR (Back to Feed + Saved title + Profile) */}
       <View style={styles.topBar}>
         <View style={styles.brandGroup}>
-          <RegionalMamaAvatar
-            countryCode={kitchenPass.country}
-            cuisineAnchor={kitchenPass.cuisineAnchor}
-            size={36}
-            onPress={() => setPassModalVisible(true)}
-          />
-          <Text style={styles.brandTitle}>Mama</Text>
-          <Text style={styles.periodPillText}>Collection</Text>
+          <TouchableOpacity
+            style={styles.backCircleBtn}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              if (isInsideTabs) setActiveTab('edit');
+              else if (navigation.canGoBack()) navigation.goBack();
+              else navigation.navigate('YourDailyEdit');
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Back to Feed"
+          >
+            <Ionicons name="arrow-back" size={18} color={colors.text.primary} />
+          </TouchableOpacity>
+          <View style={styles.mamaIconCircle}>
+            <MamaCharacter pose="welcoming" size={32} isSpeaking={false} hideArms />
+          </View>
+          <Text style={styles.brandTitle}>Saved</Text>
         </View>
 
         <View style={styles.iconCluster}>
-          <TouchableOpacity
-            style={styles.headerChip}
-            onPress={() => {
-              if (isInsideTabs) setActiveTab('kitchen');
-              else navigation.navigate('WhatsInYourKitchen');
-            }}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="basket-outline" size={15} color={colors.primary} />
-            <Text style={styles.headerChipText}>Kitchen</Text>
-          </TouchableOpacity>
-
           <TouchableOpacity
             style={styles.headerChip}
             onPress={() => setPassModalVisible(true)}
@@ -316,7 +274,7 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
             <CollectionGridSkeleton />
           ) : (
             <>
-              {/* Saved Meals 2-Column Grid */}
+      {/* Saved Meals 2-Column Grid */}
               <View style={styles.savedMealsContainer}>
                 {mealPairs.length > 0 ? (
                   mealPairs.map((pair, rowIndex) => (
@@ -325,7 +283,7 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
                         <SavedMealCard
                           key={meal.id}
                           item={meal}
-                          onPress={() => handleOpenMeal(meal)}
+                          onPress={() => handleRollToday(meal)}
                           onUnsave={() => handleUnsave(meal)}
                           onRollToday={() => handleRollToday(meal)}
                         />
@@ -336,9 +294,9 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
                 ) : (
                   <View style={styles.emptyState}>
                     <MamaCharacter pose="hungry" size={96} isSpeaking={false} />
-                    <Text style={styles.emptyTitle}>Plate&apos;s empty...</Text>
+                    <Text style={styles.emptyTitle}>Nothing saved yet</Text>
                     <Text style={styles.emptySubtitle}>
-                      Save meals you love so Mama remembers them.
+                      Tap the heart on any meal you want to come back to.
                     </Text>
                     <TouchableOpacity
                       style={styles.rollButton}
@@ -348,7 +306,7 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
                       }}
                       activeOpacity={0.88}
                     >
-                      <Text style={styles.rollButtonText}>Roll a meal</Text>
+                      <Text style={styles.rollButtonText}>Explore feed</Text>
                       <Ionicons name="arrow-forward" size={16} color={colors.snow100} />
                     </TouchableOpacity>
                   </View>
@@ -404,8 +362,27 @@ const styles = StyleSheet.create({
   },
   brandGroup: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
+  },
+  backCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mamaIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#58673A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   brandTitle: {
     fontSize: 22,

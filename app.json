@@ -53,6 +53,22 @@
       "expo-updates",
       "expo-video",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Mama to scan your plates and kitchen ingredients.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Mama to analyze food photos from your library.",
+          "cameraPermission": "Allow Mama to snap photos of your meals.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/android-icon-monochrome.png",

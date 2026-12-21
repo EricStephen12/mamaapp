@@ -165,6 +165,7 @@ export class VideoService {
   static async searchCookingVideo(
     dishName: string,
     ingredients?: string[],
+    forceRefresh: boolean = false,
   ): Promise<VideoResult | null> {
     const rapidApiKey = process.env.RAPIDAPI_KEY;
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
@@ -177,23 +178,29 @@ export class VideoService {
     const cacheKey = this.normalizeCacheKey(dishName);
 
     // 1. L1 In-Memory Cache (instant 0ms)
-    const memEntry = videoCache.get(cacheKey);
-    if (memEntry && Date.now() - memEntry.timestamp < CACHE_TTL_MS) {
-      return { ...memEntry.data, source: 'cache', cached: true };
+    if (!forceRefresh) {
+      const memEntry = videoCache.get(cacheKey);
+      if (memEntry && Date.now() - memEntry.timestamp < CACHE_TTL_MS) {
+        return { ...memEntry.data, source: 'cache', cached: true };
+      }
+    } else {
+      videoCache.delete(cacheKey);
     }
 
     // 2. Single-Flight Coalescing (if another user is already fetching this dish, wait for it)
-    const inFlight = inFlightRequests.get(cacheKey);
+    const inFlight = !forceRefresh ? inFlightRequests.get(cacheKey) : undefined;
     if (inFlight) {
       return inFlight;
     }
 
     const job = (async (): Promise<VideoResult | null> => {
       // 3. L2 Shared Postgres Cache (survives Render sleep/restarts & shared across all users)
-      const dbHit = await readFromDbCache(cacheKey);
-      if (dbHit) {
-        videoCache.set(cacheKey, { data: dbHit, timestamp: Date.now() });
-        return dbHit;
+      if (!forceRefresh) {
+        const dbHit = await readFromDbCache(cacheKey);
+        if (dbHit) {
+          videoCache.set(cacheKey, { data: dbHit, timestamp: Date.now() });
+          return dbHit;
+        }
       }
 
       // 4. Circuit Breaker guard if RapidAPI recently returned 429
@@ -208,7 +215,7 @@ export class VideoService {
         const searchPath =
           process.env.RAPIDAPI_TIKTOK_SEARCH_PATH ||
           (rapidApiHost.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
-        const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=5&cursor=0`;
+        const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=12&cursor=0`;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 10000);
 
@@ -290,13 +297,34 @@ export class VideoService {
   }
 
   /**
-   * Filters results to pick the video most likely to be a clean, appetizing cooking video.
+   * Filters results to prefer short, lightweight cooking videos (10-45s, lower bitrate)
+   * so streams start quickly even on slower mobile networks.
    */
   private static pickBestCookingVideo(videos: any[]): any | null {
     if (!videos.length) return null;
     const valid = videos.filter((v) => !v.is_ad && (v.play || v.wmplay));
     if (!valid.length) return null;
-    const idealDuration = valid.filter((v) => v.duration >= 10 && v.duration <= 180);
-    return idealDuration.length > 0 ? idealDuration[0] : valid[0];
+
+    const estimateBitrateScore = (v: any): number => {
+      const url = String(v.play || v.wmplay || '');
+      const btMatch = url.match(/[?&]bt=(\d+)/);
+      if (btMatch) return parseInt(btMatch[1], 10);
+      if (typeof v.size === 'number' && typeof v.duration === 'number' && v.duration > 0) {
+        return Math.round((v.size * 8) / (v.duration * 1000));
+      }
+      return 1500;
+    };
+
+    const scoreVideo = (v: any): number => {
+      const dur = typeof v.duration === 'number' ? v.duration : 60;
+      let durPenalty = 0;
+      if (dur >= 10 && dur <= 45) durPenalty = 0;
+      else if (dur > 45 && dur <= 75) durPenalty = 1200;
+      else if (dur > 75 && dur <= 120) durPenalty = 2400;
+      else durPenalty = 4000;
+      return durPenalty + estimateBitrateScore(v);
+    };
+
+    return [...valid].sort((a, b) => scoreVideo(a) - scoreVideo(b))[0];
   }
 }

@@ -8,6 +8,8 @@ import { ErrorBoundary } from './src/components/common/ErrorBoundary';
 import { wakeBackendServer } from './src/services/api/client';
 import { tokenStore } from './src/services/api/tokenStore';
 import { preferencesStore } from './src/services/preferencesStore';
+import { livingMamaService } from './src/services/livingMamaService';
+import { VideoService } from './src/services/videoService';
 import { pantryService } from './src/services/api/pantryService';
 import { savedMealsService } from './src/services/api/savedMealsService';
 import { subscriptionService } from './src/services/subscriptionService';
@@ -46,7 +48,12 @@ export default function App() {
     // sync remote pantry/saved meals/billing/OTA updates asynchronously so startup stays instant.
     const initApp = async () => {
       try {
-        await Promise.all([tokenStore.init(), preferencesStore.init()]);
+        await Promise.all([
+          tokenStore.init(),
+          preferencesStore.init(),
+          livingMamaService.init(),
+          VideoService.hydrateCache(),
+        ]);
       } catch (err) {
         console.warn('[App] Initialization warning:', err);
       } finally {

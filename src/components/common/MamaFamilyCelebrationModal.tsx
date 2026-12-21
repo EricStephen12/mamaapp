@@ -20,81 +20,76 @@ import { useModalBottomInset } from '../../hooks/useBottomNavInset';
 export interface MamaFamilyCelebrationProps {
   visible: boolean;
   dishTitle: string;
-  homeCostFormatted: string;
-  savedVsTakeoutFormatted: string;
+  homeCostFormatted?: string;
+  savedVsTakeoutFormatted?: string;
   mealsCookedCount: number;
   xpAwarded?: number;
   xpSkipReason?: 'daily_cap' | 'cooldown' | 'duplicate_dish';
+  /** Goal-first mode props (used by the new Feed flow) */
+  goalLabel?: string;
+  goalDelta?: number;
+  goalPercentAfter?: number;
   onClaimReward: () => void;
 }
 
-interface CookAchievement {
-  badge: string;
-  headline: string;
-  mamaLine: string;
-}
-
-function getCookAchievement(mealsCookedCount: number): CookAchievement {
-  if (mealsCookedCount <= 1) {
+function getGoalCelebrationCopy(percent: number, streak: number, goalLabel?: string) {
+  if (percent >= 100) {
     return {
-      badge: 'FIRST PLATE COOKED',
-      headline: 'Plate Served!',
-      mamaLine: '“First pot seasoned — Mama is proud!”',
+      badge: streak >= 2 ? `${streak}-DAY STREAK · TARGET HIT` : 'DAILY TARGET HIT',
+      headline: 'Goal locked in today',
+      mamaLine: goalLabel
+        ? `“You showed up for your ${goalLabel.toLowerCase()} today.”`
+        : '“Full tank today — proud of you.”',
     };
   }
-  if (mealsCookedCount <= 3) {
+  if (percent >= 60) {
     return {
-      badge: 'HOME KITCHEN RHYTHM',
-      headline: 'Cooked at Home!',
-      mamaLine: '“Way better than takeout.”',
-    };
-  }
-  if (mealsCookedCount <= 7) {
-    return {
-      badge: 'DELIVERY DEFEATED',
-      headline: 'Wallet Saved!',
-      mamaLine: '“Full belly, heavy wallet.”',
+      badge: streak >= 2 ? `${streak}-DAY STREAK` : 'ON A ROLL',
+      headline: 'Nice — almost there',
+      mamaLine: goalLabel
+        ? `“${percent}% toward ${goalLabel.toLowerCase()} today.”`
+        : '“Good plate. Keep that rhythm.”',
     };
   }
   return {
-    badge: 'HEAD CHEF',
-    headline: 'Kitchen Legend!',
-    mamaLine: '“You run this kitchen now.”',
+    badge: streak >= 2 ? `${streak}-DAY STREAK` : 'PLATE LOGGED',
+    headline: 'Logged for today',
+    mamaLine: goalLabel
+      ? `“Solid step for your ${goalLabel.toLowerCase()}.”`
+      : '“One good meal at a time.”',
   };
 }
 
+/**
+ * Unified Celebration Sheet:
+ * Shows real daily Goal Progress animation (bar fills from previous % -> new %)
+ * and active streak, with a clean human share card.
+ */
 export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = ({
   visible,
   dishTitle,
-  savedVsTakeoutFormatted,
   mealsCookedCount,
-  xpAwarded,
-  xpSkipReason,
+  goalLabel,
+  goalDelta = 34,
+  goalPercentAfter,
   onClaimReward,
 }) => {
-  const achievement = getCookAchievement(mealsCookedCount);
   const activeStreak = preferencesStore.getActiveCookStreak();
-  const xpAmount =
-    typeof xpAwarded === 'number'
-      ? xpAwarded
-      : preferencesStore.isMamaPlus()
-        ? 100
-        : 50;
   const modalBottomInset = useModalBottomInset(22);
 
-  const handleShareWin = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const streakPart = activeStreak >= 2 ? ` (${activeStreak}-day streak!)` : '';
-    const msg = `🍲 Just cooked ${dishTitle} at home and saved ${savedVsTakeoutFormatted} vs delivery${streakPart} — picked in 10 seconds with Mama Dish.`;
-    try {
-      await Share.share({ message: msg });
-    } catch {}
-  };
+  const clampedAfter =
+    typeof goalPercentAfter === 'number'
+      ? Math.max(0, Math.min(100, Math.round(goalPercentAfter)))
+      : Math.max(0, Math.min(100, Math.round(goalDelta)));
+  const clampedBefore = Math.max(0, clampedAfter - Math.round(goalDelta));
+
+  const copy = getGoalCelebrationCopy(clampedAfter, activeStreak, goalLabel);
 
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const cardScale = useRef(new Animated.Value(0.88)).current;
   const bowlBounce = useRef(new Animated.Value(0)).current;
   const bowlScale = useRef(new Animated.Value(0.75)).current;
+  const barAnim = useRef(new Animated.Value(clampedBefore)).current;
 
   const runJoyDance = useCallback(() => {
     bowlScale.setValue(0.75);
@@ -131,6 +126,7 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
       cardScale.setValue(0.88);
       return;
     }
+    barAnim.setValue(clampedBefore);
     Animated.parallel([
       Animated.timing(backdropOpacity, {
         toValue: 1,
@@ -143,11 +139,33 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
         tension: 95,
         useNativeDriver: true,
       }),
+      Animated.timing(barAnim, {
+        toValue: clampedAfter,
+        duration: 650,
+        delay: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }),
     ]).start();
     runJoyDance();
-  }, [visible, backdropOpacity, cardScale, runJoyDance]);
+  }, [visible, clampedBefore, clampedAfter, barAnim, backdropOpacity, cardScale, runJoyDance]);
+
+  const handleShareWin = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const streakPart = activeStreak >= 2 ? ` · ${activeStreak}-day streak` : '';
+    const goalPart = goalLabel ? `${clampedAfter}% toward ${goalLabel} today` : `${Math.max(1, mealsCookedCount)} plates logged`;
+    const msg = `Just logged ${dishTitle} on Mama (${goalPart}${streakPart}).`;
+    try {
+      await Share.share({ message: msg });
+    } catch {}
+  };
 
   if (!visible) return null;
+
+  const barWidth = barAnim.interpolate({
+    inputRange: [0, 100],
+    outputRange: ['0%', '100%'],
+  });
 
   return (
     <Modal
@@ -162,14 +180,11 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
         style={[styles.backdrop, { paddingBottom: modalBottomInset, opacity: backdropOpacity }]}
       >
         <Animated.View style={[styles.card, { transform: [{ scale: cardScale }] }]}>
-          {/* Single Unified Living Mama Bowl Celebration Stage */}
           <View style={styles.stage}>
             <SteamWisps triggerKey={dishTitle} style={styles.stageSteam} />
 
             <View style={styles.badgePill}>
-              <Text style={styles.badgePillText}>
-                {activeStreak >= 2 ? `🔥 ${activeStreak}-DAY STREAK` : achievement.badge}
-              </Text>
+              <Text style={styles.badgePillText}>{copy.badge}</Text>
             </View>
 
             <Animated.View
@@ -179,41 +194,41 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
             >
               <MamaCharacter
                 pose="delighted"
-                size={122}
+                size={112}
                 isSpeaking={true}
                 onPress={runJoyDance}
               />
             </Animated.View>
 
-            <Text style={styles.mamaLineText}>{achievement.mamaLine}</Text>
+            <Text style={styles.mamaLineText}>{copy.mamaLine}</Text>
           </View>
 
-          <Text style={styles.title}>{achievement.headline}</Text>
+          <Text style={styles.title}>{copy.headline}</Text>
           <Text style={styles.dishName} numberOfLines={2}>
             {dishTitle}
           </Text>
 
-          {/* Clean Reward Strip */}
-          <View style={styles.summaryStrip}>
-            <View style={styles.summaryCol}>
-              <Text style={styles.summaryValGreen}>+{savedVsTakeoutFormatted}</Text>
-              <Text style={styles.summaryLabel}>Saved vs delivery</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryCol}>
-              <Text style={styles.summaryVal}>
-                {xpAmount > 0 ? `+${xpAmount} XP` : 'Logged ✓'}
+          {/* Animated Daily Goal Progress Card */}
+          <View style={styles.progressCard}>
+            <View style={styles.progressHeaderRow}>
+              <Text style={styles.progressLabel}>
+                {goalLabel ? `Today · ${goalLabel}` : 'Today’s Progress'}
               </Text>
-              <Text style={styles.summaryLabel}>
-                {xpAmount > 0
-                  ? `${Math.max(1, mealsCookedCount)} ${Math.max(1, mealsCookedCount) === 1 ? 'plate' : 'plates'} cooked`
-                  : xpSkipReason === 'daily_cap'
-                    ? 'Daily XP limit reached'
-                    : xpSkipReason === 'cooldown'
-                      ? 'Next XP in 3 hrs'
-                      : 'XP earned for this dish'}
+              <Text style={styles.progressPercentText}>
+                {clampedAfter}%{' '}
+                <Text style={styles.progressDeltaText}>(+{Math.round(goalDelta)}%)</Text>
               </Text>
             </View>
+
+            <View style={styles.progressTrack}>
+              <Animated.View style={[styles.progressFill, { width: barWidth }]} />
+            </View>
+
+            <Text style={styles.progressSubText}>
+              {activeStreak >= 2
+                ? `${activeStreak} days in a row staying consistent`
+                : `${Math.max(1, mealsCookedCount)} ${Math.max(1, mealsCookedCount) === 1 ? 'plate' : 'plates'} logged`}
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -224,8 +239,8 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
             }}
             activeOpacity={0.88}
           >
-            <Text style={styles.claimBtnText}>Continue</Text>
-            <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
+            <Text style={styles.claimBtnText}>Done</Text>
+            <Ionicons name="checkmark" size={18} color="#FFFFFF" />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -234,7 +249,7 @@ export const MamaFamilyCelebrationModal: React.FC<MamaFamilyCelebrationProps> = 
             activeOpacity={0.75}
           >
             <Ionicons name="share-outline" size={15} color={colors.primary} />
-            <Text style={styles.shareWinText}>Share my win</Text>
+            <Text style={styles.shareWinText}>Share progress</Text>
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -276,14 +291,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 16,
+    paddingVertical: 14,
     paddingHorizontal: 14,
     gap: 8,
     marginBottom: 14,
   },
   stageSteam: {
     position: 'absolute',
-    top: 22,
+    top: 20,
     alignSelf: 'center',
     zIndex: 1,
   },
@@ -296,7 +311,7 @@ const styles = StyleSheet.create({
   badgePillText: {
     fontSize: 10.5,
     fontWeight: '800',
-    letterSpacing: 1.0,
+    letterSpacing: 0.9,
     color: colors.primary,
   },
   mamaLineText: {
@@ -321,40 +336,51 @@ const styles = StyleSheet.create({
     marginTop: 3,
     marginBottom: 16,
   },
-  summaryStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  progressCard: {
     width: '100%',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: 'rgba(102, 112, 74, 0.14)',
     borderRadius: 18,
-    paddingVertical: 13,
-    paddingHorizontal: 12,
+    padding: 14,
+    gap: 10,
     marginBottom: 16,
   },
-  summaryCol: {
-    flex: 1,
+  progressHeaderRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  summaryDivider: {
-    width: 1,
-    height: 30,
-    backgroundColor: 'rgba(102, 112, 74, 0.16)',
+  progressLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text.primary,
   },
-  summaryValGreen: {
-    fontSize: 18,
+  progressPercentText: {
+    fontSize: 14,
     fontWeight: '900',
     color: colors.primary,
   },
-  summaryVal: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: colors.text.primary,
+  progressDeltaText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text.secondary,
   },
-  summaryLabel: {
-    fontSize: 11.5,
+  progressTrack: {
+    width: '100%',
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: 'rgba(102, 112, 74, 0.14)',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 5,
+    backgroundColor: colors.primary,
+  },
+  progressSubText: {
+    fontSize: 12,
     fontWeight: '600',
     color: colors.text.secondary,
   },
@@ -366,7 +392,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
     shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.25,

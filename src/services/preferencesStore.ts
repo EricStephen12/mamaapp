@@ -230,31 +230,53 @@ export function getMamaProfileForCountry(countryCode: string): {
   };
 }
 
-export type BodyGoal = 'balanced' | 'curves_glutes' | 'reduce_weight' | 'add_weight';
+export type BodyGoal =
+  | 'balanced'
+  | 'muscle_gym'
+  | 'curves_glutes'
+  | 'reduce_weight'
+  | 'clear_skin'
+  | 'add_weight';
 
 export const BODY_GOAL_CONFIG: Record<
   BodyGoal,
-  { label: string; description: string; emphasis: string }
+  { label: string; shortLabel: string; description: string; emphasis: string }
 > = {
-  balanced: {
-    label: 'Balanced Energy',
-    description: 'Everyday wholesome fuel to keep you energized',
-    emphasis: 'Balanced proteins, fresh veggies, and hearty staples',
+  muscle_gym: {
+    label: 'Gym Muscle & Strength',
+    shortLabel: 'Gym Muscle',
+    description: 'High-protein meals for post-gym recovery and lean muscle',
+    emphasis: 'Eggs, chicken, fish, lean beef, beans, rice & sweet potato',
   },
   curves_glutes: {
-    label: 'Curves & Glutes (Hips & Body)',
-    description: 'High protein + complex energy carbs for healthy curves',
-    emphasis: 'Plenty of boiled eggs, beans, sweet plantains, yam & chicken',
+    label: 'Curves, Hips & Glutes',
+    shortLabel: 'Curves & Hips',
+    description: 'High protein + slow-burning carbs that build natural shape',
+    emphasis: 'Boiled eggs, beans, sweet plantains, yam, oats & chicken',
   },
   reduce_weight: {
-    label: 'Lean & Light (Weight Loss)',
-    description: 'High protein, lighter oils, and plenty of fresh vegetables',
-    emphasis: 'Light pepper soups, leafy greens, grilled fish & lean poultry',
+    label: 'Slim & Flat Stomach',
+    shortLabel: 'Slim & Debloat',
+    description: 'High protein, light oils, and debloating fresh greens',
+    emphasis: 'Light broths, leafy greens, grilled fish, eggs & lean poultry',
+  },
+  clear_skin: {
+    label: 'Smooth, Clear Skin & Glow',
+    shortLabel: 'Clear Skin',
+    description: 'Anti-breakout, skin-hydrating meals low in heavy grease & sugar',
+    emphasis: 'Fish, avocado, eggs, sweet potato, tomatoes, greens & clean oils',
   },
   add_weight: {
-    label: 'Gain Weight & Fullness (Healthy Bulk)',
-    description: 'Hearty calorie-dense portions of yam, rice, dodo, and stew',
-    emphasis: 'Calorie-rich beans & plantains, jollof rice, yam porridge & oats',
+    label: 'Clean Bulk & Weight Gain',
+    shortLabel: 'Clean Bulk',
+    description: 'Hearty calorie-dense real meals to fill out strong',
+    emphasis: 'Calorie-rich beans & plantains, jollof rice, yam, pasta & stews',
+  },
+  balanced: {
+    label: 'Clean Daily Energy',
+    shortLabel: 'Daily Energy',
+    description: 'Everyday wholesome meals for steady energy without crashes',
+    emphasis: 'Balanced proteins, fresh veggies, and real everyday staples',
   },
 };
 
@@ -475,7 +497,7 @@ export function convertMealCost(
   return formatCurrency(localizedAmount, currencySymbol, currencyCode);
 }
 
-export const FREE_DAILY_ROLL_LIMIT = 2;
+export const FREE_DAILY_ROLL_LIMIT = 30;
 export const MAX_DAILY_XP_AWARDS = 2;
 export const XP_AWARD_COOLDOWN_MS = 3 * 60 * 60 * 1000; // 3 hours between XP meals
 export const BONUS_ROLL_XP_COST = 100;

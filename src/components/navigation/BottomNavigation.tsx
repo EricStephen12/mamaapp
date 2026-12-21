@@ -128,28 +128,14 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
 
   return (
     <View style={[styles.outerWrapper, { paddingBottom: bottomMargin }]}>
-      {/* Floating Organic Island Bar (Not a straight flat edge) */}
+      {/* Floating Organic Island Bar — simplified to Feed & Saved (zero pantry/discover clutter) */}
       <View style={styles.floatingCapsule}>
         <NavItem
-          label="Home"
-          iconName="restaurant-outline"
-          activeIconName="restaurant"
+          label="Feed"
+          iconName="play-circle-outline"
+          activeIconName="play-circle"
           isActive={activeTab === 'edit'}
           onPress={() => onTabChange && onTabChange('edit')}
-        />
-        <NavItem
-          label="Kitchen"
-          iconName="basket-outline"
-          activeIconName="basket"
-          isActive={activeTab === 'kitchen'}
-          onPress={() => onTabChange && onTabChange('kitchen')}
-        />
-        <NavItem
-          label="Discover"
-          iconName="compass-outline"
-          activeIconName="compass"
-          isActive={activeTab === 'discover'}
-          onPress={() => onTabChange && onTabChange('discover')}
         />
         <NavItem
           label="Saved"

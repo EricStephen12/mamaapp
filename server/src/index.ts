@@ -1,8 +1,10 @@
 import express, { Request, Response } from 'express';
+import { Readable } from 'node:stream';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { apiRouter } from './routes/api.routes.js';
 import { authRouter } from './routes/auth.routes.js';
+import { mamaRouter } from './routes/mama.routes.js';
 import { requireAuth } from './middleware/auth.middleware.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
@@ -53,14 +55,17 @@ app.use(cors((req, cb) => {
   cb(new Error('CORS: origin not allowed'));
 }));
 
-// ─── Body Parser (size limit prevents DOS) ────────────────────────────────────
-app.use(express.json({ limit: '1mb' }));
+// ─── Body Parser (supports compressed base64 vision scan frames) ─────────────
+app.use(express.json({ limit: '4mb' }));
 
 // ─── Global rate limiter ──────────────────────────────────────────────────────
 app.use(rateLimiter);
 
 // ─── Auth Routes (public) ─────────────────────────────────────────────────────
 app.use('/api/auth', authRouter);
+
+// ─── Living Mama Unified Turn Endpoint ────────────────────────────────────────
+app.use('/api/mama', mamaRouter);
 
 // ─── Public AI Routes (no auth needed — no user-specific data) ───────────────
 // Health check, AI generation, and pantry analysis work without a token
@@ -166,17 +171,123 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
   try {
     const dish = (req.body?.dish || req.query.dish || req.body?.prompt || req.query.prompt || '') as string;
     const ingredients = (req.body?.ingredients as string[]) || undefined;
+    const forceRefresh = Boolean(req.body?.forceRefresh || req.query.forceRefresh === 'true');
 
     if (!dish && (!ingredients || ingredients.length === 0)) {
       res.status(400).json({ error: 'dish name or ingredients required' });
       return;
     }
 
-    const result = await VideoService.searchCookingVideo(dish, ingredients);
+    const result = await VideoService.searchCookingVideo(dish, ingredients, forceRefresh);
     res.json({ success: !!result, video: result });
   } catch (error) {
     console.error('[API public] /api/videos/search error:', error);
     res.status(500).json({ error: 'Failed to search video' });
+  }
+});
+
+const ALLOWED_VIDEO_HOST_SUFFIXES = [
+  '.tiktokcdn.com',
+  '.tiktokcdn-us.com',
+  '.tiktokcdn-eu.com',
+  '.tiktokv.com',
+  '.ibytedtos.com',
+  '.byteoversea.com',
+  '.tikwm.com',
+];
+
+function isAllowedVideoProxyUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const allowed = ALLOWED_VIDEO_HOST_SUFFIXES.some(
+      (suffix) => host.endsWith(suffix) || host === suffix.slice(1)
+    );
+    return allowed ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Byte-range streaming proxy for TikTok CDN videos.
+ * Works around ISP/regional throttling of v19.tiktokcdn.com and injects required Referer/User-Agent headers.
+ */
+app.get('/api/videos/stream', async (req: Request, res: Response) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  const targetUrl = isAllowedVideoProxyUrl(rawUrl);
+  if (!targetUrl) {
+    res.status(400).json({ error: 'Invalid or unsupported video URL' });
+    return;
+  }
+
+  const controller = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  });
+
+  try {
+    const upstreamHeaders: Record<string, string> = {
+      Referer: 'https://www.tiktok.com/',
+      'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    };
+    const range = req.header('range');
+    if (range) {
+      upstreamHeaders.Range = range;
+    }
+
+    const upstream = await fetch(targetUrl.toString(), {
+      method: 'GET',
+      headers: upstreamHeaders,
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status).end();
+      return;
+    }
+
+    res.status(upstream.status);
+    const passHeaders = [
+      'content-type',
+      'content-length',
+      'content-range',
+      'accept-ranges',
+      'cache-control',
+    ];
+    for (const h of passHeaders) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    if (!upstream.headers.get('accept-ranges')) {
+      res.setHeader('Accept-Ranges', 'bytes');
+    }
+    if (!upstream.headers.get('content-type')) {
+      res.setHeader('Content-Type', 'video/mp4');
+    }
+
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as any);
+    nodeStream.on('error', () => {
+      if (!res.headersSent) res.status(502);
+      res.end();
+    });
+    nodeStream.pipe(res);
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return;
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'Video stream proxy failed' });
+    } else {
+      res.end();
+    }
   }
 });
 

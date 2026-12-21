@@ -15,13 +15,12 @@ import * as Haptics from 'expo-haptics';
 import { colors } from '../../../theme/colors';
 import { typography } from '../../../theme/typography';
 import { RolledMeal } from '../../../services/api/rollService';
-import { UserKitchenPass, convertMealCost } from '../../../services/preferencesStore';
+import { UserKitchenPass } from '../../../services/preferencesStore';
 import { MealImageService } from '../../../services/mealImageService';
 import { RollingDice } from '../../../components/common/RollingDice';
 import { VideoService, MealVideoData } from '../../../services/videoService';
 import { MealVideoPlayer } from '../../../components/MealVideoPlayer';
 import { SteamWisps } from '../../../components/signature/SteamWisps';
-import { MamaSealStamp } from '../../../components/signature/MamaSealStamp';
 import { MamaPlatePlaceholder } from '../../../components/common/MamaPlatePlaceholder';
 import { playRevealThudHaptics } from '../../../utils/mamaHaptics';
 import { useModalBottomInset } from '../../../hooks/useBottomNavInset';
@@ -278,12 +277,12 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
     ? (videoEntry?.title === meal.title ? videoEntry.data : VideoService.getCachedVideo(meal.title))
     : null;
 
-  const formattedHomeCost = meal
-    ? convertMealCost(
-        meal.estCost,
-        kitchenPass.currencyCode,
-        kitchenPass.currencySymbol
-      )
+  const ingredientSummary = meal
+    ? (meal.ingredients || [])
+        .map((i) => i.name)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(', ')
     : '';
 
   return (
@@ -389,13 +388,6 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
                   />
                 ) : null}
 
-                {/* Signature Embossed Mama's Pick Seal */}
-                <MamaSealStamp
-                  size={52}
-                  variant="frosted"
-                  style={styles.revealSeal}
-                />
-
                 {/* Subtle Close Circle */}
                 <TouchableOpacity
                   style={styles.closeIconBtn}
@@ -406,22 +398,15 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* Minimal Editorial Title & Meta Line */}
+              {/* Minimal Editorial Title & Human Meta Line (no price/pantry clutter) */}
               <View style={styles.editorialBody}>
                 <Text style={styles.dishTitle} numberOfLines={2}>
                   {meal.title}
                 </Text>
-                <Text style={styles.metaLine}>
-                  {meal.cookTimeMinutes} min  ·  {formattedHomeCost}
+                <Text style={styles.metaLine} numberOfLines={1}>
+                  {meal.cookTimeMinutes} min
+                  {ingredientSummary ? `  ·  ${ingredientSummary}` : ''}
                 </Text>
-                {meal.pantryNote ? (
-                  <View style={styles.pantryBadgeWrap}>
-                    <Ionicons name="basket-outline" size={12} color={colors.primary} />
-                    <Text style={styles.pantryBadgeText} numberOfLines={1}>
-                      {meal.pantryNote}
-                    </Text>
-                  </View>
-                ) : null}
               </View>
 
               {/* Clean Action Bar: Re-Roll Icon Button + Single Primary CTA */}

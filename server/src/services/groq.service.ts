@@ -13,6 +13,11 @@ const OPENROUTER_PRIMARY_MODELS = [
   'openai/gpt-4o-mini',                  // ~8-10s — last resort fallback only
 ];
 
+const OPENROUTER_VISION_MODELS = [
+  'google/gemini-3.5-flash-lite',
+  'openai/gpt-4o-mini',
+];
+
 function parseJsonSafely<T>(raw: string): T | null {
   try {
     return JSON.parse(raw) as T;
@@ -136,7 +141,7 @@ export class GroqService {
    * Tries Groq LPU models first for sub-second response latency, with OpenRouter fallback.
    */
   static async proxyChatCompletion(params: {
-    messages: { role: 'system' | 'user' | 'assistant'; content: string }[];
+    messages: { role: 'system' | 'user' | 'assistant'; content: string | any[] }[];
     jsonMode?: boolean;
     temperature?: number;
     maxTokens?: number;
@@ -150,11 +155,20 @@ export class GroqService {
       tier,
     } = params;
 
-    // Timeout: fast tier gets 8s, quality gets 12s (gpt-4o-mini last resort needs ~10s)
-    const timeoutMs = tier === 'fast' ? 8000 : 12000;
+    const hasImageInput = messages.some(
+      (m) =>
+        Array.isArray(m.content) &&
+        m.content.some((part: any) => part && part.type === 'image_url')
+    );
+
+    const candidateModels = hasImageInput
+      ? OPENROUTER_VISION_MODELS
+      : OPENROUTER_PRIMARY_MODELS;
+
+    const timeoutMs = hasImageInput ? 15000 : tier === 'fast' ? 8000 : 12000;
 
     if (openRouterApiKey) {
-      for (const orModel of OPENROUTER_PRIMARY_MODELS) {
+      for (const orModel of candidateModels) {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), timeoutMs);

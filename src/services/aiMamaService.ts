@@ -759,13 +759,17 @@ export class AiMamaService {
           : '';
 
       const goalInstruction =
-        pass.bodyGoal === 'curves_glutes'
-          ? 'Goal: Curves & Glutes. In 1 short warm sentence, subtly reassure your child how the wholesome protein or sustaining slow carbs in this dish feed their curves and hips naturally.'
+        pass.bodyGoal === 'muscle_gym'
+          ? 'Goal: Gym Muscle & Strength. In 1 short sentence, highlight how the high protein and clean fuel support muscle recovery and strength.'
+          : pass.bodyGoal === 'curves_glutes'
+          ? 'Goal: Curves & Glutes. In 1 short warm sentence, subtly reassure how the wholesome protein or sustaining slow carbs in this dish feed curves and hips naturally.'
           : pass.bodyGoal === 'reduce_weight'
-          ? 'Goal: Weight Loss (Lean & Light). In 1 short warm sentence, subtly reassure your child that this dish is light, gentle on oil, and keeps them energized and lean.'
+          ? 'Goal: Slim & Flat Stomach. In 1 short sentence, highlight that this dish is light, debloating, gentle on oil, and keeps them lean.'
+          : pass.bodyGoal === 'clear_skin'
+          ? 'Goal: Smooth Clear Skin & Glow. In 1 short sentence, highlight how the clean ingredients and low grease feed clear, glowing skin without breakouts.'
           : pass.bodyGoal === 'add_weight'
-          ? 'Goal: Gain Weight (Healthy Fullness). In 1 short warm sentence, warmly encourage your child to eat hearty, calorie-dense food to build good strength and body weight.'
-          : 'Goal: Balanced Energy. In 1 short warm sentence, reassure your child this wholesome home meal gives them steady stamina without feeling heavy.';
+          ? 'Goal: Clean Bulk & Weight Gain. In 1 short sentence, highlight how this hearty meal builds strength and healthy fullness.'
+          : 'Goal: Clean Daily Energy. In 1 short sentence, highlight how this meal gives steady stamina without feeling heavy.';
 
       const systemPrompt = `You are "Mama", the user's caring, loving home-cook mother and intuitive nutritionist in the "Mama Dish" app.
 You know your child's exact kitchen, wallet, and body goal:
@@ -1404,20 +1408,26 @@ Strictly output JSON:
           : '';
 
       let goalPrompt = '';
-      if (pass.bodyGoal === 'curves_glutes') {
+      if (pass.bodyGoal === 'muscle_gym') {
+        goalPrompt =
+          'Body & Wellness Goal: Gym Muscle & Strength. Prioritize high-protein post-workout recovery foods (eggs, chicken, fish, lean beef, tuna, beans) paired with clean recovery carbs (rice, sweet potato, yam, oats).';
+      } else if (pass.bodyGoal === 'curves_glutes') {
         goalPrompt = isAfricanOrIsland
           ? 'Body & Wellness Goal: Curves & Glutes (Hips & Body Fullness). Prioritize wholesome natural protein (eggs, mackerel/fish, chicken, beans, beef) paired with complex slow-burning carbs (boiled yam, plantains, sweet potato, oats).'
           : 'Body & Wellness Goal: Curves & Glutes (Hips & Body Fullness). Prioritize wholesome natural protein (eggs, salmon, chicken, beans, lean beef) paired with complex slow-burning carbs (sweet potato, potatoes, oats, sourdough, rice).';
       } else if (pass.bodyGoal === 'reduce_weight') {
         goalPrompt =
-          'Body & Wellness Goal: Lean & Light (Weight Loss). Prioritize high protein, fresh leafy greens, light broths or pan-seared proteins, and light cooking oil.';
+          'Body & Wellness Goal: Slim & Flat Stomach (Debloat & Lean). Prioritize high protein, fresh leafy greens, light broths or pan-seared proteins, and light cooking oil.';
+      } else if (pass.bodyGoal === 'clear_skin') {
+        goalPrompt =
+          'Body & Wellness Goal: Smooth Clear Skin & Glow. Prioritize skin-nourishing, anti-inflammatory whole foods (fish, eggs, avocado, sweet potato, tomatoes, leafy greens, oats) with low sugar and minimal heavy frying grease.';
       } else if (pass.bodyGoal === 'add_weight') {
         goalPrompt = isAfricanOrIsland
           ? 'Body & Wellness Goal: Gain Weight & Stamina (Healthy Bulk). Prioritize calorie-dense wholesome staples (yam, rice, beans, plantains, comforting stews).'
           : 'Body & Wellness Goal: Gain Weight & Stamina (Healthy Bulk). Prioritize calorie-dense wholesome staples (pasta, potatoes, rice, hearty proteins, avocado, olive oil).';
       } else {
         goalPrompt =
-          'Body & Wellness Goal: Balanced Energy. Prioritize wholesome, balanced home staples that give steady stamina throughout the day.';
+          'Body & Wellness Goal: Clean Daily Energy. Prioritize wholesome, balanced home staples that give steady stamina throughout the day.';
       }
 
       const emptyPantryExamples = isAfricanOrIsland
@@ -1516,7 +1526,9 @@ Strictly output JSON:
       }
       return aiMeal;
     } catch (groqErr) {
-      if (__DEV__) console.warn('[Mama AI] Groq roll failed, trying backend /api/roll:', String(groqErr));
+      if (__DEV__) {
+        console.log('[Mama AI] Live AI unavailable, using backend fallback:', String(groqErr));
+      }
       // Fallback 1: Try backend /api/roll if client Groq call is rate-limited
       try {
         const backendRolled = await apiClient<any>('/api/roll', {

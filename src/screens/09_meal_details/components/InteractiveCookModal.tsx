@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,13 +7,18 @@ import {
   TouchableOpacity,
   Animated,
   Dimensions,
+  TextInput,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors } from '../../../theme/colors';
 import { typography } from '../../../theme/typography';
-import { MamaCharacter } from '../../../components/common/MamaCharacter';
+import { MamaCharacter, MamaPose } from '../../../components/common/MamaCharacter';
 import { preferencesStore } from '../../../services/preferencesStore';
+import { livingMamaService } from '../../../services/livingMamaService';
 import { useModalBottomInset } from '../../../hooks/useBottomNavInset';
 
 export interface CookStepCardItem {
@@ -61,6 +66,28 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
   const cardScale = useRef(new Animated.Value(0.88)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
   const modalBottomInset = useModalBottomInset(22);
+  const stepContextKey = `${visible}-${currentStepIndex}`;
+  const [stepChatState, setStepChatState] = useState<{
+    key: string;
+    reply: string;
+    pose: MamaPose;
+    asking: boolean;
+  }>({
+    key: stepContextKey,
+    reply: '',
+    pose: 'cooking',
+    asking: false,
+  });
+  const [askText, setAskText] = useState('');
+  const [isSendingTurn, setIsSendingTurn] = useState(false);
+
+  const activeChat =
+    stepChatState.key === stepContextKey
+      ? stepChatState
+      : { key: stepContextKey, reply: '', pose: 'cooking' as MamaPose, asking: false };
+  const mamaReply = activeChat.reply;
+  const mamaPose = activeChat.pose;
+  const askingMama = activeChat.asking;
 
   useEffect(() => {
     if (!visible) {
@@ -89,7 +116,48 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
   const step = steps[safeIndex];
   const isLastStep = safeIndex === steps.length - 1;
   const isStepDone = completedStepIds.includes(step.id);
-  const progressPercent = Math.round(((safeIndex + 1) / steps.length) * 100);
+
+  const handleAskCookQuestion = async () => {
+    const q = askText.trim();
+    if (!q || isSendingTurn) return;
+    setAskText('');
+    Keyboard.dismiss();
+    setIsSendingTurn(true);
+    setStepChatState({
+      key: stepContextKey,
+      reply: mamaReply,
+      pose: 'thinking',
+      asking: true,
+    });
+    try {
+      const res = await livingMamaService.sendTurn(q, {
+        screen: 'cooking_mode',
+        eatingMode: 'home',
+        activeMeal: {
+          title: dishTitle,
+          cookTimeMinutes: 15,
+          ingredients: [],
+          stepsCount: steps.length,
+        },
+        currentCookStep: {
+          stepNumber: safeIndex + 1,
+          totalSteps: steps.length,
+          instruction: step.instruction,
+        },
+      });
+      setStepChatState({
+        key: stepContextKey,
+        reply: res.spokenReply,
+        pose: res.mood,
+        asking: false,
+      });
+      if (res.actions.some((a) => a.type === 'NEXT_STEP')) {
+        handleNext();
+      }
+    } finally {
+      setIsSendingTurn(false);
+    }
+  };
 
   const handleNext = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -118,6 +186,10 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
       animationType="none"
       onRequestClose={onClose}
     >
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
       <Animated.View style={[styles.backdrop, { paddingBottom: modalBottomInset, opacity: opacityAnim }]}>
         <TouchableOpacity
           style={styles.backdropDismiss}
@@ -190,19 +262,76 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
             )}
           </View>
 
-          {/* Mini Mama Encouragement Row */}
-          <View style={styles.mamaMiniBar}>
+          {/* Live Mama Kitchen Companion Row (zero hardcoded filler strings) */}
+          <TouchableOpacity
+            style={styles.mamaMiniBar}
+            activeOpacity={0.86}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setStepChatState({
+                key: stepContextKey,
+                reply: mamaReply,
+                pose: mamaPose,
+                asking: !askingMama,
+              });
+            }}
+          >
             <MamaCharacter
-              pose={isLastStep ? 'delighted' : 'cooking'}
-              size={40}
-              isSpeaking={true}
+              pose={isLastStep && !mamaReply ? 'delighted' : mamaPose}
+              size={42}
+              isSpeaking={Boolean(mamaReply) || isSendingTurn}
+              hideArms
             />
-            <Text style={styles.mamaMiniText}>
-              {isLastStep
-                ? '"Almost ready — give it a quick taste!"'
-                : `"${progressPercent}% done — keep the heat steady."`}
+            <Text style={styles.mamaMiniText} numberOfLines={3}>
+              {isSendingTurn
+                ? 'Checking your pot...'
+                : mamaReply
+                ? mamaReply
+                : 'Tap me if you get stuck on heat, timing, or swaps.'}
             </Text>
-          </View>
+            <Ionicons
+              name={askingMama ? 'chevron-up' : 'chatbubble-ellipses-outline'}
+              size={17}
+              color={colors.primary}
+            />
+          </TouchableOpacity>
+
+          {askingMama ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TextInput
+                value={askText}
+                onChangeText={setAskText}
+                placeholder="Ask about this step (e.g. 'is heat too high?')..."
+                placeholderTextColor={colors.text.muted}
+                returnKeyType="send"
+                onSubmitEditing={handleAskCookQuestion}
+                style={{
+                  flex: 1,
+                  height: 42,
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 21,
+                  paddingHorizontal: 14,
+                  fontSize: 13,
+                  color: colors.text.primary,
+                  borderWidth: 1,
+                  borderColor: 'rgba(88, 103, 58, 0.25)',
+                }}
+              />
+              <TouchableOpacity
+                onPress={handleAskCookQuestion}
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 21,
+                  backgroundColor: colors.primary,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           {/* Navigation Controls */}
           <View style={styles.controlsRow}>
@@ -226,20 +355,18 @@ export const InteractiveCookModal: React.FC<InteractiveCookModalProps> = ({
               activeOpacity={0.88}
             >
               <Ionicons
-                name={isLastStep ? 'trophy' : 'checkmark-circle'}
+                name={isLastStep ? 'checkmark-circle' : 'arrow-forward'}
                 size={18}
                 color="#FFFFFF"
               />
               <Text style={styles.nextStepBtnText}>
-                {isLastStep ? 'Finish & Claim XP' : 'Next Step'}
+                {isLastStep ? 'Done · Log Plate' : 'Next Step'}
               </Text>
-              {!isLastStep && (
-                <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-              )}
             </TouchableOpacity>
           </View>
         </Animated.View>
       </Animated.View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

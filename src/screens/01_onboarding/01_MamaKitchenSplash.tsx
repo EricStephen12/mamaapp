@@ -119,7 +119,7 @@ export const MamaKitchenSplash: React.FC<Props> = ({ navigation, route }) => {
               },
             ]}
           >
-            Good food. Your taste. Your budget.
+            Eat for the body &amp; glow you want.
           </Animated.Text>
 
           {/* Signature 5 Cultural Mama Medallions Row */}

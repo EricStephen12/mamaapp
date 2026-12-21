@@ -52,11 +52,13 @@ const MainTabsContent: React.FC<Props> = (props) => {
         </View>
       </View>
 
-      {/* ONE SINGLE PERSISTENT, FIXED LIQUID BOTTOM TAB BAR */}
-      <BottomNavigation
-        activeTab={activeTab}
-        onTabChange={(nextTab) => setActiveTab(nextTab)}
-      />
+      {/* Full-bleed edge-to-edge on Feed ('edit'); show slim bottom bar only on secondary views */}
+      {activeTab !== 'edit' ? (
+        <BottomNavigation
+          activeTab={activeTab}
+          onTabChange={(nextTab) => setActiveTab(nextTab)}
+        />
+      ) : null}
     </View>
   );
 };

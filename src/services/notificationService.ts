@@ -1,34 +1,43 @@
 import { Platform } from 'react-native';
-import {
-  AndroidImportance,
-  SchedulableTriggerInputTypes,
-  cancelAllScheduledNotificationsAsync,
-  getPermissionsAsync,
-  requestPermissionsAsync,
-  scheduleNotificationAsync,
-  setNotificationChannelAsync,
-  setNotificationHandler,
-} from 'expo-notifications';
+import Constants from 'expo-constants';
 import { preferencesStore, formatCurrency } from './preferencesStore';
 import { pantryService } from './api/pantryService';
 import { tokenStore } from './api/tokenStore';
 
 const MAMA_CHANNEL_ID = 'mama-nudges';
 
-// Configure foreground banner behavior safely on native platforms
-if (Platform.OS !== 'web') {
-  try {
-    setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-      }),
-    });
-  } catch {
-    // Safe fallback if running in an unsupported environment
+// Expo Go SDK 53+ warns loudly on top-level `expo-notifications` imports.
+// Only load the native module when running in a development build or standalone binary.
+const isExpoGo = Boolean(Constants.expoGoConfig);
+let notificationsMod: typeof import('expo-notifications') | null = null;
+let handlerConfigured = false;
+
+function getNotifications(): typeof import('expo-notifications') | null {
+  if (Platform.OS === 'web' || isExpoGo) return null;
+  if (!notificationsMod) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      notificationsMod = require('expo-notifications');
+    } catch {
+      return null;
+    }
   }
+  if (notificationsMod && !handlerConfigured) {
+    handlerConfigured = true;
+    try {
+      notificationsMod.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowBanner: true,
+          shouldShowList: true,
+          shouldPlaySound: true,
+          shouldSetBadge: false,
+        }),
+      });
+    } catch {
+      // Ignore unsupported environments
+    }
+  }
+  return notificationsMod;
 }
 
 interface NudgeMessage {
@@ -229,17 +238,18 @@ function buildComebackArc(): { hoursFromNow: number; msg: NudgeMessage }[] {
 }
 
 async function ensureAndroidChannel(): Promise<void> {
-  if (Platform.OS !== 'android') return;
+  const N = getNotifications();
+  if (!N || Platform.OS !== 'android') return;
   try {
-    await setNotificationChannelAsync(MAMA_CHANNEL_ID, {
+    await N.setNotificationChannelAsync(MAMA_CHANNEL_ID, {
       name: 'Mama Kitchen Nudges',
-      importance: AndroidImportance.HIGH,
+      importance: N.AndroidImportance.HIGH,
       vibrationPattern: [0, 180, 120, 180],
       lightColor: '#58673A',
       sound: 'default',
     });
   } catch {
-    // Non-fatal in Expo Go / older Android
+    // Non-fatal on older Android
   }
 }
 
@@ -253,9 +263,10 @@ function getNextWallClockDate(daysFromToday: number, hour: number, minute: numbe
 export const notificationService = {
   /** Check OS notification permission without prompting */
   async hasPermission(): Promise<boolean> {
-    if (Platform.OS === 'web') return false;
+    const N = getNotifications();
+    if (!N) return false;
     try {
-      const { status } = await getPermissionsAsync();
+      const { status } = await N.getPermissionsAsync();
       return status === 'granted';
     } catch {
       return false;
@@ -264,13 +275,14 @@ export const notificationService = {
 
   /** Request OS permission, persist preference, and schedule 7 days of personalized Mama nudges */
   async enableNotifications(): Promise<'granted' | 'denied'> {
-    if (Platform.OS === 'web') return 'denied';
+    const N = getNotifications();
+    if (!N) return 'denied';
     try {
       await ensureAndroidChannel();
-      const { status: existing } = await getPermissionsAsync();
+      const { status: existing } = await N.getPermissionsAsync();
       let finalStatus = existing;
       if (existing !== 'granted') {
-        const req = await requestPermissionsAsync();
+        const req = await N.requestPermissionsAsync();
         finalStatus = req.status;
       }
 
@@ -291,9 +303,10 @@ export const notificationService = {
   /** Turn off all Mama nudges cleanly */
   async disableNotifications(): Promise<void> {
     preferencesStore.setNotificationsEnabled(false);
-    if (Platform.OS === 'web') return;
+    const N = getNotifications();
+    if (!N) return;
     try {
-      await cancelAllScheduledNotificationsAsync();
+      await N.cancelAllScheduledNotificationsAsync();
     } catch {
       // Ignore
     }
@@ -301,7 +314,7 @@ export const notificationService = {
 
   /** Quietly refresh the 7-day rolling schedule + reset the comeback arc whenever user opens the app */
   async syncScheduleIfEnabled(): Promise<void> {
-    if (Platform.OS === 'web') return;
+    if (!getNotifications()) return;
     const pass = preferencesStore.getKitchenPass();
     if (!pass.notificationsEnabled) return;
     const permitted = await this.hasPermission();
@@ -316,10 +329,11 @@ export const notificationService = {
    * - Escalating Day 2 -> Day 4 -> Day 7 comeback drama (resets every time user opens app!)
    */
   async syncSchedule(): Promise<void> {
-    if (Platform.OS === 'web') return;
+    const N = getNotifications();
+    if (!N) return;
     try {
       await ensureAndroidChannel();
-      await cancelAllScheduledNotificationsAsync();
+      await N.cancelAllScheduledNotificationsAsync();
 
       const now = Date.now();
       const eveningPool = buildEveningNudges();
@@ -333,7 +347,7 @@ export const notificationService = {
         const fireDate = getNextWallClockDate(d, 19, minute);
         if (fireDate.getTime() <= now + 60_000) continue;
 
-        await scheduleNotificationAsync({
+        await N.scheduleNotificationAsync({
           content: {
             title: msg.title,
             body: msg.body,
@@ -341,7 +355,7 @@ export const notificationService = {
             data: { kind: 'evening_nudge' },
           },
           trigger: {
-            type: SchedulableTriggerInputTypes.DATE,
+            type: N.SchedulableTriggerInputTypes.DATE,
             date: fireDate,
             channelId: MAMA_CHANNEL_ID,
           },
@@ -359,7 +373,7 @@ export const notificationService = {
         const msg = lunchPool[lunchIdx % lunchPool.length];
         lunchIdx += 1;
 
-        await scheduleNotificationAsync({
+        await N.scheduleNotificationAsync({
           content: {
             title: msg.title,
             body: msg.body,
@@ -367,7 +381,7 @@ export const notificationService = {
             data: { kind: 'lunch_nudge' },
           },
           trigger: {
-            type: SchedulableTriggerInputTypes.DATE,
+            type: N.SchedulableTriggerInputTypes.DATE,
             date: fireDate,
             channelId: MAMA_CHANNEL_ID,
           },
@@ -378,7 +392,7 @@ export const notificationService = {
       const comebackArc = buildComebackArc();
       for (const beat of comebackArc) {
         const fireDate = new Date(now + beat.hoursFromNow * 60 * 60 * 1000);
-        await scheduleNotificationAsync({
+        await N.scheduleNotificationAsync({
           content: {
             title: beat.msg.title,
             body: beat.msg.body,
@@ -386,7 +400,7 @@ export const notificationService = {
             data: { kind: `comeback_${beat.hoursFromNow}h` },
           },
           trigger: {
-            type: SchedulableTriggerInputTypes.DATE,
+            type: N.SchedulableTriggerInputTypes.DATE,
             date: fireDate,
             channelId: MAMA_CHANNEL_ID,
           },
@@ -399,7 +413,8 @@ export const notificationService = {
 
   /** Fires a real personalized Mama text in 5 seconds, rotating through different bangers each tap */
   async sendTestNudge(): Promise<'scheduled' | 'denied'> {
-    if (Platform.OS === 'web') return 'denied';
+    const N = getNotifications();
+    if (!N) return 'denied';
     const permitted = await this.hasPermission();
     if (!permitted) {
       const req = await this.enableNotifications();
@@ -412,7 +427,7 @@ export const notificationService = {
       const pick = pool[previewCursor % pool.length];
       previewCursor += 1;
 
-      await scheduleNotificationAsync({
+      await N.scheduleNotificationAsync({
         content: {
           title: pick.title,
           body: pick.body,
@@ -420,7 +435,7 @@ export const notificationService = {
           data: { kind: 'test_nudge' },
         },
         trigger: {
-          type: SchedulableTriggerInputTypes.TIME_INTERVAL,
+          type: N.SchedulableTriggerInputTypes.TIME_INTERVAL,
           seconds: 5,
           repeats: false,
           channelId: MAMA_CHANNEL_ID,

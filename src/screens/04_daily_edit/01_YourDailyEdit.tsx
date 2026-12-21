@@ -3,12 +3,21 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Animated,
-  Share,
+  FlatList,
+  Image,
+  Dimensions,
+  Platform,
+  Linking,
+  RefreshControl,
+  LayoutChangeEvent,
+  GestureResponderEvent,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -16,80 +25,114 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { RootStackParamList } from '../../navigation/types';
 import { colors } from '../../theme/colors';
-import { typography } from '../../theme/typography';
-import { mamaAlert } from '../../services/mamaAlert';
-import { BottomNavigation, NavTab } from '../../components/navigation/BottomNavigation';
 import { useTabNavigation } from '../../context/TabNavigationContext';
 import { TactileToast } from '../../components/common/TactileToast';
-import { MamaPose } from '../../components/common/MamaCharacter';
+import { MamaCharacter, MamaPose } from '../../components/common/MamaCharacter';
 import {
   preferencesStore,
   UserKitchenPass,
-  PendingCookCheckIn,
+  BodyGoal,
+  BODY_GOAL_CONFIG,
   convertMealCost,
-  FREE_DAILY_ROLL_LIMIT,
-  BONUS_ROLL_XP_COST,
 } from '../../services/preferencesStore';
-import { subscriptionService } from '../../services/subscriptionService';
-import { notificationService } from '../../services/notificationService';
-import { CountryCurrencyModal } from '../../components/common/CountryCurrencyModal';
 import { KitchenPassModal, KitchenPassInitialTab } from '../../components/common/KitchenPassModal';
 import { MamaPaywallModal } from '../../components/common/MamaPaywallModal';
-import { MamaMomentModal } from '../../components/common/MamaMomentModal';
 import { MamaFamilyCelebrationModal } from '../../components/common/MamaFamilyCelebrationModal';
-import { MamaDialogueService, MealPeriod } from '../../services/mamaDialogueService';
-import { AiMamaService } from '../../services/aiMamaService';
+import { MealPeriod } from '../../services/mamaDialogueService';
 import { decisionsService } from '../../services/api/decisionsService';
 import { pantryService } from '../../services/api/pantryService';
+import { savedMealsService } from '../../services/api/savedMealsService';
 import {
   rollService,
   RolledMeal,
   getCurrentTimeOfDay,
   getTimeOfDayHeading,
+  getInitialMealDeck,
+  getOutsideSmartMealDeck,
+  isMealGoalAppropriate,
 } from '../../services/api/rollService';
+import { VideoService, MealVideoData } from '../../services/videoService';
+import { MealVideoPlayer } from '../../components/MealVideoPlayer';
+import { MealImageService } from '../../services/mealImageService';
 import { useShake } from '../../hooks/useShake';
 import { useUserDataBank } from '../../context/UserDataBankContext';
-import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
-import { SimmerDot } from '../../components/signature/SteamWisps';
-import { RegionalMamaAvatar } from '../../components/signature/RegionalMamaAvatar';
-import { MealCardDeck } from './components/MealCardDeck';
+import {
+  livingMamaService,
+  getDishGoalBenefit,
+  EatingMode,
+  MamaCommandAction,
+  VisionScanResult,
+} from '../../services/livingMamaService';
+import {
+  LivingMamaPresence,
+  MamaPresenceState,
+} from '../../components/signature/LivingMamaPresence';
+import { RecipeHalfSheet } from './components/RecipeHalfSheet';
+import { MamaVisionScanModal } from './components/MamaVisionScanModal';
+import { MamaTalkSheetModal } from './components/MamaTalkSheetModal';
 import { RollRevealModal } from './components/RollRevealModal';
-import { MamaPopUpModal } from './components/MamaPopUpModal';
-import { MealImageService } from '../../services/mealImageService';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'YourDailyEdit'>;
 
-export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
-  const { user, isLoggedIn } = useUserDataBank();
-  const { isInsideTabs, activeTab, setActiveTab, injectedDailyMeal, setInjectedDailyMeal } = useTabNavigation();
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [countryModalVisible, setCountryModalVisible] = useState(false);
-  const [passModalVisible, setPassModalVisible] = useState(false);
-  const [paywallModalVisible, setPaywallModalVisible] = useState(false);
-  const [rollLimitPrice, setRollLimitPrice] = useState<string | null>(null);
-  const [budgetFinishedModalVisible, setBudgetFinishedModalVisible] = useState(false);
-  const [notifPromptVisible, setNotifPromptVisible] = useState(false);
-  const [pendingCheckIn, setPendingCheckIn] = useState<PendingCookCheckIn | null>(() =>
-    preferencesStore.getPendingCookCheckIn()
-  );
-  const [celebratedCheckIn, setCelebratedCheckIn] = useState<
-    (PendingCookCheckIn & {
-      xpAwarded?: number;
-      xpSkipReason?: 'daily_cap' | 'cooldown' | 'duplicate_dish';
-    }) | null
-  >(null);
-  const [rollRevealVisible, setRollRevealVisible] = useState(false);
-  const [pendingRolledMeal, setPendingRolledMeal] = useState<RolledMeal | null>(null);
-  const [mamaModalVisible, setMamaModalVisible] = useState(false);
-  const [isScreenFocused, setIsScreenFocused] = useState(true);
-  const [passModalInitialTab, setPassModalInitialTab] = useState<KitchenPassInitialTab>('account');
+const INITIAL_WINDOW = Dimensions.get('window');
 
-  // User preferences
+const GOAL_CHIP_ORDER: BodyGoal[] = [
+  'muscle_gym',
+  'curves_glutes',
+  'reduce_weight',
+  'clear_skin',
+  'add_weight',
+  'balanced',
+];
+
+const MEAL_PERIOD_OPTIONS: {
+  id: MealPeriod;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+    { id: 'morning', label: 'Breakfast', icon: 'sunny-outline' },
+    { id: 'lunch', label: 'Lunch', icon: 'partly-sunny-outline' },
+    { id: 'dinner', label: 'Dinner', icon: 'flame-outline' },
+    { id: 'late_night', label: 'Late Night', icon: 'moon-outline' },
+  ];
+
+function getGoalIconName(goal: BodyGoal): keyof typeof Ionicons.glyphMap {
+  switch (goal) {
+    case 'muscle_gym':
+      return 'barbell-outline';
+    case 'curves_glutes':
+      return 'body-outline';
+    case 'reduce_weight':
+      return 'leaf-outline';
+    case 'clear_skin':
+      return 'water-outline';
+    case 'add_weight':
+      return 'flame-outline';
+    case 'balanced':
+    default:
+      return 'fitness-outline';
+  }
+}
+
+export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
+  const insets = useSafeAreaInsets();
+  const { user, isLoggedIn } = useUserDataBank();
+  const {
+    isInsideTabs,
+    activeTab,
+    setActiveTab,
+    injectedDailyMeal,
+    setInjectedDailyMeal,
+  } = useTabNavigation();
+
+  const [viewport, setViewport] = useState({
+    width: INITIAL_WINDOW.width,
+    height: INITIAL_WINDOW.height,
+  });
+
   const [kitchenPass, setKitchenPass] = useState<UserKitchenPass>(
     preferencesStore.getKitchenPass()
   );
-
-  // Time of day (tappable to switch between Morning, Lunch, Dinner, and Late Night)
   const [mealPeriod, setMealPeriod] = useState<MealPeriod>(() => getCurrentTimeOfDay());
   const periodTitle = useMemo(() => getTimeOfDayHeading(mealPeriod), [mealPeriod]);
 
@@ -97,508 +140,598 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     pantryService.getCachedPantry().map((i) => i.name)
   );
 
-  // 100% live AI multi-meal deck (zero hardcoded mock catalog cards)
-  const [mealsDeck, setMealsDeck] = useState<RolledMeal[]>([]);
-  const [isLoadingDeck, setIsLoadingDeck] = useState<boolean>(true);
-  const [activeMealIndex, setActiveMealIndex] = useState<number>(0);
-  const rolledMeal = mealsDeck[activeMealIndex] || mealsDeck[0];
-  const [isRolling, setIsRolling] = useState(false);
-  const [lastRolledMeal, setLastRolledMeal] = useState<RolledMeal | null>(null);
-  const [showUndoBanner, setShowUndoBanner] = useState(false);
-  const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const deckRequestIdRef = useRef<number>(0);
+  const [eatingMode, setEatingMode] = useState<EatingMode>(
+    () => livingMamaService.getState().eatingMode
+  );
 
-  // Dynamic Mama Live Dialogue — directly synchronized with pantry, budget, and active dish
-  const [mamaQuote, setMamaQuote] = useState<string>(() => {
-    const cachedPantry = pantryService.getCachedPantry().map((i) => i.name);
-    const voice = MamaDialogueService.getSyncedMamaVoice({
-      timeOfDay: mealPeriod,
-      pass: kitchenPass,
-      pantryItems: cachedPantry,
-      actionHint: 'init',
-    });
-    return voice.quote;
+  const [candidateMeals, setCandidateMeals] = useState<RolledMeal[]>(() => {
+    const mode = livingMamaService.getState().eatingMode;
+    const period = getCurrentTimeOfDay();
+    const pass = preferencesStore.getKitchenPass();
+    const base =
+      mode === 'outside'
+        ? getOutsideSmartMealDeck(period, pass)
+        : getInitialMealDeck(period, pass, 10);
+    return livingMamaService.rotateMealsForFreshLaunch(base);
   });
-  const [mamaPose, setMamaPose] = useState<MamaPose>('cooking');
 
-  /** Fetch a fresh 5-card 100% live AI deck tailored to the active country & pantry */
-  const loadLiveDeckForPass = useCallback(
-    async (
-      targetPeriod: MealPeriod,
-      targetPass: UserKitchenPass,
-      targetPantry: string[],
-      clearCurrent: boolean = false
-    ) => {
-      const reqId = ++deckRequestIdRef.current;
-      if (clearCurrent) {
-        setMealsDeck([]);
-        setActiveMealIndex(0);
+  const [deckVideos, setDeckVideos] = useState<Record<string, MealVideoData>>(() => {
+    const initial: Record<string, MealVideoData> = {};
+    const seed = getInitialMealDeck(
+      getCurrentTimeOfDay(),
+      preferencesStore.getKitchenPass(),
+      10
+    );
+    seed.forEach((m) => {
+      const hit = VideoService.getCachedVideo(m.title);
+      if (hit?.videoUrl) {
+        initial[m.title] = hit;
       }
-      setIsLoadingDeck(true);
+    });
+    return initial;
+  });
+  const [noVideoTitles, setNoVideoTitles] = useState<Record<string, true>>({});
+  const inFlightVideosRef = useRef<Set<string>>(new Set());
+  const refreshedVideoTitlesRef = useRef<Set<string>>(new Set());
 
-      // Show same-country cached live AI dishes immediately if available (empty on brand-new country)
-      const cachedSameCountry = await rollService.getCachedAiDeck(targetPeriod, targetPass);
-      if (deckRequestIdRef.current !== reqId) return;
-      if (cachedSameCountry.length > 0 && !clearCurrent) {
-        setMealsDeck(cachedSameCountry);
-        setActiveMealIndex(0);
-      }
+  const streamMeals = useMemo(() => {
+    const valid = candidateMeals.filter((m) => !noVideoTitles[m.title]);
+    return valid.length > 0 ? valid : candidateMeals;
+  }, [candidateMeals, noVideoTitles]);
 
-      try {
-        let paintedPartial = cachedSameCountry.length > 0 && !clearCurrent;
-        const applyDeckVoice = (leadMeal: RolledMeal) => {
-          const voice = MamaDialogueService.getSyncedMamaVoice({
-            timeOfDay: targetPeriod,
-            pass: targetPass,
-            pantryItems: targetPantry,
-            activeDish: {
-              title: leadMeal.title,
-              cookTimeMinutes: leadMeal.cookTimeMinutes,
-              estCost: leadMeal.estCost,
-              gear: targetPass.cookingGearLabel,
-              mamaTip: leadMeal.mamaTip,
-            },
-            actionHint: 'init',
-          });
-          setMamaQuote(voice.quote);
-          setMamaPose(voice.pose);
-        };
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+  const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, streamMeals.length - 1)));
+  const activeMeal = streamMeals[safeIndex] || streamMeals[0] || null;
 
-        const liveMeals = await rollService.generateLiveDailyDeck(
-          targetPeriod,
-          targetPass,
-          targetPantry,
-          (partialMeals) => {
-            if (deckRequestIdRef.current !== reqId || partialMeals.length === 0) return;
-            paintedPartial = true;
-            setMealsDeck(partialMeals);
-            setActiveMealIndex(0);
-            setIsLoadingDeck(false);
-            applyDeckVoice(partialMeals[0]);
-          }
-        );
-        if (deckRequestIdRef.current !== reqId) return;
+  const [isStreamMuted, setIsStreamMuted] = useState<boolean>(() =>
+    livingMamaService.getPreferredMuted()
+  );
+  const [isVideoPaused, setIsVideoPaused] = useState<boolean>(false);
+  const [isSpeedBoosted, setIsSpeedBoosted] = useState<boolean>(false);
+  const [isRefreshingFeed, setIsRefreshingFeed] = useState<boolean>(false);
+  const [heartBurstVisible, setHeartBurstVisible] = useState<boolean>(false);
+  const [soundIndicatorVisible, setSoundIndicatorVisible] = useState<boolean>(false);
+  const [switchingLabel, setSwitchingLabel] = useState<string | null>(null);
+  const [isScreenFocused, setIsScreenFocused] = useState<boolean>(true);
 
-        if (liveMeals.length > 0) {
-          setMealsDeck((prev) => {
-            if (!paintedPartial || prev.length === 0) return liveMeals;
-            // Keep active selection at index 0 while merging additional unique batch dishes
-            const seen = new Set(prev.map((m) => m.title.toLowerCase()));
-            const extras = liveMeals.filter((m) => !seen.has(m.title.toLowerCase()));
-            return extras.length > 0 ? [...prev, ...extras] : prev;
-          });
-          if (!paintedPartial) {
-            setActiveMealIndex(0);
-            applyDeckVoice(liveMeals[0]);
-          }
-        }
-      } finally {
-        if (deckRequestIdRef.current === reqId) {
-          setIsLoadingDeck(false);
-        }
-      }
+  const [savedTitles, setSavedTitles] = useState<string[]>(() =>
+    savedMealsService.getCachedMeals().map((m) => m.title.toLowerCase())
+  );
+
+  // Living Mama state
+  const [goalProgress, setGoalProgress] = useState(() =>
+    livingMamaService.getTodayGoalProgress()
+  );
+  const [todayPlates, setTodayPlates] = useState(() =>
+    livingMamaService.getTodayPlates()
+  );
+  const [mamaState, setMamaState] = useState<MamaPresenceState>('idle');
+  const [mamaPose, setMamaPose] = useState<MamaPose>('welcoming');
+  const [mamaCaption, setMamaCaption] = useState<string | null>(null);
+  const [actionEcho, setActionEcho] = useState<string | null>(null);
+  const [droppedUndoMeal, setDroppedUndoMeal] = useState<{
+    meal: RolledMeal;
+    index: number;
+  } | null>(null);
+
+  // Popovers & Modals
+  const [periodMenuOpen, setPeriodMenuOpen] = useState<boolean>(false);
+  const [goalPickerOpen, setGoalPickerOpen] = useState<boolean>(false);
+  const [scannerVisible, setScannerVisible] = useState<boolean>(false);
+  const [talkSheetVisible, setTalkSheetVisible] = useState<boolean>(false);
+
+  // Decisive "Pick For Me" 3D Dice Reveal Modal
+  const [pickRevealVisible, setPickRevealVisible] = useState<boolean>(false);
+  const [pickedMeal, setPickedMeal] = useState<RolledMeal | null>(null);
+  const [isPickingMeal, setIsPickingMeal] = useState<boolean>(false);
+
+  // Slide-up Recipe Sheet
+  const [recipeSheetOpen, setRecipeSheetOpen] = useState<boolean>(false);
+  const [celebrationMeal, setCelebrationMeal] = useState<{
+    title: string;
+    estCost: number;
+    goalDelta: number;
+    goalPercentAfter: number;
+  } | null>(null);
+
+  // Settings & Paywall modals
+  const [passModalVisible, setPassModalVisible] = useState<boolean>(false);
+  const [passModalInitialTab, setPassModalInitialTab] =
+    useState<KitchenPassInitialTab>('account');
+  const [paywallVisible, setPaywallVisible] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const flatListRef = useRef<FlatList<RolledMeal>>(null);
+  const slideDwellStartRef = useRef<number>(0);
+  const captionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const echoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const soundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapTimeRef = useRef<number>(0);
+  const heartScaleAnim = useRef(new Animated.Value(0)).current;
+  const heartOpacityAnim = useRef(new Animated.Value(0)).current;
+  const saveHeartScale = useRef(new Animated.Value(1)).current;
+  const dropAnim = useRef(new Animated.Value(0)).current;
+  const shimmerPulse = useRef(new Animated.Value(0.35)).current;
+  const switchReqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmerPulse, {
+          toValue: 0.72,
+          duration: 850,
+          useNativeDriver: true,
+        }),
+        Animated.timing(shimmerPulse, {
+          toValue: 0.35,
+          duration: 850,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shimmerPulse]);
+
+  const showMamaSpeech = useCallback(
+    (text: string, pose: MamaPose = 'welcoming', holdMs: number = 4600) => {
+      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
+      setMamaPose(pose);
+      setMamaCaption(text);
+      setMamaState('talking');
+      captionTimerRef.current = setTimeout(() => {
+        setMamaState((prev) => (prev === 'listening' ? 'listening' : 'idle'));
+        setMamaCaption(null);
+      }, holdMs);
     },
     []
   );
 
-  const handleCycleMealPeriod = () => {
-    Haptics.selectionAsync().catch(() => {});
-    const order: MealPeriod[] = ['morning', 'lunch', 'dinner', 'late_night'];
-    const nextPeriod = order[(order.indexOf(mealPeriod) + 1) % order.length];
-    setMealPeriod(nextPeriod);
-    loadLiveDeckForPass(nextPeriod, kitchenPass, pantryItems, true);
-  };
+  const flashActionEcho = useCallback(
+    (label: string, withUndoMeal?: { meal: RolledMeal; index: number } | null) => {
+      if (echoTimerRef.current) clearTimeout(echoTimerRef.current);
+      setActionEcho(label);
+      setDroppedUndoMeal(withUndoMeal || null);
+      echoTimerRef.current = setTimeout(() => {
+        setActionEcho(null);
+        setDroppedUndoMeal(null);
+      }, withUndoMeal ? 5000 : 2400);
+    },
+    []
+  );
 
-  const handleSelectMealIndex = useCallback(
-    (index: number) => {
-      setActiveMealIndex(index);
-      const selected = mealsDeck[index];
-      if (selected) {
-        const voice = MamaDialogueService.getSyncedMamaVoice({
-          timeOfDay: mealPeriod,
-          pass: kitchenPass,
-          pantryItems,
-          activeDish: {
-            title: selected.title,
-            cookTimeMinutes: selected.cookTimeMinutes,
-            estCost: selected.estCost,
-            gear: kitchenPass.cookingGearLabel,
-            mamaTip: selected.mamaTip,
-          },
-          actionHint: 'init',
-        });
-        setMamaQuote(voice.quote);
-        setMamaPose(voice.pose);
+  useEffect(() => {
+    return () => {
+      if (captionTimerRef.current) clearTimeout(captionTimerRef.current);
+      if (echoTimerRef.current) clearTimeout(echoTimerRef.current);
+      if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubPrefs = preferencesStore.subscribe((updated) => {
+      setKitchenPass(updated);
+    });
+    const unsubSaved = savedMealsService.subscribe((meals) => {
+      setSavedTitles(meals.map((m) => m.title.toLowerCase()));
+    });
+    const unsubBrain = livingMamaService.subscribe((state) => {
+      setEatingMode(state.eatingMode);
+      setGoalProgress(livingMamaService.getTodayGoalProgress());
+      setTodayPlates(livingMamaService.getTodayPlates());
+    });
+    return () => {
+      unsubPrefs();
+      unsubSaved();
+      unsubBrain();
+    };
+  }, []);
+
+  /**
+   * Append extra AI meals quietly AFTER the lead meal so slide 0 NEVER randomly mutates
+   * or rips away what the user is currently watching!
+   */
+  const topUpStreamInBackground = useCallback(
+    async (
+      reqId: number,
+      targetPeriod: MealPeriod,
+      targetPass: UserKitchenPass,
+      targetPantry: string[]
+    ) => {
+      const liveMeals = await rollService.generateLiveDailyDeck(
+        targetPeriod,
+        targetPass,
+        targetPantry
+      );
+      if (switchReqIdRef.current !== reqId || liveMeals.length === 0) return;
+
+      setCandidateMeals((prev) => {
+        const seen = new Set(prev.map((m) => m.title.toLowerCase()));
+        const extras = liveMeals.filter(
+          (m) =>
+            !seen.has(m.title.toLowerCase()) &&
+            isMealGoalAppropriate(m, targetPass.bodyGoal)
+        );
+        return extras.length > 0 ? [...prev, ...extras].slice(0, 22) : prev;
+      });
+    },
+    []
+  );
+
+  /**
+   * Human-First Stream Switch:
+   * Shows a calm centered transition veil while finding the first video-backed dish for the new
+   * category, then lands directly into playing video at slide 0 (never an empty grey box that swaps twice!).
+   */
+  const runHumanCategorySwitch = useCallback(
+    async (params: {
+      label: string;
+      seedMeals: RolledMeal[];
+      period: MealPeriod;
+      pass: UserKitchenPass;
+      pantry: string[];
+      mode: EatingMode;
+    }) => {
+      const reqId = ++switchReqIdRef.current;
+      const { label, seedMeals, period, pass, pantry, mode } = params;
+      setSwitchingLabel(label);
+
+      // Probe top 3 candidate dishes in parallel so we land directly on a verified playing video
+      const probeSlice = seedMeals.slice(0, 3);
+      const probeResults = await Promise.all(
+        probeSlice.map(async (meal) => {
+          const cached = VideoService.getCachedVideo(meal.title);
+          if (cached?.videoUrl) return { meal, video: cached };
+          const fetched = await VideoService.resolveCookingVideo(
+            meal.title,
+            meal.ingredients?.map((i) => i.name)
+          );
+          return { meal, video: fetched };
+        })
+      );
+
+      if (switchReqIdRef.current !== reqId) return;
+
+      const resolvedMap: Record<string, MealVideoData> = {};
+      const missingMap: Record<string, true> = {};
+      const readyFirst: RolledMeal[] = [];
+      const rest: RolledMeal[] = [];
+
+      probeResults.forEach(({ meal, video }) => {
+        if (video?.videoUrl) {
+          resolvedMap[meal.title] = video;
+          readyFirst.push(meal);
+        } else {
+          missingMap[meal.title] = true;
+        }
+      });
+
+      const probedSet = new Set(probeSlice.map((m) => m.title));
+      seedMeals.forEach((m) => {
+        if (!probedSet.has(m.title)) rest.push(m);
+      });
+
+      if (Object.keys(resolvedMap).length > 0) {
+        setDeckVideos((prev) => ({ ...prev, ...resolvedMap }));
+      }
+      if (Object.keys(missingMap).length > 0) {
+        setNoVideoTitles((prev) => ({ ...prev, ...missingMap }));
+      }
+
+      const ordered =
+        readyFirst.length > 0 ? [...readyFirst, ...rest] : seedMeals;
+      setCandidateMeals(ordered);
+      setActiveIndex(0);
+      setIsVideoPaused(false);
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      setSwitchingLabel(null);
+
+      if (mode === 'home') {
+        topUpStreamInBackground(reqId, period, pass, pantry);
       }
     },
-    [mealsDeck, mealPeriod, kitchenPass, pantryItems]
+    [topUpStreamInBackground]
   );
 
-  // Entrance & card reaction animations
-  const contentFade = useRef(new Animated.Value(0)).current;
-  const contentY = useRef(new Animated.Value(15)).current;
-
-  // Subscribe to kitchen pass preferences and keep meal synced when culinary preferences change
-  const prevPrefsKeyRef = useRef<string>(
-    `${kitchenPass.country}|${kitchenPass.cuisineAnchor}|${kitchenPass.bodyGoal}|${kitchenPass.timeLimitMinutes}|${(kitchenPass.dietaryRestrictions || []).join(',')}`
-  );
-  const prevRemainingBudgetRef = useRef<number>(
-    kitchenPass.weeklyBudget - kitchenPass.spentThisWeek
-  );
-
+  // Record every meal the user actually settles on so future launches open fresh
   useEffect(() => {
-    const unsub = preferencesStore.subscribe((updated) => {
-      setKitchenPass(updated);
-      setPendingCheckIn(preferencesStore.getPendingCookCheckIn());
-
-      // Emotional budget check: trigger warm Mama intervention the moment weekly budget finishes!
-      const nextRemaining = updated.weeklyBudget - updated.spentThisWeek;
-      if (
-        updated.weeklyBudget > 0 &&
-        prevRemainingBudgetRef.current > 0 &&
-        nextRemaining <= 0
-      ) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-        setBudgetFinishedModalVisible(true);
-      }
-      prevRemainingBudgetRef.current = nextRemaining;
-
-      const nextPrefsKey = `${updated.country}|${updated.cuisineAnchor}|${updated.bodyGoal}|${updated.timeLimitMinutes}|${(updated.dietaryRestrictions || []).join(',')}`;
-      if (nextPrefsKey !== prevPrefsKeyRef.current) {
-        prevPrefsKeyRef.current = nextPrefsKey;
-        const currentPantry = pantryService.getCachedPantry().map((i) => i.name);
-        setPantryItems(currentPantry);
-        setPendingRolledMeal(null);
-        loadLiveDeckForPass(mealPeriod, updated, currentPantry, true);
-      }
-    });
-    return unsub;
-  }, [mealPeriod, loadLiveDeckForPass]);
-
-  // Initial live AI deck load (uses cached pantry immediately so network never blocks first paint)
+    if (activeMeal?.title) {
+      livingMamaService.recordSeenDish(activeMeal.title);
+    }
+  }, [activeMeal?.title]);
   useEffect(() => {
-    let cancelled = false;
-    Animated.parallel([
-      Animated.timing(contentFade, { toValue: 1, duration: 300, useNativeDriver: true }),
-      Animated.timing(contentY, { toValue: 0, duration: 300, useNativeDriver: true }),
-    ]).start();
+    slideDwellStartRef.current = Date.now();
+    const reqId = ++switchReqIdRef.current;
+    const pass = preferencesStore.getKitchenPass();
+    const cachedPantry = pantryService.getCachedPantry().map((i) => i.name);
+    const mode = livingMamaService.getState().eatingMode;
 
-    const currentPass = preferencesStore.getKitchenPass();
-    const cachedNames = pantryService.getCachedPantry().map((i) => i.name);
-    Promise.resolve().then(() => {
-      if (!cancelled) {
-        loadLiveDeckForPass(getCurrentTimeOfDay(), currentPass, cachedNames, false);
-      }
-    });
+    if (mode === 'home') {
+      Promise.resolve().then(() => {
+        topUpStreamInBackground(reqId, getCurrentTimeOfDay(), pass, cachedPantry);
+      });
+    }
 
     pantryService
       .fetchAll()
-      .then((items) => {
-        if (!cancelled) {
-          setPantryItems(items.map((i) => i.name));
-        }
-      })
-      .catch(() => {});
+      .then((items) => setPantryItems(items.map((i) => i.name)))
+      .catch(() => { });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [contentFade, contentY, loadLiveDeckForPass]);
+  // Re-tune stream when Country or Diet changes in Settings
+  const prevCountrySigRef = useRef(
+    `${kitchenPass.country}|${(kitchenPass.dietaryRestrictions || []).join(',')}`
+  );
+  useEffect(() => {
+    const nextSig = `${kitchenPass.country}|${(kitchenPass.dietaryRestrictions || []).join(',')}`;
+    if (nextSig !== prevCountrySigRef.current) {
+      prevCountrySigRef.current = nextSig;
+      const seeded =
+        eatingMode === 'outside'
+          ? getOutsideSmartMealDeck(mealPeriod, kitchenPass)
+          : getInitialMealDeck(mealPeriod, kitchenPass, 8);
+      Promise.resolve().then(() => {
+        runHumanCategorySwitch({
+          label: `Updating ${kitchenPass.countryName}...`,
+          seedMeals: seeded,
+          period: mealPeriod,
+          pass: kitchenPass,
+          pantry: pantryItems,
+          mode: eatingMode,
+        });
+      });
+    }
+  }, [kitchenPass, mealPeriod, pantryItems, eatingMode, runHumanCategorySwitch]);
 
-  // Listen for meals chosen from Discover or Kitchen Match
+  // Parallel pre-resolution of real videos for active + next 3 dishes in stream
+  useEffect(() => {
+    const windowMeals = streamMeals
+      .slice(safeIndex, safeIndex + 4)
+      .filter((m): m is RolledMeal => Boolean(m && m.title));
+
+    windowMeals.forEach((meal) => {
+      const cached = VideoService.getCachedVideo(meal.title);
+      if (cached?.videoUrl && !deckVideos[meal.title]) {
+        Promise.resolve().then(() => {
+          setDeckVideos((prev) =>
+            prev[meal.title] ? prev : { ...prev, [meal.title]: cached }
+          );
+        });
+        return;
+      }
+      if (
+        deckVideos[meal.title] ||
+        noVideoTitles[meal.title] ||
+        inFlightVideosRef.current.has(meal.title)
+      ) {
+        return;
+      }
+      inFlightVideosRef.current.add(meal.title);
+      VideoService.resolveCookingVideo(
+        meal.title,
+        meal.ingredients?.map((i) => i.name)
+      )
+        .then((video) => {
+          if (video?.videoUrl) {
+            setDeckVideos((prev) => ({ ...prev, [meal.title]: video }));
+          } else {
+            setNoVideoTitles((prev) => ({ ...prev, [meal.title]: true }));
+          }
+        })
+        .finally(() => {
+          inFlightVideosRef.current.delete(meal.title);
+        });
+    });
+
+    if (eatingMode === 'home' && streamMeals.length > 0 && safeIndex >= streamMeals.length - 3) {
+      rollService
+        .rollNextMeal(mealPeriod, activeMeal?.title)
+        .then((moreMeal) => {
+          if (moreMeal) {
+            setCandidateMeals((prev) =>
+              prev.some((m) => m.title.toLowerCase() === moreMeal.title.toLowerCase())
+                ? prev
+                : [...prev, moreMeal]
+            );
+          }
+        })
+        .catch(() => { });
+    }
+  }, [safeIndex, streamMeals, deckVideos, noVideoTitles, mealPeriod, activeMeal, eatingMode]);
+
+  // Handle meals injected from Saved collection
   useEffect(() => {
     const injected = injectedDailyMeal || route.params?.injectedMeal;
     if (injected && injected.title) {
-      const formattedMeal: RolledMeal = {
+      const formatted: RolledMeal = {
         id: injected.id || `injected-${Date.now()}`,
         title: injected.title,
-        subtitle: injected.subtitle || `Cooks in ${injected.cookTime || '15 mins'}`,
+        subtitle: injected.subtitle || '',
         timeOfDay: mealPeriod,
         cookTimeMinutes: parseInt(injected.cookTime || '15', 10) || 15,
         estCost: typeof injected.costNumeric === 'number' ? injected.costNumeric : 2.0,
-        imageUrl: injected.imageUrl || injected.image || injected.resolvedImage,
-        pantryNote: injected.pantryNote || 'Chosen for tonight',
-        mamaTip: injected.mamaTip || `Wonderful choice tonight, my child! Let's cook ${injected.title}.`,
+        imageUrl: MealImageService.isValidImageUrl(
+          injected.imageUrl || injected.image || injected.resolvedImage
+        )
+          ? injected.imageUrl || injected.image || injected.resolvedImage
+          : undefined,
+        mamaTip: injected.mamaTip,
         ingredients: Array.isArray(injected.ingredients) ? injected.ingredients : [],
         steps: Array.isArray(injected.steps) ? injected.steps : [],
       };
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setMealsDeck((prev) => [formattedMeal, ...prev.filter((m) => m.title !== formattedMeal.title)]);
-      setActiveMealIndex(0);
-      setMamaQuote(`I love this choice! Let's cook ${formattedMeal.title} tonight.`);
-      setMamaPose('delighted');
-      setToastMessage(`Set ${formattedMeal.title} as today's meal!`);
-      if (injectedDailyMeal) {
-        setInjectedDailyMeal(null);
-      }
+      Promise.resolve().then(() => {
+        setNoVideoTitles((prev) => {
+          if (!prev[formatted.title]) return prev;
+          const copy = { ...prev };
+          delete copy[formatted.title];
+          return copy;
+        });
+        setCandidateMeals((prev) => [
+          formatted,
+          ...prev.filter((m) => m.title !== formatted.title),
+        ]);
+        setActiveIndex(0);
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        if (injectedDailyMeal) setInjectedDailyMeal(null);
+      });
     }
   }, [injectedDailyMeal, route.params?.injectedMeal, mealPeriod, setInjectedDailyMeal]);
 
-  // Subscribe to pantry inventory changes & re-roll when inventory changes
-  const prevPantrySigRef = useRef<string>(
-    pantryService
-      .getCachedPantry()
-      .map((i) => i.name.toLowerCase().trim())
-      .sort()
-      .join(',')
-  );
-
-  useEffect(() => {
-    const unsubPantry = pantryService.subscribe((items) => {
-      const names = items.map((i) => i.name);
-      setPantryItems(names);
-
-      const nextSig = names
-        .map((n) => n.toLowerCase().trim())
-        .sort()
-        .join(',');
-      if (nextSig !== prevPantrySigRef.current) {
-        prevPantrySigRef.current = nextSig;
-        const currentPass = preferencesStore.getKitchenPass();
-        setPendingRolledMeal(null);
-        setIsRolling(true);
-        rollService
-          .rollNextMeal(mealPeriod)
-          .then((aiMeal) => {
-            setMealsDeck((prev) => [
-              aiMeal,
-              ...prev.filter((m) => m.title !== aiMeal.title),
-            ]);
-            setActiveMealIndex(0);
-            if (aiMeal.mamaTip && aiMeal.mamaTip.length > 5) {
-              setMamaQuote(aiMeal.mamaTip);
-              setMamaPose('delighted');
-            } else {
-              const syncVoice = MamaDialogueService.getSyncedMamaVoice({
-                timeOfDay: mealPeriod,
-                pass: currentPass,
-                pantryItems: names,
-                activeDish: {
-                  title: aiMeal.title,
-                  cookTimeMinutes: aiMeal.cookTimeMinutes,
-                  estCost: aiMeal.estCost,
-                  gear: currentPass.cookingGearLabel,
-                  mamaTip: aiMeal.mamaTip,
-                },
-                actionHint: 'init',
-              });
-              setMamaQuote(syncVoice.quote);
-              setMamaPose(syncVoice.pose);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            setIsRolling(false);
-          });
-      }
-    });
-    return unsubPantry;
-  }, [mealPeriod]);
-
-  // Refresh pantry count & items whenever screen gains focus
   useFocusEffect(
     useCallback(() => {
       setIsScreenFocused(true);
-      if (!isInsideTabs) {
-        setActiveTab('edit');
-      }
-      pantryService
-        .fetchAll()
-        .then((items) => {
-          const names = items.map((i) => i.name);
-          setPantryItems(names);
-        })
-        .catch(() => {});
-      return () => {
-        setIsScreenFocused(false);
-      };
-    }, [isInsideTabs, setActiveTab, setPantryItems])
+      return () => setIsScreenFocused(false);
+    }, [])
   );
 
-  const executeRoll = useCallback(async () => {
-    if (isRolling) return;
-    setPendingRolledMeal(null);
-    setIsRolling(true);
+  // Switch Meal Period cleanly via human transition veil
+  const handleSelectMealPeriod = useCallback(
+    (nextPeriod: MealPeriod) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+      setPeriodMenuOpen(false);
+      if (nextPeriod === mealPeriod) return;
+
+      const currentShown = streamMeals.slice(0, 2).map((m) => m.title);
+      setMealPeriod(nextPeriod);
+      const nextHeading = getTimeOfDayHeading(nextPeriod);
+
+      const freshSeed =
+        eatingMode === 'outside'
+          ? getOutsideSmartMealDeck(nextPeriod, kitchenPass)
+          : getInitialMealDeck(nextPeriod, kitchenPass, 8, currentShown);
+
+      runHumanCategorySwitch({
+        label: `Loading ${nextHeading}...`,
+        seedMeals: freshSeed,
+        period: nextPeriod,
+        pass: kitchenPass,
+        pantry: pantryItems,
+        mode: eatingMode,
+      });
+    },
+    [mealPeriod, streamMeals, eatingMode, kitchenPass, pantryItems, runHumanCategorySwitch]
+  );
+
+  // Switch Body/Glow Goal cleanly via human transition veil
+  const handleSelectGoal = useCallback(
+    (nextGoal: BodyGoal) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+      setGoalPickerOpen(false);
+      if (nextGoal === kitchenPass.bodyGoal) return;
+
+      const updatedPass = preferencesStore.setBodyGoal(nextGoal);
+      const cfg = BODY_GOAL_CONFIG[nextGoal];
+      const currentShown = activeMeal ? [activeMeal.title] : [];
+
+      const freshSeed =
+        eatingMode === 'outside'
+          ? getOutsideSmartMealDeck(mealPeriod, updatedPass)
+          : getInitialMealDeck(mealPeriod, updatedPass, 8, currentShown);
+
+      runHumanCategorySwitch({
+        label: `Tuning for ${cfg.shortLabel}...`,
+        seedMeals: freshSeed,
+        period: mealPeriod,
+        pass: updatedPass,
+        pantry: pantryItems,
+        mode: eatingMode,
+      });
+    },
+    [
+      kitchenPass.bodyGoal,
+      activeMeal,
+      eatingMode,
+      mealPeriod,
+      pantryItems,
+      runHumanCategorySwitch,
+    ]
+  );
+
+  // Switch At Home <-> Buying Out cleanly via human transition veil
+  const handleSelectEatingMode = useCallback(
+    (nextMode: EatingMode) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+      setGoalPickerOpen(false);
+      if (nextMode === eatingMode) return;
+
+      livingMamaService.setEatingMode(nextMode);
+      setEatingMode(nextMode);
+
+      const currentShown = activeMeal ? [activeMeal.title] : [];
+      const freshSeed =
+        nextMode === 'outside'
+          ? getOutsideSmartMealDeck(mealPeriod, kitchenPass)
+          : getInitialMealDeck(mealPeriod, kitchenPass, 8, currentShown);
+
+      runHumanCategorySwitch({
+        label:
+          nextMode === 'outside'
+            ? 'Loading smart outside orders...'
+            : 'Loading home meals...',
+        seedMeals: freshSeed,
+        period: mealPeriod,
+        pass: kitchenPass,
+        pantry: pantryItems,
+        mode: nextMode,
+      });
+    },
+    [eatingMode, activeMeal, mealPeriod, kitchenPass, pantryItems, runHumanCategorySwitch]
+  );
+
+  // Decisive Human "Pick For Me" (3D Dice Tumble -> Single Winner Reveal Card!)
+  const executePickForMe = useCallback(async () => {
+    if (isPickingMeal) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+    setPickedMeal(null);
+    setIsPickingMeal(true);
+    setPickRevealVisible(true);
 
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {
-      // Haptics optional
-    }
-
-    const previousMeal = rolledMeal;
-    const previousTitle = previousMeal ? previousMeal.title : undefined;
-
-    // 1. Silent feedback loop: log pass for undo & pattern learning
-    if (previousMeal) {
-      setLastRolledMeal(previousMeal);
-      setShowUndoBanner(true);
-      if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
-      undoTimeoutRef.current = setTimeout(() => {
-        setShowUndoBanner(false);
-      }, 7500);
-
-      rollService.addSessionPass(previousMeal.title);
-      decisionsService.log(previousMeal.id, previousMeal.title, 'passed', previousMeal.estCost);
-      preferencesStore.recordMealDecision(previousMeal.title, 'passed', previousMeal.estCost);
-    }
-
-    setMamaQuote(MamaDialogueService.getPassReaction(previousTitle));
-    setMamaPose('writing');
-
-    // 2. Fetch the fresh AI meal immediately with zero artificial photo delay
-    try {
-      const nextMeal = await rollService.rollNextMeal(mealPeriod, previousTitle);
-      if (nextMeal) {
-        setPendingRolledMeal(nextMeal);
-        setMealsDeck((prev) => [
-          nextMeal,
-          ...prev.filter((m) => m.title !== nextMeal.title),
-        ]);
-        setActiveMealIndex(0);
-
-        if (nextMeal.mamaTip && nextMeal.mamaTip.length > 5) {
-          setMamaQuote(nextMeal.mamaTip);
-          setMamaPose('delighted');
-        } else {
-          const voice = MamaDialogueService.getSyncedMamaVoice({
-            timeOfDay: mealPeriod,
-            pass: kitchenPass,
-            pantryItems,
-            activeDish: {
-              title: nextMeal.title,
-              cookTimeMinutes: nextMeal.cookTimeMinutes,
-              estCost: nextMeal.estCost,
-              gear: kitchenPass.cookingGearLabel,
-              mamaTip: nextMeal.mamaTip,
-            },
-            actionHint: 'pass_meal',
-            lastPassedDishTitle: previousTitle,
-          });
-          setMamaQuote(voice.quote);
-          setMamaPose(voice.pose);
+      let chosen: RolledMeal | null = null;
+      if (eatingMode === 'outside') {
+        const outsidePool = getOutsideSmartMealDeck(mealPeriod, kitchenPass).filter(
+          (m) => m.title !== activeMeal?.title
+        );
+        chosen =
+          outsidePool[Math.floor(Math.random() * outsidePool.length)] ||
+          outsidePool[0] ||
+          activeMeal;
+      } else {
+        chosen = await rollService.rollNextMeal(mealPeriod, activeMeal?.title);
+        if (chosen && !isMealGoalAppropriate(chosen, kitchenPass.bodyGoal)) {
+          const safePool = getInitialMealDeck(mealPeriod, kitchenPass, 10, [
+            activeMeal?.title || '',
+          ]);
+          chosen =
+            safePool[Math.floor(Math.random() * safePool.length)] || safePool[0] || chosen;
         }
       }
-    } catch (err) {
-      console.warn('[YourDailyEdit] Roll error:', err);
-    } finally {
-      setIsRolling(false);
-    }
-  }, [isRolling, rolledMeal, mealPeriod, kitchenPass, pantryItems]);
 
-  // Roll again handler (triggered by physical shake or tapping the hero dice)
-  const handleRollAgain = useCallback(() => {
-    if (isRolling) return;
-
-    if (!preferencesStore.consumeDailyRoll()) {
-      subscriptionService.getPlusPriceString().then((price) => {
-        setRollLimitPrice(price);
-      });
-      return;
-    }
-
-    setPendingRolledMeal(null);
-    setRollRevealVisible(true);
-    executeRoll();
-  }, [isRolling, executeRoll]);
-
-  // Undo accidental roll / brings back previous meal instantly
-  const handleUndoRoll = useCallback(() => {
-    if (!lastRolledMeal) return;
-
-    try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch {}
-
-    const restoredMeal = lastRolledMeal;
-    const currentDish = rolledMeal;
-
-    // Remove from passed tracking
-    rollService.removeSessionPass(restoredMeal.title);
-    preferencesStore.undoMealDecision(restoredMeal.title, 'passed', restoredMeal.estCost);
-
-    if (currentDish) {
-      rollService.removeSessionPass(currentDish.title);
-      preferencesStore.undoMealDecision(currentDish.title, 'passed', currentDish.estCost);
-    }
-
-    const existingIdx = mealsDeck.findIndex((m) => m.title === restoredMeal.title);
-    if (existingIdx !== -1) {
-      setActiveMealIndex(existingIdx);
-    } else {
-      setMealsDeck((prev) => [restoredMeal, ...prev]);
-      setActiveMealIndex(0);
-    }
-    setLastRolledMeal(null);
-    setShowUndoBanner(false);
-
-    setMamaQuote(`"Restored! Let's make ${restoredMeal.title}."`);
-    setMamaPose('delighted');
-  }, [lastRolledMeal, mealsDeck, rolledMeal]);
-
-  // Explicit confirmation to never suggest a dish (user actually dislikes it)
-  const handleConfirmNeverShow = (dishTitle: string) => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
-
-    mamaAlert.alert(
-      `Hide ${dishTitle}?`,
-      `We won't suggest this again. Unhide anytime in Settings → Taste.`,
-      [
-        { text: 'Keep it', style: 'cancel' },
-        {
-          text: 'Never show again',
-          style: 'destructive',
-          onPress: () => {
-            preferencesStore.addNeverShowDish(dishTitle);
-            setShowUndoBanner(false);
-            if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
-            setToastMessage(`Mama won't suggest ${dishTitle} again`);
-          },
-        },
-      ]
-    );
-  };
-
-  // Warm, one-time 7:47 PM Mama Nudges prompt after user settles on Home
-  useEffect(() => {
-    if (
-      !isScreenFocused ||
-      !kitchenPass.hasCompletedOnboarding ||
-      kitchenPass.hasPromptedNotifications ||
-      kitchenPass.notificationsEnabled ||
-      passModalVisible ||
-      paywallModalVisible ||
-      rollRevealVisible ||
-      !!rollLimitPrice ||
-      budgetFinishedModalVisible
-    ) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      const latest = preferencesStore.getKitchenPass();
-      if (!latest.hasPromptedNotifications && !latest.notificationsEnabled) {
-        setNotifPromptVisible(true);
+      if (chosen) {
+        const video = await VideoService.resolveCookingVideo(
+          chosen.title,
+          chosen.ingredients?.map((i) => i.name)
+        );
+        if (video?.videoUrl) {
+          setDeckVideos((prev) => ({ ...prev, [chosen!.title]: video }));
+        }
+        setPickedMeal(chosen);
+        setCandidateMeals((prev) => [
+          chosen!,
+          ...prev.filter((m) => m.title.toLowerCase() !== chosen!.title.toLowerCase()),
+        ]);
+        setActiveIndex(0);
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
       }
-    }, 4500);
-    return () => clearTimeout(timer);
-  }, [
-    isScreenFocused,
-    kitchenPass.hasCompletedOnboarding,
-    kitchenPass.hasPromptedNotifications,
-    kitchenPass.notificationsEnabled,
-    passModalVisible,
-    paywallModalVisible,
-    rollRevealVisible,
-    rollLimitPrice,
-    budgetFinishedModalVisible,
-  ]);
+    } finally {
+      setIsPickingMeal(false);
+    }
+  }, [isPickingMeal, eatingMode, mealPeriod, kitchenPass, activeMeal]);
 
-  // Accelerometer shake detection with walking & jostle filter (only active when Home tab is visible and no modal is open)
-  useShake(() => {
-    handleRollAgain();
-  }, {
+  useShake(executePickForMe, {
     threshold: 1.55,
     minReversals: 3,
     shakeWindowMs: 650,
@@ -607,1168 +740,1595 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       kitchenPass.shakeToRollEnabled !== false &&
       isScreenFocused &&
       (!isInsideTabs || activeTab === 'edit') &&
-      !passModalVisible &&
-      !countryModalVisible &&
-      !rollRevealVisible,
+      !talkSheetVisible &&
+      !scannerVisible &&
+      !pickRevealVisible &&
+      !recipeSheetOpen &&
+      !passModalVisible,
   });
 
-  // Cook meal handler — opens recipe details so user can inspect ingredients & instructions
-  const handleCookMeal = () => {
-    if (!rolledMeal) return;
-
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {
-      // Haptics optional
+  const handleMomentumScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (viewport.height <= 0) return;
+    const nextIdx = Math.max(
+      0,
+      Math.min(
+        streamMeals.length - 1,
+        Math.round(e.nativeEvent.contentOffset.y / viewport.height)
+      )
+    );
+    if (nextIdx !== safeIndex) {
+      const prevMeal = streamMeals[safeIndex];
+      const started = slideDwellStartRef.current || Date.now();
+      const dwellMs = Date.now() - started;
+      if (prevMeal) {
+        livingMamaService.recordSwipeBehavior(prevMeal.title, dwellMs);
+      }
+      slideDwellStartRef.current = Date.now();
+      Haptics.selectionAsync().catch(() => { });
+      setIsVideoPaused(false);
+      setActiveIndex(nextIdx);
     }
+  };
 
-    // Note: Do NOT deduct from budget or log as cooked here!
-    // The user has not decided yet; they are simply reviewing the recipe.
-    // Budget deduction and cooked logging strictly occurs in AtHomeMealDetails when they tap "I Cooked This Tonight!".
+  const scrollToSlide = useCallback(
+    (targetIdx: number) => {
+      const clamped = Math.max(0, Math.min(streamMeals.length - 1, targetIdx));
+      if (clamped === safeIndex) return;
+      slideDwellStartRef.current = Date.now();
+      setIsVideoPaused(false);
+      setActiveIndex(clamped);
+      flatListRef.current?.scrollToOffset({
+        offset: clamped * viewport.height,
+        animated: true,
+      });
+    },
+    [streamMeals.length, safeIndex, viewport.height]
+  );
 
-    navigation.navigate('AtHomeMealDetails', {
-      id: rolledMeal.id,
-      title: rolledMeal.title,
-      subtitle: rolledMeal.subtitle,
-      cookTime: `${rolledMeal.cookTimeMinutes} min`,
-      gear: kitchenPass.cookingGearLabel || '1 Pan',
-      estCost: convertMealCost(rolledMeal.estCost, kitchenPass.currencyCode, kitchenPass.currencySymbol),
-      costNumeric: rolledMeal.estCost,
-      steps: rolledMeal.steps,
-      ingredients: rolledMeal.ingredients,
-      mamaTip: rolledMeal.mamaTip,
-      image:
-        MealImageService.getCarouselDeckImages(mealsDeck, kitchenPass.cuisineAnchor)[
-          activeMealIndex
-        ] ||
-        MealImageService.getFallbackMealImage(
-          rolledMeal.title,
-          rolledMeal.ingredients,
-          kitchenPass.cuisineAnchor
-        ),
+  const executeDropActiveDish = useCallback(() => {
+    if (!activeMeal) return;
+    const dropped = activeMeal;
+    const droppedIdx = safeIndex;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+
+    Animated.timing(dropAnim, {
+      toValue: 1,
+      duration: 210,
+      useNativeDriver: true,
+    }).start(() => {
+      preferencesStore.addNeverShowDish(dropped.title);
+      setCandidateMeals((prev) => {
+        const filtered = prev.filter((m) => m.title !== dropped.title);
+        return filtered.length > 0
+          ? filtered
+          : getInitialMealDeck(mealPeriod, kitchenPass, 6);
+      });
+      setActiveIndex((prevIdx) => Math.max(0, Math.min(prevIdx, streamMeals.length - 2)));
+      dropAnim.setValue(0);
+      flashActionEcho(`Hidden · ${dropped.title}`, { meal: dropped, index: droppedIdx });
+    });
+  }, [activeMeal, safeIndex, dropAnim, mealPeriod, kitchenPass, streamMeals.length, flashActionEcho]);
+
+  const handleUndoDrop = useCallback(() => {
+    if (!droppedUndoMeal) return;
+    const { meal, index } = droppedUndoMeal;
+    preferencesStore.removeNeverShowDish(meal.title);
+    setCandidateMeals((prev) => {
+      const copy = [...prev.filter((m) => m.title !== meal.title)];
+      copy.splice(Math.min(index, copy.length), 0, meal);
+      return copy;
+    });
+    setActiveIndex(index);
+    setDroppedUndoMeal(null);
+    setActionEcho(null);
+  }, [droppedUndoMeal]);
+
+  const handleToggleSaveActive = useCallback(() => {
+    if (!activeMeal) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+    saveHeartScale.setValue(0.75);
+    Animated.spring(saveHeartScale, {
+      toValue: 1,
+      friction: 4,
+      tension: 210,
+      useNativeDriver: true,
+    }).start();
+    const lower = activeMeal.title.toLowerCase();
+    const currentlySaved = savedTitles.includes(lower);
+    if (currentlySaved) {
+      const match = savedMealsService
+        .getCachedMeals()
+        .find((m) => m.title.toLowerCase() === lower);
+      if (match) {
+        savedMealsService.removeMeal(match.id).catch(() => { });
+      }
+      setSavedTitles((prev) => prev.filter((t) => t !== lower));
+      flashActionEcho('Removed');
+    } else {
+      const rawCover = deckVideos[activeMeal.title]?.coverUrl || activeMeal.imageUrl;
+      const validCover = MealImageService.isValidImageUrl(rawCover) ? rawCover : '';
+      savedMealsService
+        .saveMeal({
+          mealId: activeMeal.id,
+          title: activeMeal.title,
+          type: eatingMode === 'outside' ? 'eating_out' : 'home',
+          cookTime: `${activeMeal.cookTimeMinutes} min`,
+          cost: convertMealCost(
+            activeMeal.estCost,
+            kitchenPass.currencyCode,
+            kitchenPass.currencySymbol
+          ),
+          costNumeric: activeMeal.estCost,
+          imageUrl: validCover,
+          recipeSteps: activeMeal.steps,
+          ingredients: activeMeal.ingredients,
+        })
+        .catch(() => { });
+      setSavedTitles((prev) => [...prev, lower]);
+      flashActionEcho('Saved');
+    }
+  }, [
+    activeMeal,
+    savedTitles,
+    deckVideos,
+    kitchenPass.currencyCode,
+    kitchenPass.currencySymbol,
+    eatingMode,
+    flashActionEcho,
+    saveHeartScale,
+  ]);
+
+  const steerStreamByFocus = useCallback(
+    async (focusQuery: string, nextMode?: EatingMode) => {
+      if (nextMode === 'outside') {
+        handleSelectEatingMode('outside');
+        return;
+      }
+      if (nextMode === 'home') {
+        livingMamaService.setEatingMode('home');
+        setEatingMode('home');
+      }
+
+      const reqId = ++switchReqIdRef.current;
+      setSwitchingLabel(`Finding ${focusQuery}...`);
+
+      const focusWords = focusQuery
+        .split(/[,&/]|\band\b/i)
+        .map((s) =>
+          s
+            .replace(/\b(only|have|got|with|some|just|buying|outside|eat|want)\b/gi, '')
+            .trim()
+        )
+        .filter((w) => w.length >= 3);
+
+      const effectiveIngredients = focusWords.length > 0 ? focusWords : pantryItems;
+
+      try {
+        const tailored = await rollService.generateLiveDailyDeck(
+          mealPeriod,
+          kitchenPass,
+          effectiveIngredients
+        );
+        if (switchReqIdRef.current !== reqId) return;
+        if (tailored && tailored.length > 0) {
+          await runHumanCategorySwitch({
+            label: `Finding ${focusQuery}...`,
+            seedMeals: tailored,
+            period: mealPeriod,
+            pass: kitchenPass,
+            pantry: effectiveIngredients,
+            mode: 'home',
+          });
+          return;
+        }
+      } catch { }
+      if (switchReqIdRef.current === reqId) {
+        setSwitchingLabel(null);
+      }
+    },
+    [handleSelectEatingMode, pantryItems, mealPeriod, kitchenPass, runHumanCategorySwitch]
+  );
+
+  const executeMamaActions = useCallback(
+    (actions: MamaCommandAction[], spokenReply?: string, mood?: MamaPose) => {
+      if (spokenReply) {
+        showMamaSpeech(spokenReply, mood || 'welcoming', 4200);
+      }
+      for (const action of actions) {
+        switch (action.type) {
+          case 'SWIPE_NEXT':
+            Haptics.selectionAsync().catch(() => { });
+            scrollToSlide(safeIndex + 1);
+            break;
+          case 'SWIPE_PREV':
+            Haptics.selectionAsync().catch(() => { });
+            scrollToSlide(safeIndex - 1);
+            break;
+          case 'DROP_DISH':
+            executeDropActiveDish();
+            break;
+          case 'OPEN_RECIPE':
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+            setRecipeSheetOpen(true);
+            break;
+          case 'CLOSE_RECIPE':
+            setRecipeSheetOpen(false);
+            break;
+          case 'START_COOKING':
+          case 'NEXT_STEP':
+            setRecipeSheetOpen(true);
+            break;
+          case 'SAVE_DISH':
+            handleToggleSaveActive();
+            break;
+          case 'SET_GOAL':
+            handleSelectGoal(action.goal);
+            break;
+          case 'SWITCH_MODE':
+            handleSelectEatingMode(action.mode);
+            break;
+          case 'STEER_FEED':
+            steerStreamByFocus(action.focusQuery, action.mode);
+            break;
+        }
+      }
+    },
+    [
+      safeIndex,
+      scrollToSlide,
+      executeDropActiveDish,
+      handleToggleSaveActive,
+      handleSelectGoal,
+      handleSelectEatingMode,
+      steerStreamByFocus,
+      showMamaSpeech,
+    ]
+  );
+
+  const handleLoggedScannedPlate = useCallback(
+    (scan: VisionScanResult, steerNextMeal: boolean) => {
+      livingMamaService.logPlateCheck({
+        dishName: scan.dishName,
+        verdictTag: scan.impactTag,
+        goalDelta: scan.goalDelta,
+        source: eatingMode,
+      });
+      flashActionEcho(`+${scan.goalDelta}% · ${scan.impactTag}`);
+      showMamaSpeech(scan.mamaVerdict, scan.mood, 5000);
+      if (steerNextMeal && scan.nextMealFocus) {
+        steerStreamByFocus(scan.nextMealFocus);
+      }
+    },
+    [eatingMode, flashActionEcho, showMamaSpeech, steerStreamByFocus]
+  );
+
+  const handleApplyScannedIngredients = useCallback(
+    (ingredients: string[]) => {
+      if (ingredients.length === 0) return;
+      pantryService
+        .syncItems(ingredients.map((name) => ({ name, category: 'pantryStaples' })))
+        .catch(() => { });
+      setPantryItems(ingredients);
+      steerStreamByFocus(ingredients.join(', '), 'home');
+    },
+    [steerStreamByFocus]
+  );
+
+  const handleMarkActiveMealEaten = () => {
+    if (!activeMeal) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+    const benefit = getDishGoalBenefit(activeMeal, kitchenPass.bodyGoal, eatingMode);
+    const delta = 34;
+    livingMamaService.logPlateCheck({
+      dishName: activeMeal.title,
+      verdictTag: benefit.badge,
+      goalDelta: delta,
+      source: eatingMode,
+    });
+    const updatedProgress = livingMamaService.getTodayGoalProgress();
+    preferencesStore.recordMealDecision(activeMeal.title, 'cooked', activeMeal.estCost);
+    decisionsService.log(activeMeal.id, activeMeal.title, 'cooked', activeMeal.estCost);
+    setRecipeSheetOpen(false);
+    setCelebrationMeal({
+      title: activeMeal.title,
+      estCost: activeMeal.estCost,
+      goalDelta: delta,
+      goalPercentAfter: updatedProgress.percent,
     });
   };
 
-  // Interactive dialogue tap — shares dish-specific advice
-  const handleTapMama = () => {
+  const handlePullRefresh = useCallback(async () => {
+    if (isRefreshingFeed) return;
+    setIsRefreshingFeed(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const currentTitles = streamMeals.slice(0, 3).map((m) => m.title);
+    const freshSeed =
+      eatingMode === 'outside'
+        ? livingMamaService.rotateMealsForFreshLaunch(
+            getOutsideSmartMealDeck(mealPeriod, kitchenPass)
+          )
+        : livingMamaService.rotateMealsForFreshLaunch(
+            getInitialMealDeck(mealPeriod, kitchenPass, 10, currentTitles)
+          );
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
+      await runHumanCategorySwitch({
+        label: 'Refreshing your feed...',
+        seedMeals: freshSeed,
+        period: mealPeriod,
+        pass: kitchenPass,
+        pantry: pantryItems,
+        mode: eatingMode,
+      });
+    } finally {
+      setIsRefreshingFeed(false);
+    }
+  }, [isRefreshingFeed, streamMeals, eatingMode, mealPeriod, kitchenPass, pantryItems, runHumanCategorySwitch]);
 
-    const voice = MamaDialogueService.getSyncedMamaVoice({
-      timeOfDay: mealPeriod,
-      pass: kitchenPass,
-      pantryItems,
-      activeDish: rolledMeal ? {
-        title: rolledMeal.title,
-        cookTimeMinutes: rolledMeal.cookTimeMinutes,
-        estCost: rolledMeal.estCost,
-        gear: kitchenPass.cookingGearLabel,
-        mamaTip: rolledMeal.mamaTip,
-      } : undefined,
-      actionHint: 'tap_advice',
+  const toggleStreamAudio = () => {
+    Haptics.selectionAsync().catch(() => { });
+    setIsStreamMuted((m) => {
+      const next = !m;
+      livingMamaService.setPreferredMuted(next);
+      return next;
     });
-    setMamaQuote(voice.quote);
-    setMamaPose(voice.pose);
+    setSoundIndicatorVisible(true);
+    if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
+    soundTimerRef.current = setTimeout(() => {
+      setSoundIndicatorVisible(false);
+    }, 850);
+  };
 
-    AiMamaService.getLiveMamaDialogue({
-      timeOfDay: mealPeriod,
-      pass: kitchenPass,
-      pantryItems,
-      activeDish: rolledMeal ? {
-        title: rolledMeal.title,
-        cookTimeMinutes: rolledMeal.cookTimeMinutes,
-        estCost: rolledMeal.estCost,
-        gear: kitchenPass.cookingGearLabel,
-      } : undefined,
-      actionHint: 'tap_advice',
-    }).then((aiQuote) => {
-      if (aiQuote && aiQuote.length > 5) {
-        setMamaQuote(aiQuote);
+  const triggerHeartBurst = useCallback(() => {
+    setHeartBurstVisible(true);
+    heartScaleAnim.setValue(0.35);
+    heartOpacityAnim.setValue(1);
+    Animated.sequence([
+      Animated.spring(heartScaleAnim, {
+        toValue: 1.15,
+        friction: 5,
+        tension: 160,
+        useNativeDriver: true,
+      }),
+      Animated.timing(heartOpacityAnim, {
+        toValue: 0,
+        duration: 320,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setHeartBurstVisible(false));
+  }, [heartScaleAnim, heartOpacityAnim]);
+
+  const toggleVideoPause = useCallback(() => {
+    Haptics.selectionAsync().catch(() => { });
+    setIsVideoPaused((p) => !p);
+  }, []);
+
+  const handleVideoSurfaceTap = useCallback(
+    (e: GestureResponderEvent) => {
+      if (goalPickerOpen || periodMenuOpen) {
+        setGoalPickerOpen(false);
+        setPeriodMenuOpen(false);
+        return;
       }
-    }).catch(() => {});
+      const now = e.nativeEvent.timestamp;
+      if (lastTapTimeRef.current > 0 && now - lastTapTimeRef.current < 260) {
+        // Double-tap -> Save / Heart with animated burst (like Reels/TikTok reflex)
+        if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+        lastTapTimeRef.current = 0;
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        triggerHeartBurst();
+        if (activeMeal && !savedTitles.includes(activeMeal.title.toLowerCase())) {
+          handleToggleSaveActive();
+        }
+        return;
+      }
+      lastTapTimeRef.current = now;
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = setTimeout(() => {
+        toggleVideoPause();
+      }, 250);
+    },
+    [goalPickerOpen, periodMenuOpen, activeMeal, savedTitles, handleToggleSaveActive, triggerHeartBurst, toggleVideoPause]
+  );
+
+  const activeGoalCfg =
+    BODY_GOAL_CONFIG[kitchenPass.bodyGoal] || BODY_GOAL_CONFIG.balanced;
+  const goalIcon = getGoalIconName(kitchenPass.bodyGoal);
+  const isAudioDucked = mamaState === 'listening' || mamaState === 'talking' || talkSheetVisible;
+  const isActiveSaved = activeMeal
+    ? savedTitles.includes(activeMeal.title.toLowerCase())
+    : false;
+
+  const onRootLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (
+      height > 100 &&
+      (Math.abs(height - viewport.height) > 2 || Math.abs(width - viewport.width) > 2)
+    ) {
+      setViewport({ width, height });
+    }
+  };
+
+  const openCreatorOnTikTok = (video: MealVideoData) => {
+    const handle = video.author?.unique_id?.replace(/^@/, '').trim();
+    if (!handle) return;
+    const isNumeric = video.id && /^\d{10,}$/.test(video.id);
+    const url = isNumeric
+      ? `https://www.tiktok.com/@${encodeURIComponent(handle)}/video/${video.id}`
+      : `https://www.tiktok.com/@${encodeURIComponent(handle)}`;
+    Linking.openURL(url).catch(() => { });
+  };
+
+  const handleVideoPlaybackFailed = useCallback((meal: RolledMeal, failedUrl: string) => {
+    if (refreshedVideoTitlesRef.current.has(meal.title)) return;
+    refreshedVideoTitlesRef.current.add(meal.title);
+    VideoService.invalidateCachedVideo(meal.title);
+    VideoService.resolveCookingVideo(
+      meal.title,
+      meal.ingredients?.map((i) => i.name),
+      { forceFresh: true }
+    )
+      .then((fresh) => {
+        if (fresh?.videoUrl && fresh.videoUrl !== failedUrl) {
+          setDeckVideos((prev) => ({ ...prev, [meal.title]: fresh }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const renderFullBleedSlide = ({
+    item,
+    index,
+  }: {
+    item: RolledMeal;
+    index: number;
+  }) => {
+    const isCurrent = index === safeIndex;
+    const resolvedVideo = deckVideos[item.title] || VideoService.getCachedVideo(item.title);
+    const rawCover = resolvedVideo?.coverUrl || item.imageUrl;
+    const validCoverUrl = MealImageService.isValidImageUrl(rawCover)
+      ? rawCover.trim()
+      : undefined;
+
+    const cleanIngredientSummary = (item.ingredients || [])
+      .map((i) => i.name)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ');
+
+    const slideTransform = isCurrent
+      ? {
+        opacity: dropAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, 0],
+        }),
+        transform: [
+          {
+            translateY: dropAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, -60],
+            }),
+          },
+          {
+            scale: dropAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0.88],
+            }),
+          },
+        ],
+      }
+      : undefined;
+
+    return (
+      <Animated.View
+        style={[
+          styles.slidePage,
+          { width: viewport.width, height: viewport.height },
+          slideTransform,
+        ]}
+      >
+        {validCoverUrl ? (
+          <Image
+            source={{ uri: validCoverUrl }}
+            style={styles.fullBleedMedia}
+            resizeMode="cover"
+          />
+        ) : (
+          <Animated.View
+            style={[styles.darkVelvetLoader, { opacity: shimmerPulse }]}
+          />
+        )}
+
+        {isCurrent && resolvedVideo?.videoUrl ? (
+          <MealVideoPlayer
+            key={resolvedVideo.videoUrl}
+            videoId={resolvedVideo.id}
+            videoUrl={resolvedVideo.videoUrl}
+            posterUrl={validCoverUrl}
+            isActive={
+              isCurrent &&
+              !isVideoPaused &&
+              isScreenFocused &&
+              (!isInsideTabs || activeTab === 'edit') &&
+              !scannerVisible &&
+              !pickRevealVisible &&
+              !passModalVisible
+            }
+            ducked={isAudioDucked}
+            minimalChrome
+            externalMuted={isStreamMuted}
+            playbackSpeed={isCurrent && isSpeedBoosted ? 2 : 1}
+            showScrubber={isCurrent}
+            scrubberBottom={Math.max(insets.bottom, 6)}
+            onPlaybackFailed={(failedUrl) => handleVideoPlaybackFailed(item, failedUrl)}
+            creator={resolvedVideo.author}
+          />
+        ) : null}
+
+        {/* Subtle Feathered Top & Bottom Gradients */}
+        <View style={styles.topGradientWrap} pointerEvents="none">
+          <Svg width="100%" height="100%">
+            <Defs>
+              <LinearGradient id="topFade" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#080A07" stopOpacity="0.48" />
+                <Stop offset="100%" stopColor="#080A07" stopOpacity="0" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#topFade)" />
+          </Svg>
+        </View>
+
+        <View style={styles.bottomGradientWrap} pointerEvents="none">
+          <Svg width="100%" height="100%">
+            <Defs>
+              <LinearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor="#080A07" stopOpacity="0" />
+                <Stop offset="55%" stopColor="#080A07" stopOpacity="0.22" />
+                <Stop offset="100%" stopColor="#080A07" stopOpacity="0.68" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#bottomFade)" />
+          </Svg>
+        </View>
+
+        {/* Center tap zone: single-tap pause/play, double-tap save, hold for 2x */}
+        <TouchableOpacity
+          style={styles.videoTapZone}
+          activeOpacity={1}
+          delayLongPress={260}
+          onPress={handleVideoSurfaceTap}
+          onLongPress={() => {
+            if (!isCurrent || isVideoPaused) return;
+            Haptics.selectionAsync().catch(() => { });
+            setIsSpeedBoosted(true);
+          }}
+          onPressOut={() => {
+            if (isSpeedBoosted) {
+              setIsSpeedBoosted(false);
+            }
+          }}
+        />
+
+        {/* Animated Heart Burst on double-tap */}
+        {isCurrent && heartBurstVisible ? (
+          <Animated.View
+            style={[
+              styles.centerHeartBurst,
+              {
+                opacity: heartOpacityAnim,
+                transform: [{ scale: heartScaleAnim }],
+              },
+            ]}
+            pointerEvents="none"
+          >
+            <Ionicons name="heart" size={76} color="#F87171" />
+          </Animated.View>
+        ) : null}
+
+        {/* Crisp centered Play button when user paused the video */}
+        {isCurrent && isVideoPaused && resolvedVideo?.videoUrl ? (
+          <View style={styles.centerPlayBadge} pointerEvents="none">
+            <Ionicons name="play" size={30} color="#FFFFFF" style={{ marginLeft: 3 }} />
+          </View>
+        ) : null}
+
+        {/* ONE SLEEK, SCULPTED FOOD CAPSULE (Zero scattered mini-pills, zero AI buzzwords) */}
+        <View
+          style={[
+            styles.bottomStoryWrap,
+            { bottom: Math.max(insets.bottom + 22, 30) },
+          ]}
+          pointerEvents="box-none"
+        >
+          <TouchableOpacity
+            style={styles.dishGlassCapsule}
+            activeOpacity={0.88}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+              setRecipeSheetOpen(true);
+            }}
+          >
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.dishCapsuleTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+              <Text style={styles.dishCapsuleMeta} numberOfLines={1}>
+                {eatingMode === 'outside'
+                  ? 'Outside pick'
+                  : `${item.cookTimeMinutes} min`}
+                {cleanIngredientSummary ? `  ·  ${cleanIngredientSummary}` : ''}
+              </Text>
+            </View>
+
+            <View style={styles.dishCapsuleChevron}>
+              <Ionicons name="chevron-forward" size={16} color="#FFFFFF" />
+            </View>
+          </TouchableOpacity>
+
+          {resolvedVideo?.author?.unique_id ? (
+            <TouchableOpacity
+              onPress={() => openCreatorOnTikTok(resolvedVideo)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={styles.creatorRowBtn}
+            >
+              <Text style={styles.creatorHandleText}>
+                @{resolvedVideo.author.unique_id}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </Animated.View>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar style="dark" />
-      <KitchenAtmosphere period={mealPeriod} />
+    <View style={styles.rootBlack} onLayout={onRootLayout}>
+      <StatusBar style="light" />
 
-      {/* 1. COMPACT TOP STATUS BAR (Regional Mama Medallion + Brand + Profile pill) */}
-      <View style={styles.topBar}>
-        <View style={styles.brandGroup}>
-          <RegionalMamaAvatar
-            countryCode={kitchenPass.country}
-            cuisineAnchor={kitchenPass.cuisineAnchor}
-            pose={mealPeriod === 'dinner' || mealPeriod === 'late_night' ? 'hungry' : 'welcoming'}
-            size={38}
-            onPress={() => {
-              setPassModalInitialTab('account');
-              setPassModalVisible(true);
-            }}
+      {/* 1. 100% EDGE-TO-EDGE FULL-SCREEN STREAM */}
+      <FlatList
+        ref={flatListRef}
+        data={streamMeals}
+        extraData={{
+          safeIndex,
+          deckVideos,
+          isStreamMuted,
+          isVideoPaused,
+          isSpeedBoosted,
+          isAudioDucked,
+          eatingMode,
+          viewportHeight: viewport.height,
+        }}
+        keyExtractor={(item, idx) => `${item.id || item.title}-${idx}`}
+        renderItem={renderFullBleedSlide}
+        pagingEnabled
+        snapToInterval={viewport.height}
+        snapToAlignment="start"
+        decelerationRate="fast"
+        showsVerticalScrollIndicator={false}
+        getItemLayout={(_, index) => ({
+          length: viewport.height,
+          offset: viewport.height * index,
+          index,
+        })}
+        initialNumToRender={3}
+        maxToRenderPerBatch={3}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshingFeed}
+            onRefresh={handlePullRefresh}
+            tintColor="#FFFCF7"
+            colors={[colors.primary]}
           />
-          <Text style={styles.brandTitle}>Mama</Text>
+        }
+        onMomentumScrollEnd={handleMomentumScrollEnd}
+      />
+
+      {/* Calm Human Category-Switch Veil (waits until lead video is ready so it never flashes grey or jumps twice) */}
+      {switchingLabel ? (
+        <View style={styles.switchVeilOverlay} pointerEvents="auto">
+          <MamaCharacter pose="cooking" size={76} isSpeaking={false} />
+          <Text style={styles.switchVeilText}>{switchingLabel}</Text>
+        </View>
+      ) : null}
+
+      {soundIndicatorVisible ? (
+        <View style={styles.centerSoundFeedback} pointerEvents="none">
+          <Ionicons
+            name={isStreamMuted ? 'volume-mute' : 'volume-high'}
+            size={26}
+            color="#FFFFFF"
+          />
+        </View>
+      ) : null}
+
+      {isSpeedBoosted ? (
+        <View
+          style={[styles.speedBoostPill, { top: Math.max(insets.top + 56, 64) }]}
+          pointerEvents="none"
+        >
+          <Ionicons name="play-forward" size={12} color="#181B15" />
+          <Text style={styles.speedBoostText}>2x</Text>
+        </View>
+      ) : null}
+
+      {/* 2. TOP SMOKED-GLASS BAR */}
+      <View
+        style={[styles.topGlassBar, { top: Math.max(insets.top + 8, 16) }]}
+        pointerEvents="box-none"
+      >
+        <View style={styles.topLeftCluster}>
           <TouchableOpacity
-            onPress={handleCycleMealPeriod}
-            activeOpacity={0.7}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+            style={[styles.glassPill, periodMenuOpen && styles.glassPillActive]}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => { });
+              setGoalPickerOpen(false);
+              setPeriodMenuOpen((prev) => !prev);
+            }}
+            activeOpacity={0.82}
           >
-            <SimmerDot period={mealPeriod} />
-            <Text style={styles.periodPillText}>{periodTitle}</Text>
-            <Ionicons name="chevron-down" size={14} color={colors.text.secondary} />
+            <Text style={styles.glassPillTitle}>{periodTitle}</Text>
+            <Ionicons
+              name={periodMenuOpen ? 'chevron-up' : 'chevron-down'}
+              size={12}
+              color="rgba(255,255,255,0.85)"
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.goalMeterPill, goalPickerOpen && styles.glassPillActive]}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => { });
+              setPeriodMenuOpen(false);
+              setGoalPickerOpen((prev) => !prev);
+            }}
+            activeOpacity={0.84}
+          >
+            {goalProgress.percent > 0 ? (
+              <View
+                style={[
+                  styles.goalMeterFillBg,
+                  { width: `${Math.min(100, goalProgress.percent)}%` },
+                ]}
+              />
+            ) : null}
+            <Ionicons name={goalIcon} size={13} color="#D9E5C3" />
+            <Text style={styles.glassPillSubText} numberOfLines={1}>
+              {activeGoalCfg.shortLabel}
+              {goalProgress.percent > 0 ? ` · ${goalProgress.percent}%` : ''}
+            </Text>
+            <Ionicons
+              name={goalPickerOpen ? 'chevron-up' : 'chevron-down'}
+              size={12}
+              color="rgba(255,255,255,0.75)"
+            />
           </TouchableOpacity>
         </View>
 
-        <View style={styles.iconCluster}>
-          {/* Unified Profile & Settings button (Budget, Region, Goal, Gear, Account) */}
+        <View style={styles.topRightCluster}>
           <TouchableOpacity
-            style={styles.headerChipMuted}
+            style={styles.glassIconCircle}
             onPress={() => {
+              Haptics.selectionAsync().catch(() => { });
+              if (isInsideTabs) {
+                setActiveTab('collection');
+              } else {
+                navigation.navigate('YourCollection');
+              }
+            }}
+            accessibilityLabel="Saved meals"
+          >
+            <Ionicons name="bookmark-outline" size={17} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.glassIconCircle}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => { });
               setPassModalInitialTab('account');
               setPassModalVisible(true);
             }}
-            activeOpacity={0.75}
-            accessibilityLabel="Profile and Settings"
+            accessibilityLabel="Profile and settings"
           >
             {(isLoggedIn && user) || user ? (
-              <Text style={[styles.headerChipText, { fontWeight: '800' }]}>
+              <Text style={styles.profileInitial}>
                 {(user?.name?.trim() || user?.email || 'M').charAt(0).toUpperCase()}
               </Text>
             ) : (
-              <Ionicons name="person-outline" size={16} color={colors.primary} />
+              <Ionicons name="person-outline" size={17} color="#FFFFFF" />
             )}
-            <Text style={styles.headerProfileLabel}>Profile</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: isInsideTabs ? 28 : 110 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View
-          style={[
-            styles.container,
-            {
-              opacity: contentFade,
-              transform: [{ translateY: contentY }],
-            },
-          ]}
+      {/* Meal Period Dropdown Menu */}
+      {periodMenuOpen ? (
+        <View
+          style={[styles.periodDropdown, { top: Math.max(insets.top + 52, 60) }]}
         >
-          {/* 1. HERO CAROUSEL & ROLL ACTION (Tactile Curated 3-Poster Deck) */}
-          <MealCardDeck
-            meals={mealsDeck}
-            activeIndex={activeMealIndex}
-            onSelectMealIndex={handleSelectMealIndex}
-            kitchenPass={kitchenPass}
-            isRolling={isRolling}
-            isLoadingDeck={isLoadingDeck}
-            onRetryDeck={() => loadLiveDeckForPass(mealPeriod, kitchenPass, pantryItems, true)}
-            onPressCard={handleCookMeal}
-            onRollPress={handleRollAgain}
-            onCyclePeriod={handleCycleMealPeriod}
-            headerTitle={periodTitle}
-          />
-
-          {/* Compact Cook Check-In Strip (sits neatly BELOW the hero card when deck is loaded) */}
-          {pendingCheckIn && mealsDeck.length > 0 ? (
-            <View style={styles.checkInCard}>
-              <View style={styles.checkInTopRow}>
-                <View style={styles.checkInTextWrap}>
-                  <Text style={styles.checkInEyebrow}>COOK CHECK-IN</Text>
-                  <Text style={styles.checkInPrompt} numberOfLines={2}>
-                    Did you make <Text style={styles.checkInDish}>{pendingCheckIn.title}</Text>?
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.checkInCloseBtn}
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    preferencesStore.clearPendingCookCheckIn();
-                    setPendingCheckIn(null);
-                  }}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  accessibilityLabel="Dismiss check-in"
-                >
-                  <Ionicons name="close" size={16} color={colors.text.muted} />
-                </TouchableOpacity>
-              </View>
-              <View style={styles.checkInActions}>
-                <TouchableOpacity
-                  style={styles.checkInBtnPrimary}
-                  activeOpacity={0.85}
-                  onPress={() => {
-                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                    const dish = pendingCheckIn;
-                    preferencesStore.clearPendingCookCheckIn();
-                    preferencesStore.recordMealDecision(dish.title, 'cooked', dish.estCost);
-                    const xpOutcome = preferencesStore.getLastCookXpOutcome();
-                    decisionsService.log(dish.mealId, dish.title, 'cooked', dish.estCost);
-                    setPendingCheckIn(null);
-                    setCelebratedCheckIn({
-                      ...dish,
-                      xpAwarded: xpOutcome.awarded,
-                      xpSkipReason: xpOutcome.reason,
-                    });
-                  }}
-                >
-                  <Ionicons name="checkmark-circle" size={15} color="#FFFFFF" />
-                  <Text style={styles.checkInBtnPrimaryText}>Yes, cooked it</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.checkInBtnSecondary}
-                  activeOpacity={0.82}
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    preferencesStore.clearPendingCookCheckIn();
-                    setPendingCheckIn(null);
-                    setToastMessage('No worries! Let’s pick tonight’s plate.');
-                  }}
-                >
-                  <Text style={styles.checkInBtnSecondaryText}>Not yet</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Earned Home Streak & Delivery Savings Pride Pill (only shown once user cooks >= 1 meal!) */}
-          {(() => {
-            const activeStreak = preferencesStore.getActiveCookStreak();
-            const totalSaved = preferencesStore.getTotalSavedFormatted();
-            const totalCooked = kitchenPass.totalMealsCooked || 0;
-            if (activeStreak <= 0 && totalCooked <= 0) return null;
+          {MEAL_PERIOD_OPTIONS.map((opt) => {
+            const selected = opt.id === mealPeriod;
             return (
               <TouchableOpacity
-                style={styles.pridePill}
-                activeOpacity={0.82}
-                onPress={async () => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  const parts: string[] = [];
-                  if (activeStreak > 0) {
-                    parts.push(`${activeStreak}-day home cooking streak`);
-                  }
-                  if (totalSaved) {
-                    parts.push(`${totalSaved} saved vs delivery`);
-                  }
-                  const msg = `🔥 ${parts.join(' · ')} on Mama Dish (${Math.max(1, totalCooked)} ${
-                    Math.max(1, totalCooked) === 1 ? 'meal' : 'meals'
-                  } cooked at home).`;
-                  try {
-                    await Share.share({ message: msg });
-                  } catch {}
-                }}
+                key={opt.id}
+                style={[
+                  styles.periodOptionRow,
+                  selected && styles.periodOptionRowActive,
+                ]}
+                onPress={() => handleSelectMealPeriod(opt.id)}
               >
-                <View style={styles.pridePillLeft}>
-                  <Ionicons name="flame" size={15} color={colors.primary} />
-                  <Text style={styles.pridePillText} numberOfLines={1}>
-                    {activeStreak > 0
-                      ? `${activeStreak}-day streak`
-                      : `${totalCooked} ${totalCooked === 1 ? 'meal' : 'meals'} cooked`}
-                    {totalSaved ? `  ·  Saved ${totalSaved}` : ''}
-                  </Text>
-                </View>
-                <Ionicons name="share-outline" size={15} color={colors.primary} />
+                <Ionicons
+                  name={opt.icon}
+                  size={15}
+                  color={selected ? '#181B15' : '#F8F5EF'}
+                />
+                <Text
+                  style={[
+                    styles.periodOptionText,
+                    selected && styles.periodOptionTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+                {selected ? (
+                  <Ionicons name="checkmark" size={15} color="#181B15" />
+                ) : null}
               </TouchableOpacity>
             );
-          })()}
+          })}
+        </View>
+      ) : null}
 
-          {/* 3. CROSS-SCREEN INSPIRATION & KITCHEN BRIDGE */}
-          <View style={styles.hubContainer}>
+      {/* Goal & At Home / Buying Out Switcher */}
+      {goalPickerOpen ? (
+        <View
+          style={[styles.goalPopover, { top: Math.max(insets.top + 52, 60) }]}
+        >
+          <View style={styles.modeSwitchRow}>
             <TouchableOpacity
-              style={styles.hubCard}
-              onPress={() => {
-                if (isInsideTabs) {
-                  setActiveTab('kitchen');
-                } else {
-                  navigation.navigate('WhatsInYourKitchen');
-                }
-              }}
-              activeOpacity={0.84}
+              style={[
+                styles.modeOptionBtn,
+                eatingMode === 'home' && styles.modeOptionBtnActive,
+              ]}
+              onPress={() => handleSelectEatingMode('home')}
             >
-              <View style={styles.hubIconCircle}>
-                <Ionicons name="basket-outline" size={19} color={colors.primary} />
-              </View>
-              <View style={styles.hubTextWrap}>
-                <Text style={styles.hubTitle}>In Your Kitchen</Text>
-                <Text style={styles.hubSubtitle} numberOfLines={1}>
-                  {pantryItems.length > 0
-                    ? `${pantryItems.length} items ready →`
-                    : 'Add staples →'}
-                </Text>
-              </View>
+              <Text
+                style={[
+                  styles.modeOptionText,
+                  eatingMode === 'home' && styles.modeOptionTextActive,
+                ]}
+              >
+                At Home
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.hubCard}
-              onPress={() => {
-                if (isInsideTabs) {
-                  setActiveTab('discover');
-                } else {
-                  navigation.navigate('DiscoverYourNextMeal');
-                }
-              }}
-              activeOpacity={0.84}
+              style={[
+                styles.modeOptionBtn,
+                eatingMode === 'outside' && styles.modeOptionBtnActive,
+              ]}
+              onPress={() => handleSelectEatingMode('outside')}
             >
-              <View style={styles.hubIconCircle}>
-                <Ionicons name="compass-outline" size={19} color={colors.primary} />
-              </View>
-              <View style={styles.hubTextWrap}>
-                <Text style={styles.hubTitle}>Discover Feed</Text>
-                <Text style={styles.hubSubtitle} numberOfLines={1}>
-                  Healthy ideas →
-                </Text>
-              </View>
+              <Text
+                style={[
+                  styles.modeOptionText,
+                  eatingMode === 'outside' && styles.modeOptionTextActive,
+                ]}
+              >
+                Buying Out
+              </Text>
             </TouchableOpacity>
           </View>
-          {/* Clean single-mascot Home: no duplicate bottom character strip */}
-        </Animated.View>
-      </ScrollView>
 
-      {/* Minimal Luxury Dish Pop-Up Reveal Modal */}
+          <View style={styles.goalChipsWrap}>
+            {GOAL_CHIP_ORDER.map((gId) => {
+              const cfg = BODY_GOAL_CONFIG[gId];
+              const selected = kitchenPass.bodyGoal === gId;
+              return (
+                <TouchableOpacity
+                  key={gId}
+                  style={[styles.goalSelectChip, selected && styles.goalSelectChipActive]}
+                  onPress={() => handleSelectGoal(gId)}
+                >
+                  <Text
+                    style={[
+                      styles.goalSelectChipText,
+                      selected && styles.goalSelectChipTextActive,
+                    ]}
+                  >
+                    {cfg.shortLabel}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Today's Logged Plates (Real Editable Daily List) */}
+          {todayPlates.length > 0 ? (
+            <View style={styles.todayPlatesBlock}>
+              <Text style={styles.todayPlatesHeading}>
+                Today · {goalProgress.percent}%
+              </Text>
+              {todayPlates.slice(0, 4).map((plate) => (
+                <View key={plate.id} style={styles.todayPlateRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.todayPlateTitle} numberOfLines={1}>
+                      {plate.dishName}
+                    </Text>
+                    <Text style={styles.todayPlateMeta} numberOfLines={1}>
+                      +{plate.goalDelta}% · {plate.verdictTag}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.hadAgainBtn}
+                    onPress={() => {
+                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                      livingMamaService.logPlateCheck({
+                        dishName: plate.dishName,
+                        verdictTag: plate.verdictTag,
+                        goalDelta: plate.goalDelta,
+                        source: plate.source,
+                      });
+                      flashActionEcho(`+${plate.goalDelta}% · Logged again`);
+                    }}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityLabel={`Log ${plate.dishName} again`}
+                  >
+                    <Text style={styles.hadAgainBtnText}>Had again</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.todayPlateRemoveBtn}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      livingMamaService.removeLoggedPlate(plate.id);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel={`Remove ${plate.dishName}`}
+                  >
+                    <Ionicons name="close" size={14} color="rgba(248,245,239,0.7)" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* 3. RIGHT-SIDE ACTION RAIL (Mama · Scan · Pick · Save · Recipe · Sound) */}
+      <View
+        style={[
+          styles.rightGlassRail,
+          { bottom: Math.max(insets.bottom + 22, 30) },
+        ]}
+        pointerEvents="box-none"
+      >
+        <LivingMamaPresence
+          state={talkSheetVisible ? 'listening' : mamaState}
+          pose={mamaPose}
+          caption={!talkSheetVisible ? mamaCaption : null}
+          actionEcho={actionEcho}
+          onUndoAction={droppedUndoMeal ? handleUndoDrop : null}
+          size={52}
+          captionSide="left"
+          onPress={() => {
+            setGoalPickerOpen(false);
+            setPeriodMenuOpen(false);
+            setTalkSheetVisible(true);
+          }}
+        />
+
+        {/* Real AI Camera Scanner */}
+        <TouchableOpacity
+          style={styles.railActionBtn}
+          activeOpacity={0.84}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+            setGoalPickerOpen(false);
+            setPeriodMenuOpen(false);
+            setScannerVisible(true);
+          }}
+        >
+          <View style={[styles.railGlassCircle, styles.railScanAccent]}>
+            <Ionicons name="scan-outline" size={21} color="#FFFCF7" />
+          </View>
+          <Text style={styles.railLabel}>Scan</Text>
+        </TouchableOpacity>
+
+        {/* Decisive Pick For Me (Opens 3D Dice -> Winner Reveal Card) */}
+        <TouchableOpacity
+          style={styles.railActionBtn}
+          activeOpacity={0.84}
+          onPress={executePickForMe}
+        >
+          <View style={styles.railGlassCircle}>
+            <Ionicons name="dice-outline" size={21} color="#FFFFFF" />
+          </View>
+          <Text style={styles.railLabel}>Pick</Text>
+        </TouchableOpacity>
+
+        {/* Save */}
+        <TouchableOpacity
+          style={styles.railActionBtn}
+          activeOpacity={0.84}
+          onPress={handleToggleSaveActive}
+        >
+          <View style={styles.railGlassCircle}>
+            <Animated.View style={{ transform: [{ scale: saveHeartScale }] }}>
+              <Ionicons
+                name={isActiveSaved ? 'heart' : 'heart-outline'}
+                size={22}
+                color={isActiveSaved ? '#F87171' : '#FFFFFF'}
+              />
+            </Animated.View>
+          </View>
+          <Text style={styles.railLabel}>{isActiveSaved ? 'Saved' : 'Save'}</Text>
+        </TouchableOpacity>
+
+        {/* Recipe Sheet */}
+        <TouchableOpacity
+          style={styles.railActionBtn}
+          activeOpacity={0.84}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+            setRecipeSheetOpen(true);
+          }}
+        >
+          <View style={styles.railGlassCircle}>
+            <Ionicons name="book-outline" size={20} color="#FFFFFF" />
+          </View>
+          <Text style={styles.railLabel}>Recipe</Text>
+        </TouchableOpacity>
+
+        {/* Sound Mute / Unmute */}
+        <TouchableOpacity
+          style={styles.railActionBtn}
+          activeOpacity={0.84}
+          onPress={toggleStreamAudio}
+        >
+          <View style={[styles.railGlassCircle, styles.railGlassCircleSmall]}>
+            <Ionicons
+              name={isStreamMuted ? 'volume-mute' : 'volume-high'}
+              size={16}
+              color="#FFFFFF"
+            />
+          </View>
+        </TouchableOpacity>
+      </View>
+
+      {/* 4. KEYBOARD-SAFE LIVE MAMA CONVERSATION SHEET */}
+      <MamaTalkSheetModal
+        visible={talkSheetVisible}
+        activeMeal={activeMeal}
+        eatingMode={eatingMode}
+        onClose={() => setTalkSheetVisible(false)}
+        onExecuteActions={executeMamaActions}
+      />
+
+      {/* 5. REAL CAMERA VISION FOOD & FRIDGE SCANNER */}
+      <MamaVisionScanModal
+        visible={scannerVisible}
+        bodyGoal={kitchenPass.bodyGoal}
+        onClose={() => setScannerVisible(false)}
+        onLoggedPlate={handleLoggedScannedPlate}
+        onApplyScannedIngredients={handleApplyScannedIngredients}
+      />
+
+      {/* 6. DECISIVE "PICK FOR ME" 3D DICE REVEAL MODAL */}
       <RollRevealModal
-        visible={rollRevealVisible}
-        meal={pendingRolledMeal}
-        deckMeals={mealsDeck}
-        isRolling={isRolling}
+        visible={pickRevealVisible}
+        meal={pickedMeal}
+        deckMeals={streamMeals}
+        isRolling={isPickingMeal}
         kitchenPass={kitchenPass}
-        onClose={() => {
-          setRollRevealVisible(false);
-          setPendingRolledMeal(null);
-        }}
+        onClose={() => setPickRevealVisible(false)}
         onCookNow={() => {
-          setRollRevealVisible(false);
-          setPendingRolledMeal(null);
-          handleCookMeal();
+          setPickRevealVisible(false);
+          setRecipeSheetOpen(true);
         }}
-        onSpinAgain={() => handleRollAgain()}
+        onSpinAgain={executePickForMe}
       />
 
-      {/* Interactive Mama Kitchen Secret Pop-Up Modal */}
-      <MamaPopUpModal
-        visible={mamaModalVisible}
-        pose={mamaPose}
-        quote={mamaQuote}
-        activeMeal={rolledMeal}
-        onClose={() => setMamaModalVisible(false)}
-        onAskNewAdvice={handleTapMama}
-        onTriggerRoll={() => {
-          setRollRevealVisible(true);
-          handleRollAgain();
-        }}
-        onOpenRecipe={handleCookMeal}
+      {/* 7. SPRING-ANIMATED RECIPE SHEET */}
+      <RecipeHalfSheet
+        visible={recipeSheetOpen}
+        meal={activeMeal}
+        bodyGoal={kitchenPass.bodyGoal}
+        eatingMode={eatingMode}
+        isSaved={isActiveSaved}
+        mamaLine={mamaCaption || activeMeal?.mamaTip || ''}
+        mamaPose={mamaPose}
+        onClose={() => setRecipeSheetOpen(false)}
+        onToggleSave={handleToggleSaveActive}
+        onAskMama={() => setTalkSheetVisible(true)}
+        onHideDish={executeDropActiveDish}
+        onMarkEaten={handleMarkActiveMealEaten}
       />
 
-      {/* Country & Currency Modal */}
-      <CountryCurrencyModal
-        visible={countryModalVisible}
-        onClose={() => setCountryModalVisible(false)}
+      <MamaFamilyCelebrationModal
+        visible={Boolean(celebrationMeal)}
+        dishTitle={celebrationMeal?.title || ''}
+        homeCostFormatted={convertMealCost(
+          celebrationMeal?.estCost || 2.0,
+          kitchenPass.currencyCode,
+          kitchenPass.currencySymbol
+        )}
+        savedVsTakeoutFormatted={
+          preferencesStore.getTotalSavedFormatted() ||
+          convertMealCost(
+            (celebrationMeal?.estCost || 2.0) * 1.6,
+            kitchenPass.currencyCode,
+            kitchenPass.currencySymbol
+          )
+        }
+        mealsCookedCount={Math.max(1, kitchenPass.totalMealsCooked || 1)}
+        goalLabel={activeGoalCfg.shortLabel}
+        goalDelta={celebrationMeal?.goalDelta ?? 34}
+        goalPercentAfter={celebrationMeal?.goalPercentAfter}
+        onClaimReward={() => setCelebrationMeal(null)}
       />
 
-      {/* Kitchen Pass / Equipment Modal */}
       <KitchenPassModal
         visible={passModalVisible}
         onClose={() => setPassModalVisible(false)}
         initialTab={passModalInitialTab}
       />
 
-      {/* Mama Dish Pro Paywall Modal */}
       <MamaPaywallModal
-        visible={paywallModalVisible}
-        onClose={() => setPaywallModalVisible(false)}
+        visible={paywallVisible}
+        onClose={() => setPaywallVisible(false)}
         onSubscribed={() => {
-          setToastMessage('Welcome to Mama Dish Pro! Unlimited rolls unlocked.');
-          setPendingRolledMeal(null);
-          setRollRevealVisible(true);
-          executeRoll();
+          setToastMessage('Mama Dish Pro unlocked.');
         }}
       />
 
-      {/* Custom Warm Mama Sheet for 2-Roll Daily Limit (anti-spam: max 1 XP bonus roll/day at 100 XP) */}
-      {(() => {
-        const bonusCheck = preferencesStore.canRedeemXpBonusRoll();
-        const bonusAlreadyUsed = bonusCheck.reason === 'already_used';
-        return (
-          <MamaMomentModal
-            visible={!!rollLimitPrice}
-            eyebrow="PICKY TONIGHT?"
-            title={`${FREE_DAILY_ROLL_LIMIT} rolls used today`}
-            message={
-              bonusAlreadyUsed
-                ? `You've used today's free rolls & bonus roll. Unlock unlimited rolls with Mama Pro (${rollLimitPrice || '$1/mo'}).`
-                : `Unlock unlimited rolls with Mama Pro (${rollLimitPrice || '$1/mo'}), or use ${BONUS_ROLL_XP_COST} XP for 1 bonus roll today.`
-            }
-            mood="judging"
-            onClose={() => setRollLimitPrice(null)}
-            actions={[
-              {
-                label: `Unlock Mama Pro (${rollLimitPrice || '$1/mo'})`,
-                variant: 'primary',
-                icon: 'ribbon',
-                onPress: () => {
-                  setRollLimitPrice(null);
-                  setPaywallModalVisible(true);
-                },
-              },
-              ...(bonusAlreadyUsed
-                ? []
-                : [
-                    {
-                      label: `1 Bonus Roll (-${BONUS_ROLL_XP_COST} XP)`,
-                      variant: 'secondary' as const,
-                      icon: 'flame' as const,
-                      onPress: () => {
-                        setRollLimitPrice(null);
-                        if (preferencesStore.redeemXpBonusRoll()) {
-                          setToastMessage(`Bonus Roll unlocked (-${BONUS_ROLL_XP_COST} XP)!`);
-                          setPendingRolledMeal(null);
-                          setRollRevealVisible(true);
-                          executeRoll();
-                        } else {
-                          setToastMessage(
-                            `Need ${BONUS_ROLL_XP_COST} XP — cook 2 home meals or unlock Mama Pro.`
-                          );
-                        }
-                      },
-                    },
-                  ]),
-              {
-                label: 'Not Now',
-                variant: 'ghost',
-                onPress: () => setRollLimitPrice(null),
-              },
-            ]}
-          />
-        );
-      })()}
-
-      {/* Emotional "Budget Finished!" Mama Intervention Modal */}
-      <MamaMomentModal
-        visible={budgetFinishedModalVisible}
-        eyebrow="BUDGET AT ZERO"
-        title="Weekly budget hit zero"
-        message="Cook free meals from your kitchen, or top up this week's budget."
-        mood="hungry"
-        onClose={() => setBudgetFinishedModalVisible(false)}
-        actions={[
-          {
-            label: 'Cook from My Kitchen',
-            variant: 'primary',
-            icon: 'basket-outline',
-            onPress: () => {
-              setBudgetFinishedModalVisible(false);
-              if (isInsideTabs) {
-                setActiveTab('kitchen');
-              } else {
-                navigation.navigate('WhatsInYourKitchen');
-              }
-            },
-          },
-          {
-            label: 'Top Up Weekly Budget',
-            variant: 'secondary',
-            icon: 'wallet-outline',
-            onPress: () => {
-              setBudgetFinishedModalVisible(false);
-              setPassModalInitialTab('budget');
-              setPassModalVisible(true);
-            },
-          },
-          {
-            label: "I'm okay",
-            variant: 'ghost',
-            onPress: () => setBudgetFinishedModalVisible(false),
-          },
-        ]}
-      />
-
-      {/* Warm One-Time 7:47 PM Mama Nudges Permission Prompt (stars melted Hungry mascot!) */}
-      <MamaMomentModal
-        visible={notifPromptVisible}
-        eyebrow="7:47 PM RESCUE"
-        title="Stop staring at the fridge?"
-        message="Let Mama send 1 funny dinner nudge using what's already in your kitchen — zero spam."
-        mood="hungry"
-        onClose={() => {
-          setNotifPromptVisible(false);
-          preferencesStore.markNotificationsPrompted();
-        }}
-        actions={[
-          {
-            label: 'Turn On Mama Nudges',
-            variant: 'primary',
-            icon: 'notifications',
-            onPress: async () => {
-              setNotifPromptVisible(false);
-              const res = await notificationService.enableNotifications();
-              if (res === 'granted') {
-                setToastMessage('Mama Nudges ON! See you before dinner.');
-              }
-            },
-          },
-          {
-            label: 'Not Now',
-            variant: 'ghost',
-            onPress: () => {
-              setNotifPromptVisible(false);
-              preferencesStore.markNotificationsPrompted();
-            },
-          },
-        ]}
-      />
-
-      {/* 3-Character Mama Family Overfed Celebration triggered from Home Check-In */}
-      <MamaFamilyCelebrationModal
-        visible={!!celebratedCheckIn}
-        dishTitle={celebratedCheckIn?.title || ''}
-        homeCostFormatted={convertMealCost(
-          celebratedCheckIn?.estCost || 2.0,
-          kitchenPass.currencyCode,
-          kitchenPass.currencySymbol
-        )}
-        savedVsTakeoutFormatted={convertMealCost(
-          Math.max(1.8, Number(((celebratedCheckIn?.estCost || 2.0) * 1.6).toFixed(2))),
-          kitchenPass.currencyCode,
-          kitchenPass.currencySymbol
-        )}
-        mealsCookedCount={kitchenPass.likedDishes.length}
-        xpAwarded={celebratedCheckIn?.xpAwarded}
-        xpSkipReason={celebratedCheckIn?.xpSkipReason}
-        onClaimReward={() => {
-          setCelebratedCheckIn(null);
-          setToastMessage('Family fed & XP added! Mama is so proud.');
-        }}
-      />
-
-      {/* Preserved undo handlers for reference */}
-      {false && showUndoBanner && (
-        <View style={styles.floatingUndoBanner}>
-          <TouchableOpacity onPress={() => handleConfirmNeverShow(lastRolledMeal?.title || '')} />
-          <TouchableOpacity onPress={handleUndoRoll} />
-        </View>
-      )}
-
-      {/* Bottom Tab Navigation (rendered only when screen is standalone) */}
-      {!isInsideTabs && (
-        <BottomNavigation
-          activeTab={activeTab}
-          onTabChange={(tab: NavTab) => {
-            setActiveTab(tab);
-            if (tab === 'kitchen') navigation.navigate('WhatsInYourKitchen');
-            if (tab === 'discover') navigation.navigate('DiscoverYourNextMeal');
-            if (tab === 'collection') navigation.navigate('YourCollection');
-          }}
-        />
-      )}
-
-      {/* Tactile Toast Notification */}
       <TactileToast
+        visible={Boolean(toastMessage)}
         message={toastMessage || ''}
-        visible={!!toastMessage}
         onDismiss={() => setToastMessage(null)}
       />
-    </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
+  rootBlack: {
     flex: 1,
-    backgroundColor: colors.snow100,
+    backgroundColor: '#111310',
   },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(36, 40, 32, 0.05)',
+  slidePage: {
+    position: 'relative',
+    overflow: 'hidden',
+    backgroundColor: '#111310',
   },
-  brandGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  brandTitle: {
-    fontFamily: typography.fontFamily.serif,
-    fontSize: 24,
-    fontWeight: '800',
-    color: colors.primary,
-    letterSpacing: -0.4,
-  },
-  periodPillText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.text.secondary,
-  },
-  iconCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  headerChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(46, 61, 43, 0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  headerChipText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  headerChipMuted: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(46, 61, 43, 0.08)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-  },
-  headerProfileLabel: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: colors.text.primary,
-  },
-  headerChipTextMuted: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text.secondary,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'flex-start',
-    paddingBottom: 100,
-  },
-  container: {
-    width: '100%',
-    paddingHorizontal: 10,
-    paddingTop: 2,
-    paddingBottom: 8,
-    gap: 12,
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-  },
-  mamaVoicePill: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.snow200,
-    borderRadius: 18,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    gap: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(36, 40, 32, 0.06)',
-    marginBottom: 4,
-  },
-  floatingMamaOrb: {
+  fullBleedMedia: {
     position: 'absolute',
-    right: 16,
-    bottom: 92,
-    flexDirection: 'row',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+  darkVelvetLoader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#1D221A',
+  },
+  topGradientWrap: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 120,
+  },
+  bottomGradientWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 220,
+  },
+  videoTapZone: {
+    position: 'absolute',
+    top: 96,
+    left: 0,
+    right: 84,
+    bottom: 145,
+  },
+  switchVeilOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 18, 14, 0.82)',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 28,
-    paddingVertical: 6,
-    paddingLeft: 6,
-    paddingRight: 12,
-    gap: 6,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
+    justifyContent: 'center',
+    gap: 12,
+    zIndex: 44,
+  },
+  switchVeilText: {
+    color: '#F8F5EF',
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.1,
+  },
+  centerHeartBurst: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '42%',
+    zIndex: 28,
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 14,
-    elevation: 10,
-    zIndex: 20,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
   },
-  floatingMamaBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+  todayPlatesBlock: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
+    paddingTop: 10,
+    gap: 7,
   },
-  floatingMamaBadgeText: {
-    fontSize: 10,
+  todayPlatesHeading: {
+    fontSize: 11,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#D9E5C3',
+    textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
-  mamaVoiceText: {
-    flex: 1,
-    fontSize: 14.5,
-    lineHeight: 20,
-    color: colors.text.primary,
-    fontStyle: 'italic',
+  todayPlateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  todayPlateTitle: {
+    color: '#FFFCF7',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  todayPlateMeta: {
+    color: 'rgba(248, 245, 239, 0.65)',
+    fontSize: 11,
     fontWeight: '500',
   },
-  mamaHeroCard: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.snow200,
-    borderRadius: 20,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    gap: 14,
+  hadAgainBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 11,
+    backgroundColor: 'rgba(217, 229, 195, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(36, 40, 32, 0.06)',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
+    borderColor: 'rgba(217, 229, 195, 0.3)',
   },
-  mamaAvatarWrapper: {
-    position: 'relative',
+  hadAgainBtnText: {
+    color: '#D9E5C3',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  todayPlateRemoveBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  mamaAuraGlow: {
+  centerPlayBadge: {
     position: 'absolute',
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: 'rgba(205, 162, 88, 0.16)',
-  },
-  mamaSpeechBubble: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 4,
-  },
-  mamaSpeechHeader: {
-    flexDirection: 'row',
+    alignSelf: 'center',
+    top: '44%',
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: 'rgba(16, 19, 15, 0.56)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    zIndex: 25,
   },
-  mamaNameTag: {
+  centerSoundFeedback: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '45%',
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: 'rgba(16, 19, 15, 0.62)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 40,
+  },
+  speedBoostPill: {
+    position: 'absolute',
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    backgroundColor: 'rgba(248, 245, 239, 0.92)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    zIndex: 42,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
   },
-  onlineStatusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
-  },
-  mamaNameText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: colors.primary,
-    letterSpacing: 0.8,
-  },
-  mamaTapHint: {
-    fontSize: 11,
-    color: colors.text.muted,
-  },
-  mamaQuoteText: {
-    fontSize: 15,
-    lineHeight: 21,
-    color: colors.text.primary,
-    fontStyle: 'italic',
-    fontWeight: '500',
-  },
-  rollActionGroup: {
-    width: '100%',
-    alignItems: 'center',
-    paddingHorizontal: 22,
-    marginTop: 6,
-    marginBottom: 16,
-    gap: 8,
-  },
-  bigRollButton: {
-    width: '100%',
-    backgroundColor: colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 20,
-    gap: 10,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  bigRollButtonDisabled: {
-    opacity: 0.72,
-  },
-  diceIconWrapper: {
-    width: 28,
-    height: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  bigRollButtonText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.snow100,
-    letterSpacing: -0.2,
-  },
-  secondaryCookLink: {
-    paddingVertical: 4,
-  },
-  secondaryCookLinkText: {
+  speedBoostText: {
+    color: '#181B15',
     fontSize: 12,
-    fontWeight: '600',
-    color: colors.text.secondary,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
-  diceHeroStage: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    gap: 10,
-  },
-  diceHintText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.text.secondary,
-    letterSpacing: 0.4,
-    marginTop: -2,
-  },
-  hubContainer: {
-    width: '100%',
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-  },
-  pridePill: {
-    width: '100%',
+  topGlassBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(102, 112, 74, 0.09)',
-    borderWidth: 1,
-    borderColor: 'rgba(102, 112, 74, 0.2)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    marginTop: 2,
+    zIndex: 30,
   },
-  pridePillLeft: {
+  topLeftCluster: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    flex: 1,
-    marginRight: 8,
+    flexShrink: 1,
   },
-  pridePillText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.text.primary,
-  },
-  hubCard: {
-    flex: 1,
+  topRightCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(36, 40, 32, 0.07)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 1,
+    gap: 8,
   },
-  hubIconCircle: {
+  glassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 13,
+    borderRadius: 18,
+    backgroundColor: 'rgba(18, 21, 17, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  glassPillActive: {
+    borderColor: 'rgba(255, 252, 247, 0.45)',
+    backgroundColor: 'rgba(28, 33, 25, 0.85)',
+  },
+  goalMeterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(18, 21, 17, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    maxWidth: 184,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  goalMeterFillBg: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(88, 103, 58, 0.72)',
+  },
+  glassPillTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: -0.1,
+  },
+  glassPillSubText: {
+    color: '#F8F5EF',
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  glassIconCircle: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(217, 85, 36, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hubTextWrap: {
-    flex: 1,
-    gap: 3,
-  },
-  hubTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.text.primary,
-  },
-  hubSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.text.secondary,
-  },
-  dishSection: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    marginTop: 8,
-  },
-  dishTitleBlock: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-  },
-  dishTitle: {
-    fontFamily: typography.fontFamily.serif,
-    fontSize: 28,
-    fontWeight: '700',
-    color: colors.text.primary,
-    letterSpacing: -0.4,
-    textAlign: 'center',
-    lineHeight: 34,
-  },
-  dishHint: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.text.secondary,
-    textAlign: 'center',
-  },
-  buttonWrapper: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  makeButton: {
-    width: '100%',
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.primary,
-    borderRadius: 16,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  makeButtonText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.snow100,
-  },
-  // Visible Learning Observation Badge
-  mamaObservationBadge: {
-    width: '100%',
-    backgroundColor: 'rgba(46, 61, 43, 0.05)',
+    backgroundColor: 'rgba(18, 21, 17, 0.58)',
     borderWidth: 1,
-    borderColor: 'rgba(46, 61, 43, 0.12)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 4,
-    marginTop: -4,
-  },
-  mamaObservationTagRow: {
-    flexDirection: 'row',
+    borderColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
   },
-  mamaObservationTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primary,
-    letterSpacing: 0.2,
-  },
-  mamaObservationTag: {
-    backgroundColor: 'rgba(46, 61, 43, 0.08)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginLeft: 'auto',
-  },
-  mamaObservationTagText: {
-    fontSize: 9,
-    fontWeight: '700',
-    color: colors.primary,
-    textTransform: 'uppercase',
-  },
-  mamaObservationDetail: {
-    fontSize: 12,
-    color: colors.text.secondary,
-    lineHeight: 16,
-  },
-  // Backup roll button (for quiet / walking situations)
-  rollBackupButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(46, 61, 43, 0.08)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 18,
-    marginTop: 2,
-  },
-  rollBackupButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-  // Floating Undo Banner
-  floatingUndoBanner: {
-    position: 'absolute',
-    bottom: 82,
-    left: 16,
-    right: 16,
-    backgroundColor: colors.snow100,
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(46, 61, 43, 0.14)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 6,
-    zIndex: 999,
-  },
-  undoTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  undoEyebrow: {
-    fontSize: 9,
+  profileInitial: {
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '800',
-    color: colors.text.muted,
-    letterSpacing: 0.6,
   },
-  undoMealTitle: {
+  periodDropdown: {
+    position: 'absolute',
+    left: 14,
+    width: 178,
+    backgroundColor: 'rgba(18, 21, 17, 0.95)',
+    borderRadius: 20,
+    padding: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    gap: 3,
+    zIndex: 46,
+  },
+  periodOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  periodOptionRowActive: {
+    backgroundColor: '#F8F5EF',
+  },
+  periodOptionText: {
+    flex: 1,
+    color: '#F8F5EF',
     fontSize: 13,
     fontWeight: '700',
-    color: colors.text.primary,
   },
-  undoActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  periodOptionTextActive: {
+    color: '#181B15',
   },
-  undoButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  undoButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.snow100,
-  },
-  neverShowButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  neverShowButtonText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.text.secondary,
-  },
-  undoDismissButton: {
-    padding: 3,
-  },
-  checkInCard: {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 4,
-    backgroundColor: 'rgba(255, 252, 247, 0.96)',
-    borderRadius: 18,
+  goalPopover: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(18, 21, 17, 0.95)',
+    borderRadius: 22,
     padding: 13,
     borderWidth: 1,
-    borderColor: 'rgba(102, 112, 74, 0.2)',
-    gap: 10,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    gap: 11,
+    zIndex: 45,
   },
-  checkInTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  checkInCloseBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: 'rgba(36, 40, 32, 0.06)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkInTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  checkInEyebrow: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.9,
-    color: colors.primary,
-  },
-  checkInPrompt: {
-    fontSize: 14,
-    lineHeight: 19,
-    color: colors.text.primary,
-    fontWeight: '500',
-  },
-  checkInDish: {
-    fontWeight: '800',
-    color: colors.primary,
-  },
-  checkInActions: {
+  modeSwitchRow: {
     flexDirection: 'row',
     gap: 8,
   },
-  checkInBtnPrimary: {
+  modeOptionBtn: {
     flex: 1,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeOptionBtnActive: {
+    backgroundColor: '#F8F5EF',
+  },
+  modeOptionText: {
+    color: 'rgba(248, 245, 239, 0.85)',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modeOptionTextActive: {
+    color: '#181B15',
+  },
+  goalChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  goalSelectChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  goalSelectChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  goalSelectChipText: {
+    color: 'rgba(248, 245, 239, 0.84)',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  goalSelectChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  rightGlassRail: {
+    position: 'absolute',
+    right: 12,
+    alignItems: 'flex-end',
+    gap: 12,
+    zIndex: 35,
+  },
+  railActionBtn: {
+    alignItems: 'center',
+    gap: 2,
+    width: 60,
+  },
+  railGlassCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(18, 21, 17, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  railScanAccent: {
+    backgroundColor: 'rgba(88, 103, 58, 0.88)',
+    borderColor: 'rgba(255, 252, 247, 0.34)',
+  },
+  railGlassCircleSmall: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
+  railLabel: {
+    color: '#FFFCF7',
+    fontSize: 10.5,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0, 0, 0, 0.7)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  bottomStoryWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 84,
+    gap: 6,
+    zIndex: 20,
+  },
+  dishGlassCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.primary,
-    paddingVertical: 11,
-    borderRadius: 12,
+    gap: 10,
+    backgroundColor: 'rgba(18, 21, 17, 0.78)',
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
   },
-  checkInBtnPrimaryText: {
-    fontSize: 14,
+  dishCapsuleTitle: {
+    fontSize: 19,
     fontWeight: '800',
     color: '#FFFFFF',
+    lineHeight: 24,
+    letterSpacing: -0.3,
   },
-  checkInBtnSecondary: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: 'rgba(36, 40, 32, 0.06)',
+  dishCapsuleMeta: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: 'rgba(248, 245, 239, 0.78)',
+  },
+  dishCapsuleChevron: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkInBtnSecondaryText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.text.secondary,
+  creatorRowBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 6,
+  },
+  creatorHandleText: {
+    color: 'rgba(248, 245, 239, 0.72)',
+    fontSize: 11.5,
+    fontWeight: '600',
   },
 });
 
