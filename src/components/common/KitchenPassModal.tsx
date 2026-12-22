@@ -588,6 +588,26 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                     <TouchableOpacity
                       style={styles.listRow}
                       onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        livingMamaService.setFeedTourCompleted(false);
+                        onClose();
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <View style={styles.listRowLeft}>
+                        <View style={styles.listIconCircle}>
+                          <Ionicons name="hand-left-outline" size={17} color={colors.primary} />
+                        </View>
+                        <Text style={styles.listRowLabel}>Replay Feed Tour</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color={colors.text.muted} />
+                    </TouchableOpacity>
+
+                    <View style={styles.listDivider} />
+
+                    <TouchableOpacity
+                      style={styles.listRow}
+                      onPress={() => {
                         onClose();
                         navigation.navigate('MamaKitchenSplash', { previewOnboarding: true });
                       }}

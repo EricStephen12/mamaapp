@@ -1,0 +1,17 @@
+{
+  "name": "Mama Dish",
+  "short_name": "Mama",
+  "description": "Scroll food videos tuned to your goal, get recipes, and track your streak.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8F5EF",
+  "theme_color": "#58673A",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

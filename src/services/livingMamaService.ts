@@ -132,6 +132,7 @@ interface PersistedMamaBrain {
   seenDishes: string[];
   preferredMuted: boolean;
   eatingMode: EatingMode;
+  hasCompletedFeedTour: boolean;
   dailyUsage: DailyUsageCounters;
 }
 
@@ -146,6 +147,7 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   seenDishes: [],
   preferredMuted: true,
   eatingMode: 'home',
+  hasCompletedFeedTour: false,
   dailyUsage: { dateKey: '', scansUsed: 0, chatsUsed: 0 },
 };
 
@@ -701,6 +703,16 @@ export const livingMamaService = {
     if (brainState.preferredMuted === muted) return;
     brainState = { ...brainState, preferredMuted: muted };
     writeStorage(getBrainStorageKey(), JSON.stringify(brainState)).catch(() => {});
+  },
+
+  hasCompletedFeedTour(): boolean {
+    return Boolean(brainState.hasCompletedFeedTour);
+  },
+
+  setFeedTourCompleted(completed: boolean): void {
+    if (brainState.hasCompletedFeedTour === completed) return;
+    brainState = { ...brainState, hasCompletedFeedTour: completed };
+    notifyBrainListeners();
   },
 
   recordSeenDish(dishTitle: string): void {

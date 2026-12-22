@@ -4,12 +4,384 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mama Dish — Dinner decided in ten seconds</title>
-  <meta name="description" content="One real meal from what's already in your kitchen and budget. Everyday cooking for Android and iOS." />
+  <meta name="description" content="One real meal from what's already in your kitchen and budget. Scroll food videos tuned to your goal, scan your plate, and track your streak." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
+  <style>
+    /* New Mama Dish App Mockups (Tilted Feed, Food Calendar & Plate Scan) */
+    .new-feed-screen {
+      position: relative;
+      background: #121510 !important;
+      overflow: hidden;
+      padding: 0 !important;
+    }
+    .new-feed-glow {
+      position: absolute;
+      inset: -16px;
+      background: url('./assets/photos/dish-salmon-greens.jpg') center/cover no-repeat;
+      filter: blur(22px) brightness(0.55);
+      opacity: 0.72;
+      pointer-events: none;
+    }
+    .new-feed-topbar {
+      position: absolute;
+      top: 28px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      z-index: 6;
+    }
+    .new-glass-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 99px;
+      background: rgba(18, 21, 17, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #FFFCF7;
+      font-size: 9.5px;
+      font-weight: 700;
+      position: relative;
+      overflow: hidden;
+    }
+    .new-goal-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 68%;
+      background: rgba(88, 103, 58, 0.72);
+      z-index: 0;
+    }
+    .new-glass-pill span {
+      position: relative;
+      z-index: 1;
+    }
+    .new-glass-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 12px;
+      background: rgba(18, 21, 17, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #FFFCF7;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .new-tilted-back {
+      position: absolute;
+      top: 62px;
+      bottom: 18px;
+      left: 14px;
+      right: 14px;
+      border-radius: 22px;
+      background: #1B2017;
+      border: 1px solid rgba(217, 229, 195, 0.16);
+      transform: rotate(2.1deg) scale(0.97);
+      z-index: 2;
+    }
+    .new-tilted-card {
+      position: absolute;
+      top: 58px;
+      bottom: 20px;
+      left: 11px;
+      right: 11px;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 252, 247, 0.2);
+      transform: rotate(-2deg);
+      box-shadow: 0 14px 26px rgba(0, 0, 0, 0.45);
+      z-index: 3;
+      background: #191D16;
+    }
+    .new-tilted-card video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .new-tilted-fade {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(8,10,7,0.34) 0%, rgba(8,10,7,0) 35%, rgba(8,10,7,0.72) 100%);
+      pointer-events: none;
+    }
+    .new-feed-rail {
+      position: absolute;
+      right: 9px;
+      bottom: 34px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      z-index: 6;
+    }
+    .new-rail-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      color: #FFFCF7;
+      font-size: 7.5px;
+      font-weight: 700;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+    }
+    .new-rail-circle {
+      width: 30px;
+      height: 30px;
+      border-radius: 15px;
+      background: rgba(18, 21, 17, 0.66);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFCF7;
+    }
+    .new-rail-circle.is-mama {
+      background: #58673A;
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      width: 34px;
+      height: 34px;
+      border-radius: 17px;
+    }
+    .new-rail-circle.is-scan {
+      background: rgba(88, 103, 58, 0.9);
+      border-color: rgba(255, 252, 247, 0.4);
+    }
+    .new-food-capsule-wrap {
+      position: absolute;
+      left: 11px;
+      right: 52px;
+      bottom: 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 6;
+    }
+    .new-food-capsule {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: rgba(18, 21, 17, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 14px;
+      padding: 8px 10px;
+      color: #FFFFFF;
+    }
+    .new-food-capsule h2 {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.2;
+      font-weight: 800;
+      color: #FFFFFF;
+    }
+    .new-food-capsule p {
+      margin: 2px 0 0;
+      font-size: 8.5px;
+      color: rgba(248, 245, 239, 0.8);
+      font-weight: 600;
+    }
+    .new-creator-chip {
+      align-self: flex-start;
+      background: rgba(18, 21, 17, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 99px;
+      padding: 2px 7px;
+      color: rgba(248, 245, 239, 0.8);
+      font-size: 8px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    /* Left Phone: Food Calendar & Streak */
+    .cal-mock-wrap {
+      padding: 34px 12px 14px;
+      background: #F8F5EF;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .cal-mock-title {
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 700;
+      color: #242820;
+      margin: 0;
+    }
+    .cal-mock-sub {
+      font-size: 9.5px;
+      color: #6B7062;
+      margin: 0;
+    }
+    .cal-mock-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .cal-mock-stat {
+      background: #FFFFFF;
+      border: 1px solid rgba(36, 40, 32, 0.08);
+      border-radius: 12px;
+      padding: 7px 9px;
+    }
+    .cal-mock-stat strong {
+      display: block;
+      font-size: 12px;
+      color: #242820;
+    }
+    .cal-mock-stat span {
+      font-size: 8.5px;
+      color: #6B7062;
+    }
+    .cal-mock-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+      background: #FFFFFF;
+      border: 1px solid rgba(36, 40, 32, 0.08);
+      border-radius: 14px;
+      padding: 9px 7px;
+      text-align: center;
+      font-size: 9px;
+      font-weight: 700;
+      color: #4A4F44;
+    }
+    .cal-day {
+      width: 22px;
+      height: 22px;
+      margin: 0 auto;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cal-day.on {
+      background: #58673A;
+      color: #FFFFFF;
+    }
+    .cal-day.part {
+      background: rgba(88, 103, 58, 0.16);
+      border: 1px solid #58673A;
+      color: #242820;
+    }
+    .cal-day.sel {
+      border: 2px solid #C2591A;
+    }
+    .cal-plate-card {
+      background: #FFFFFF;
+      border: 1px solid rgba(36, 40, 32, 0.08);
+      border-radius: 12px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 9.5px;
+    }
+    .cal-plate-card strong {
+      display: block;
+      color: #242820;
+      font-size: 10px;
+    }
+    .cal-plate-card small {
+      color: #6B7062;
+      font-size: 8.5px;
+    }
+    .cal-relog {
+      font-size: 8px;
+      font-weight: 700;
+      color: #58673A;
+      background: rgba(88, 103, 58, 0.12);
+      padding: 3px 6px;
+      border-radius: 99px;
+    }
+    /* Right Phone: Scan Plate Verdict */
+    .scan-mock-wrap {
+      position: relative;
+      height: 100%;
+      background: #121510;
+      overflow: hidden;
+    }
+    .scan-mock-wrap video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .scan-frame-box {
+      position: absolute;
+      top: 72px;
+      left: 26px;
+      right: 26px;
+      height: 185px;
+      border: 2px solid rgba(217, 229, 195, 0.8);
+      border-radius: 20px;
+      box-shadow: 0 0 0 999px rgba(12, 15, 11, 0.34);
+    }
+    .scan-laser {
+      position: absolute;
+      top: 52%;
+      left: 8px;
+      right: 8px;
+      height: 2px;
+      background: #D9E5C3;
+      box-shadow: 0 0 12px #D9E5C3;
+    }
+    .scan-result-sheet {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 14px;
+      background: #F8F5EF;
+      border-radius: 18px;
+      padding: 11px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+    }
+    .scan-tag {
+      display: inline-block;
+      background: rgba(88, 103, 58, 0.14);
+      color: #58673A;
+      font-size: 8.5px;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 99px;
+      margin-bottom: 4px;
+    }
+    .scan-result-sheet h3 {
+      margin: 0 0 2px;
+      font-size: 13px;
+      font-weight: 800;
+      color: #242820;
+    }
+    .scan-result-sheet p {
+      margin: 0 0 8px;
+      font-size: 9px;
+      line-height: 1.35;
+      color: #5B6054;
+    }
+    .scan-log-btn {
+      width: 100%;
+      background: #58673A;
+      color: #FFFFFF;
+      border-radius: 99px;
+      text-align: center;
+      padding: 7px;
+      font-size: 10px;
+      font-weight: 800;
+    }
+  </style>
 </head>
 <body>
   <!-- Sticky Frosted Top Bar -->
@@ -32,7 +404,7 @@
         <a href="#features" class="nav-hide-mobile">Features</a>
         <a href="#faq" class="nav-hide-mobile">FAQ</a>
         <a href="./privacy.html">Privacy</a>
-        <a href="#download" class="nav-cta-pill">Get Mama</a>
+        <a href="./app.html" class="nav-cta-pill">Try Mama on Web</a>
       </nav>
     </div>
   </header>
@@ -61,6 +433,12 @@
           </p>
 
           <div class="store-badges" style="justify-content: center;">
+            <a href="./app.html" class="store-badge" style="background:#58673A; border-color:#58673A;">
+              <span class="store-badge-text">
+                <span class="store-badge-small">OPEN INSTANTLY</span>
+                <span class="store-badge-big">Try on Web &rarr;</span>
+              </span>
+            </a>
             <a href="https://play.google.com/store/apps/details?id=com.mamakitchen.app" class="store-badge">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M3.6 2.4c-.3.3-.5.8-.5 1.4v16.4c0 .6.2 1.1.5 1.4l.1.1 9.2-9.2v-.2L3.7 2.3l-.1.1zm12.3 12.4l-3.1-3.1v-.2l3.1-3.1.1.1 3.6 2.1c1 .6 1 1.5 0 2.1l-3.6 2.1-.1 0zm-.2.5L12.7 12.3 3.5 21.5c.3.4.9.4 1.6 0l10.6-6.2zm0-6.6L5.1 2.5c-.7-.4-1.3-.4-1.6 0l9.2 9.2 3-3z"/>
@@ -85,194 +463,80 @@
         <!-- 3-PHONE SHOWCASE OF ACTUAL MAMA SCREENS -->
         <div class="app-showcase-stage" id="the-app">
 
-          <!-- LEFT PHONE: WhatsInYourKitchen -->
-          <div class="app-phone-shell app-phone-side-left" aria-label="Mama Dish Screen">
+          <!-- LEFT PHONE: Food Calendar & Streak -->
+          <div class="app-phone-shell app-phone-side-left" aria-label="Mama Food Calendar Screen">
             <div class="phone-notch"></div>
-            <div class="app-phone-screen">
-              <div class="mama-app-topbar">
-                <div class="mama-app-brand-left">
-                  <div class="mama-app-monogram">M</div>
-                  <span class="mama-app-serif-title">Kitchen</span>
+            <div class="app-phone-screen" style="padding:0;">
+              <div class="cal-mock-wrap">
+                <div>
+                  <h3 class="cal-mock-title">Your Food Calendar</h3>
+                  <p class="cal-mock-sub">Tracking Clear Skin</p>
                 </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <span class="mama-header-chip" id="phone-kitchen-count">5 in kitchen</span>
-                  <span class="mama-profile-circle">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                  </span>
-                </div>
-              </div>
 
-              <div class="kitchen-studio-card">
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <span style="font-size:11px; font-weight:700; color:#5B6054;">Tap what you have at home</span>
-                  <span style="font-size:10px; font-weight:700; color:#5B6054; background:#F6F3EC; padding:3px 8px; border-radius:99px;">Clear all</span>
-                </div>
-                <div class="kitchen-search-bar">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                  Add anything in your house...
-                </div>
-                <div class="kitchen-cats-row">
-                  <span class="kitchen-cat-pill active">All</span>
-                  <span class="kitchen-cat-pill">Produce</span>
-                  <span class="kitchen-cat-pill">Proteins</span>
-                  <span class="kitchen-cat-pill">Carbs</span>
-                </div>
-                <div class="kitchen-chips-grid" id="phone-pantry-chips">
-                  <button type="button" class="kitchen-chip selected">&#10003; Eggs</button>
-                  <button type="button" class="kitchen-chip selected">&#10003; Plantains</button>
-                  <button type="button" class="kitchen-chip selected">&#10003; Tomatoes</button>
-                  <button type="button" class="kitchen-chip selected">&#10003; Onions</button>
-                  <button type="button" class="kitchen-chip selected">&#10003; Rice</button>
-                  <button type="button" class="kitchen-chip">+ Chicken</button>
-                  <button type="button" class="kitchen-chip">+ Garlic</button>
-                  <button type="button" class="kitchen-chip">+ Pasta</button>
-                  <button type="button" class="kitchen-chip">+ Spinach</button>
-                  <button type="button" class="kitchen-chip">+ Yam</button>
-                  <button type="button" class="kitchen-chip">+ Sardines</button>
-                  <button type="button" class="kitchen-chip">+ Curry</button>
-                </div>
-              </div>
-
-              <div class="mama-floating-nav">
-                <div class="mama-tab-item"><span>Home</span></div>
-                <div class="mama-tab-item active">
-                  <div class="mama-tab-bubble">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+                <div class="cal-mock-stats">
+                  <div class="cal-mock-stat">
+                    <strong>6 days</strong>
+                    <span>Streak</span>
                   </div>
-                  <div class="mama-tab-dot"></div>
-                  <span>Kitchen</span>
+                  <div class="cal-mock-stat">
+                    <strong>14 days</strong>
+                    <span>On plan</span>
+                  </div>
                 </div>
-                <div class="mama-tab-item"><span>Discover</span></div>
-                <div class="mama-tab-item"><span>Saved</span></div>
+
+                <div class="cal-mock-grid">
+                  <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+                  <div class="cal-day">1</div><div class="cal-day on">2</div><div class="cal-day on">3</div><div class="cal-day part">4</div><div class="cal-day on">5</div><div class="cal-day on">6</div><div class="cal-day">7</div>
+                  <div class="cal-day on">8</div><div class="cal-day on">9</div><div class="cal-day on">10</div><div class="cal-day part">11</div><div class="cal-day on">12</div><div class="cal-day on">13</div><div class="cal-day">14</div>
+                  <div class="cal-day on">15</div><div class="cal-day on">16</div><div class="cal-day on">17</div><div class="cal-day part">18</div><div class="cal-day on">19</div><div class="cal-day on">20</div><div class="cal-day on sel">21</div>
+                </div>
+
+                <div class="cal-plate-card">
+                  <div>
+                    <strong>Salmon &amp; Avocado Bowl</strong>
+                    <small>+34% &middot; Clear Skin</small>
+                  </div>
+                  <span class="cal-relog">Had again</span>
+                </div>
+
+                <div class="cal-plate-card">
+                  <div>
+                    <strong>Catfish Pepper Soup</strong>
+                    <small>+34% &middot; Low-Oil</small>
+                  </div>
+                  <span class="cal-relog">Had again</span>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- CENTER HERO PHONE: YourDailyEdit + MealCardDeck WITH SAMPLE VIDEO & CREATOR CREDIT -->
-          <div class="app-phone-shell app-phone-center" aria-label="Mama Daily Edit Home Screen">
+          <!-- CENTER HERO PHONE: New Tilted Full-Screen Food Video Feed -->
+          <div class="app-phone-shell app-phone-center" aria-label="Mama Tilted Food Video Feed">
             <div class="phone-notch"></div>
-            <div class="app-phone-screen">
-              <div class="mama-app-topbar">
-                <div class="mama-app-brand-left">
-                  <div class="mama-app-monogram">M</div>
-                  <span class="mama-app-serif-title">Mama</span>
-                  <span class="mama-period-tag" id="phone-period-btn" style="cursor: pointer;"><span class="simmer-dot" id="phone-simmer-dot"></span><span id="phone-period-label">Breakfast</span> &#9662;</span>
-                </div>
-                <span class="mama-header-chip">Profile</span>
-              </div>
+            <div class="app-phone-screen new-feed-screen">
+              <div class="new-feed-glow"></div>
 
-              <div class="mama-deck-card">
-                <div class="mama-carousel-track">
-                  <div class="mama-side-poster left">
-                    <img src="./assets/photos/dish-garlic-pasta.jpg" alt="" />
-                  </div>
-                  <div class="mama-center-poster">
-                    <video
-                      id="hero-deck-video"
-                      src="./assets/videos/plantain-eggs.mp4"
-                      poster="./assets/photos/hero-plantain-eggs.jpg"
-                      autoplay
-                      muted
-                      loop
-                      playsinline
-                      preload="metadata"
-                    ></video>
-                    <span class="poster-time-pill" id="hero-deck-time-badge">10 MIN</span>
-                    <a
-                      id="hero-deck-credit"
-                      class="phone-credit-tag"
-                      href="https://www.tiktok.com/@aramideskitchen"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Video credit on TikTok"
-                    >Video: @aramideskitchen</a>
-                  </div>
-                  <div class="mama-side-poster right">
-                    <img src="./assets/photos/hero-jollof-chicken.jpg" alt="" />
-                  </div>
-                </div>
-
-                <h2 class="deck-dish-title" id="hero-deck-title">Dodo &amp; Peppered Eggs</h2>
-
-                <div class="deck-meta-row">
-                  <span class="deck-meta-pill" id="hero-deck-min">&#9654; 10 MIN</span>
-                  <span class="deck-meta-pill" id="hero-deck-cost">&#8358;2,500 est.</span>
-                  <span class="deck-meta-pill" id="hero-deck-gear">1 PAN</span>
-                </div>
-
-                <div class="deck-pantry-note" id="hero-deck-note">
-                  Uses plantain &amp; eggs from your kitchen
-                </div>
-
-                <button type="button" class="mama-roll-btn" id="hero-roll-btn" style="width: calc(100% - 28px); border: none; cursor: pointer; font-family: inherit;">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>
-                  Roll Dice
-                </button>
-              </div>
-
-              <div class="mama-hub-bridge">
-                <div class="mama-hub-card">
-                  <div class="mama-hub-icon">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/></svg>
-                  </div>
-                  <div>
-                    <div class="mama-hub-title">In Your Kitchen</div>
-                    <div class="mama-hub-sub">5 items ready &rarr;</div>
-                  </div>
-                </div>
-                <div class="mama-hub-card">
-                  <div class="mama-hub-icon">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-                  </div>
-                  <div>
-                    <div class="mama-hub-title">Discover Feed</div>
-                    <div class="mama-hub-sub">Healthy ideas &rarr;</div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="mama-floating-nav">
-                <div class="mama-tab-item active">
-                  <div class="mama-tab-bubble">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>
-                  </div>
-                  <div class="mama-tab-dot"></div>
-                  <span>Home</span>
-                </div>
-                <div class="mama-tab-item"><span>Kitchen</span></div>
-                <div class="mama-tab-item"><span>Discover</span></div>
-                <div class="mama-tab-item"><span>Saved</span></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- RIGHT PHONE: DiscoverYourNextMeal WITH LIVE SAMPLE REEL & CREATOR CREDIT -->
-          <div class="app-phone-shell app-phone-side-right" aria-label="Mama Discover Video Feed Screen">
-            <div class="phone-notch"></div>
-            <div class="app-phone-screen">
-              <div class="mama-app-topbar">
-                <div class="mama-app-brand-left">
-                  <div class="mama-app-monogram">M</div>
-                  <span class="mama-app-serif-title">Discover</span>
-                </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <span class="mama-header-chip">5 items</span>
-                  <span class="mama-profile-circle">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <div class="new-feed-topbar">
+                <div style="display:flex; gap:4px; align-items:center;">
+                  <span class="new-glass-pill" id="phone-period-btn" style="cursor:pointer;">
+                    <span id="phone-period-label">Breakfast</span> &#9662;
+                  </span>
+                  <span class="new-glass-pill">
+                    <span class="new-goal-fill"></span>
+                    <span>Clear Skin &middot; 68%</span>
                   </span>
                 </div>
+                <div style="display:flex; gap:4px;">
+                  <span class="new-glass-dot">&#9734;</span>
+                  <span class="new-glass-dot">M</span>
+                </div>
               </div>
 
-              <div class="discover-filter-row" id="phone-discover-tabs">
-                <button type="button" class="discover-filter-pill" data-cat="for_you">For You</button>
-                <button type="button" class="discover-filter-pill active" data-cat="high_protein">High Protein</button>
-                <button type="button" class="discover-filter-pill" data-cat="clean">Clean</button>
-                <button type="button" class="discover-filter-pill" data-cat="light">Light</button>
-              </div>
+              <div class="new-tilted-back"></div>
 
-              <div class="discover-feed-card">
+              <div class="new-tilted-card">
                 <video
-                  id="discover-phone-video"
+                  id="hero-deck-video"
                   src="./assets/videos/salmon-greens.mp4"
                   poster="./assets/photos/dish-salmon-greens.jpg"
                   autoplay
@@ -281,33 +545,88 @@
                   playsinline
                   preload="metadata"
                 ></video>
-                <div class="discover-scrim">
-                  <h3 class="discover-card-title" id="discover-phone-title">Pan-Seared Salmon &amp; Garlic Greens</h3>
-                  <div class="discover-meta-row">
-                    <span id="discover-phone-meta">15 MIN &middot; &pound;3.50</span>
-                    <span class="discover-heart-circle">&#9825;</span>
+                <div class="new-tilted-fade"></div>
+              </div>
+
+              <div class="new-rail-item" style="display:none;"><span id="hero-deck-time-badge"></span><span id="hero-deck-min"></span><span id="hero-deck-cost"></span><span id="hero-deck-gear"></span><span id="hero-deck-note"></span></div>
+
+              <div class="new-feed-rail">
+                <div class="new-rail-item">
+                  <div class="new-rail-circle is-mama" style="padding:2px; overflow:hidden;">
+                    <img src="./assets/mama-mascot.svg" alt="Mama" style="width:100%;height:100%;object-fit:contain;display:block;" />
                   </div>
-                  <a
-                    id="discover-phone-credit"
-                    class="discover-credit-link"
-                    href="https://www.tiktok.com/@freddiecipoletti"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >Video by @freddiecipoletti on TikTok</a>
+                </div>
+                <div class="new-rail-item">
+                  <div class="new-rail-circle is-scan">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/></svg>
+                  </div>
+                  <span>Scan</span>
+                </div>
+                <div class="new-rail-item">
+                  <div class="new-rail-circle" id="hero-roll-btn" style="cursor:pointer;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/></svg>
+                  </div>
+                  <span>Pick</span>
+                </div>
+                <div class="new-rail-item">
+                  <div class="new-rail-circle">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="#F87171" stroke="#F87171" stroke-width="1.8"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>
+                  </div>
+                  <span>Save</span>
+                </div>
+                <div class="new-rail-item">
+                  <div class="new-rail-circle">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                  </div>
+                  <span>Recipe</span>
                 </div>
               </div>
 
-              <div class="mama-floating-nav">
-                <div class="mama-tab-item"><span>Home</span></div>
-                <div class="mama-tab-item"><span>Kitchen</span></div>
-                <div class="mama-tab-item active">
-                  <div class="mama-tab-bubble">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+              <div class="new-food-capsule-wrap">
+                <div class="new-food-capsule">
+                  <div>
+                    <h2 id="hero-deck-title">Grilled Fish &amp; Greens</h2>
+                    <p>Low-Oil &middot; 15 min &middot; Salmon, Avocado</p>
                   </div>
-                  <div class="mama-tab-dot"></div>
-                  <span>Discover</span>
+                  <span style="font-size:13px; color:#FFFFFF;">&rsaquo;</span>
                 </div>
-                <div class="mama-tab-item"><span>Saved</span></div>
+                <a
+                  id="hero-deck-credit"
+                  class="new-creator-chip"
+                  href="https://www.tiktok.com/@freddiecipoletti"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >@freddiecipoletti &nearr;</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT PHONE: Live Plate Scan Result -->
+          <div class="app-phone-shell app-phone-side-right" aria-label="Mama Plate Scan Screen">
+            <div class="phone-notch"></div>
+            <div class="app-phone-screen" style="padding:0;">
+              <div class="scan-mock-wrap">
+                <video
+                  id="discover-phone-video"
+                  src="./assets/videos/plantain-eggs.mp4"
+                  poster="./assets/photos/hero-plantain-eggs.jpg"
+                  autoplay
+                  muted
+                  loop
+                  playsinline
+                  preload="metadata"
+                ></video>
+
+                <div class="scan-frame-box">
+                  <div class="scan-laser"></div>
+                </div>
+
+                <div class="scan-result-sheet">
+                  <span class="scan-tag">CLEAR SKIN &middot; +34%</span>
+                  <h3 id="discover-phone-title">Plantain &amp; Peppered Eggs</h3>
+                  <p id="discover-phone-meta">Good protein &amp; calm whole foods. Go light on frying oil tonight to keep skin smooth.</p>
+                  <div class="scan-log-btn">Log This Plate</div>
+                </div>
               </div>
             </div>
           </div>
@@ -321,8 +640,8 @@
       <div class="container">
         <div class="reels-header-row reveal">
           <div>
-            <div class="section-kicker">Inside Discover</div>
-            <h2 class="section-serif-title">Watch before you cook.</h2>
+            <div class="section-kicker">Inside the Feed</div>
+            <h2 class="section-serif-title">Scroll food made for you.</h2>
           </div>
           <div class="reels-controls">
             <span style="font-size: 13px; font-weight: 600; color: var(--ink-muted);">Tap any clip for sound</span>
@@ -590,7 +909,7 @@
     <section class="bento-section" id="features">
       <div class="container">
         <div class="reveal">
-          <h2 class="section-serif-title">Made for your kitchen.</h2>
+          <h2 class="section-serif-title">Built around your goal.</h2>
         </div>
 
         <div class="bento-grid">
@@ -627,7 +946,7 @@
             <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top: 28px;">
               <span style="padding:7px 12px; border-radius:99px; background:rgba(255,255,255,0.1); font-size:12.5px; font-weight:700;">1 Pan</span>
               <span style="padding:7px 12px; border-radius:99px; background:rgba(255,255,255,0.1); font-size:12.5px; font-weight:700;">Under 15m</span>
-              <span style="padding:7px 12px; border-radius:99px; background:rgba(200,146,59,0.22); color:#F0BE6B; font-size:12.5px; font-weight:700;">Shake to Roll</span>
+              <span style="padding:7px 12px; border-radius:99px; background:rgba(200,146,59,0.22); color:#F0BE6B; font-size:12.5px; font-weight:700;">Pick For Me</span>
             </div>
           </div>
 
@@ -650,16 +969,16 @@
           <!-- Card 4: Diet & Categories -->
           <div class="bento-card bento-wide reveal">
             <div>
-              <h3>Every diet, handled.</h3>
-              <p style="margin-bottom: 20px;">Pick a goal or allergy once and Mama filters every meal automatically.</p>
+              <h3>Every goal, dialed in.</h3>
+              <p style="margin-bottom: 20px;">Pick your focus once — your video feed filters every dish to match.</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:9px;">
-              <span style="padding:8px 14px; border-radius:99px; background:var(--olive); color:#FFFFFF; font-size:13px; font-weight:700;">High Protein</span>
-              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-sage); color:var(--olive); font-size:13px; font-weight:700;">Clean &amp; Healthy</span>
-              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Light (&lt;400 cal)</span>
-              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Halal</span>
-              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Vegan</span>
-              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Gluten-Free</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--olive); color:#FFFFFF; font-size:13px; font-weight:700;">Clear Skin</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-sage); color:var(--olive); font-size:13px; font-weight:700;">Slim &amp; Debloat</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Gym Muscle</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Curves &amp; Hips</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Clean Bulk</span>
+              <span style="padding:8px 14px; border-radius:99px; background:var(--bg-linen); border:1px solid var(--border-fine); font-size:13px; font-weight:700;">Daily Energy</span>
             </div>
           </div>
         </div>
@@ -728,7 +1047,7 @@
                   </div>
                 </div>
 
-                <div class="guide-cooked-cta">I Cooked This Tonight!</div>
+                <div class="guide-cooked-cta">Ate This &middot; Log Plate</div>
               </div>
             </div>
           </div>
@@ -742,22 +1061,22 @@
             <div class="timeline-row">
               <span class="timeline-num">01</span>
               <div>
-                <h4>1x or 2x portions</h4>
-                <p>Scale quantities in one tap or switch to Healthy Remix.</p>
+                <h4>1x or 2x &amp; Swap item</h4>
+                <p>Scale portions in one tap or ask Mama for a real goal-friendly swap.</p>
               </div>
             </div>
             <div class="timeline-row">
               <span class="timeline-num">02</span>
               <div>
-                <h4>Built-in timers</h4>
-                <p>Tap any step to start a timer and track your weekly spend.</p>
+                <h4>Built-in step timers</h4>
+                <p>Tap any step with a time to start a countdown right over the recipe.</p>
               </div>
             </div>
             <div class="timeline-row">
               <span class="timeline-num">03</span>
               <div>
-                <h4>Save your regulars</h4>
-                <p>Bookmark weeknight favorites to your personal Collection.</p>
+                <h4>Food Calendar &amp; streaks</h4>
+                <p>Log every plate and watch your daily bar and weekly streak grow.</p>
               </div>
             </div>
           </div>
@@ -780,19 +1099,19 @@
             </button>
             <div class="faq-answer" style="max-height: 180px;">
               <div class="faq-answer-inner">
-                No. Daily rolls, Kitchen matching, and Discover work right away in Guest Mode. Sign in only if you want cloud sync across devices.
+                No. The food video feed, goal filters, Pick dice, Saved meals, and your Food Calendar work right away without signing in. Sign in only if you want cloud sync across devices.
               </div>
             </div>
           </div>
 
           <div class="faq-hairline-item">
             <button type="button" class="faq-trigger" aria-expanded="false">
-              <span>What if my kitchen is empty?</span>
+              <span>What if I want to scan my plate or fridge?</span>
               <span class="faq-plus">+</span>
             </button>
             <div class="faq-answer">
               <div class="faq-answer-inner">
-                Mama switches to affordable 3-item meals you can pick up quickly on your way home.
+                Tap Scan right on the feed to check how a meal fits your goal or snap ingredients you already have for instant matching dishes.
               </div>
             </div>
           </div>
@@ -804,7 +1123,7 @@
             </button>
             <div class="faq-answer">
               <div class="faq-answer-inner">
-                Nigeria (&#8358;), Ghana (&#8373;), Kenya, South Africa, UK (&pound;), US ($), Canada, Europe (&euro;), and Australia.
+                30+ countries across Africa, Europe, the Americas, the Middle East, and Asia-Pacific &mdash; pick your country and your currency sets automatically.
               </div>
             </div>
           </div>

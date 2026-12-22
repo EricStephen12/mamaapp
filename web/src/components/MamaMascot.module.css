@@ -1,0 +1,139 @@
+.root {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  transform-origin: center bottom;
+}
+
+.interactive {
+  cursor: pointer;
+}
+
+.svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bodyIdle {
+  transform-origin: 130px 204px;
+  animation: mamaFloat 3.1s ease-in-out infinite;
+}
+
+.bodyThinking {
+  transform-origin: 130px 204px;
+  animation: mamaThink 1.35s ease-in-out infinite;
+}
+
+.bodyHappy {
+  transform-origin: 130px 204px;
+  animation: mamaHappy 0.72s ease-in-out infinite;
+}
+
+.bodySquish {
+  transform-origin: 130px 204px;
+  animation: mamaSquish 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.steam {
+  transform-origin: 130px 82px;
+  animation: mamaSteam 2.6s ease-in-out infinite;
+}
+
+.steamFast {
+  transform-origin: 130px 82px;
+  animation: mamaSteam 0.9s ease-in-out infinite;
+}
+
+.shadow {
+  transform-origin: 130px 224px;
+  animation: mamaShadow 3.1s ease-in-out infinite;
+}
+
+.armLeft {
+  transform-origin: 58px 150px;
+  animation: mamaWaveLeft 2.8s ease-in-out infinite;
+}
+
+.armRight {
+  transform-origin: 202px 150px;
+  animation: mamaWaveRight 2.8s ease-in-out infinite;
+}
+
+.armCheerLeft {
+  transform-origin: 58px 150px;
+  animation: mamaCheerLeft 0.55s ease-in-out infinite alternate;
+}
+
+.armCheerRight {
+  transform-origin: 202px 150px;
+  animation: mamaCheerRight 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes mamaFloat {
+  0%, 100% { transform: translateY(0) scale(1, 1) rotate(-1.2deg); }
+  50% { transform: translateY(-7px) scale(0.985, 1.02) rotate(1.2deg); }
+}
+
+@keyframes mamaThink {
+  0%, 100% { transform: translateY(0) rotate(-4deg) scale(1, 1); }
+  50% { transform: translateY(-5px) rotate(4deg) scale(0.99, 1.02); }
+}
+
+@keyframes mamaHappy {
+  0%, 100% { transform: translateY(0) scale(1.04, 0.95); }
+  45% { transform: translateY(-13px) scale(0.97, 1.05); }
+}
+
+@keyframes mamaSquish {
+  0% { transform: scale(1, 1); }
+  35% { transform: scale(1.13, 0.87); }
+  70% { transform: scale(0.95, 1.06); }
+  100% { transform: scale(1, 1); }
+}
+
+@keyframes mamaSteam {
+  0%, 100% { transform: translateY(0) scale(1); opacity: 0.95; }
+  50% { transform: translateY(-6px) scale(1.04); opacity: 1; }
+}
+
+@keyframes mamaShadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.18; }
+  50% { transform: scaleX(0.86); opacity: 0.12; }
+}
+
+@keyframes mamaWaveLeft {
+  0%, 100% { transform: rotate(8deg); }
+  50% { transform: rotate(-12deg); }
+}
+
+@keyframes mamaWaveRight {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(12deg); }
+}
+
+@keyframes mamaCheerLeft {
+  from { transform: rotate(-18deg); }
+  to { transform: rotate(-42deg); }
+}
+
+@keyframes mamaCheerRight {
+  from { transform: rotate(18deg); }
+  to { transform: rotate(42deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bodyIdle,
+  .bodyThinking,
+  .bodyHappy,
+  .steam,
+  .steamFast,
+  .shadow,
+  .armLeft,
+  .armRight,
+  .armCheerLeft,
+  .armCheerRight {
+    animation: none;
+  }
+}

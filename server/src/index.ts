@@ -24,12 +24,17 @@ app.use((_req, res, next) => {
 });
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
+const extraOrigins = (process.env.APP_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
 const allowedOrigins = [
   'http://localhost:8081',
   'http://localhost:19006',
   'exp://localhost:8081',
-  process.env.APP_ORIGIN,
-].filter(Boolean);
+  ...extraOrigins,
+];
 
 app.use(cors((req, cb) => {
   const origin = req.header('Origin');

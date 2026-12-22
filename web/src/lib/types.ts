@@ -1,0 +1,95 @@
+export type GoalId =
+  | 'clear_skin'
+  | 'reduce_weight'
+  | 'muscle_gym'
+  | 'curves_glutes'
+  | 'add_weight'
+  | 'balanced';
+
+export type MealPeriod = 'all' | 'morning' | 'lunch' | 'dinner' | 'late_night';
+
+export interface GoalOption {
+  id: GoalId;
+  label: string;
+  shortLabel: string;
+  note: string;
+}
+
+export interface MealItem {
+  id: string;
+  title: string;
+  tag: string;
+  time: number;
+  estCostUsd: number;
+  timeOfDay: 'morning' | 'lunch' | 'dinner' | 'late_night';
+  video: string;
+  poster: string;
+  author: string;
+  ingredients: [string, string][];
+  steps: string[];
+  mamaTip?: string;
+  source?: 'ai' | 'catalog';
+}
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface PlateLog {
+  id: string;
+  dishName: string;
+  verdictTag: string;
+  goalDelta: number;
+  dateKey: string;
+}
+
+export interface CountryConfig {
+  id: string;
+  name: string;
+  currencyCode: string;
+  currencySymbol: string;
+  usdRate: number;
+  defaultWeeklyBudget: number;
+  proMonthly: string;
+  proYearly: string;
+}
+
+export interface KitchenPassPrefs {
+  country: string;
+  currencyCode: string;
+  currencySymbol: string;
+  weeklyBudget: number;
+  cookingGear: 'one_pan' | 'air_fryer' | 'full_kitchen';
+  timeLimitMinutes: 15 | 25 | 45;
+  cuisineAnchor: 'african_caribbean' | 'weeknight_comfort' | 'global';
+  dietaryRestrictions: string[];
+  neverShowDishes: string[];
+  isPro: boolean;
+}
+
+export type VisionScanTarget = 'plate' | 'ingredients';
+
+export interface VisionScanResult {
+  isFood: boolean;
+  scanTarget: VisionScanTarget;
+  dishName: string;
+  detectedItems: string[];
+  goalFitScore: number;
+  goalDelta: number;
+  proteinEstimate: string;
+  impactTag: string;
+  quickFixTip: string;
+  mamaVerdict: string;
+}
+
+export type MamaClientAction =
+  | { type: 'SWIPE_NEXT' }
+  | { type: 'SWIPE_PREV' }
+  | { type: 'DROP_DISH' }
+  | { type: 'OPEN_RECIPE' }
+  | { type: 'SAVE_DISH' }
+  | { type: 'PICK_RANDOM' }
+  | { type: 'SET_GOAL'; goal: GoalId }
+  | { type: 'STEER_FEED'; query: string };

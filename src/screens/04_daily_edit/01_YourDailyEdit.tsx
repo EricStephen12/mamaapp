@@ -75,6 +75,9 @@ import { MamaVisionScanModal } from './components/MamaVisionScanModal';
 import { MamaTalkSheetModal } from './components/MamaTalkSheetModal';
 import { RollRevealModal } from './components/RollRevealModal';
 import { FoodCalendarModal } from './components/FoodCalendarModal';
+import { FeedTourOverlay, FeedTourStepId } from './components/FeedTourOverlay';
+
+const TOUR_STEPS: FeedTourStepId[] = ['swipe', 'goal', 'scan', 'pick', 'recipe'];
 
 type Props = NativeStackScreenProps<RootStackParamList, 'YourDailyEdit'>;
 
@@ -210,6 +213,40 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   );
   const [hasSwipedOnce, setHasSwipedOnce] = useState<boolean>(false);
   const [hasUnmutedOnce, setHasUnmutedOnce] = useState<boolean>(false);
+  const [tourStepIdx, setTourStepIdx] = useState<number>(() =>
+    livingMamaService.hasCompletedFeedTour() ? -1 : 0
+  );
+  const isTourActive = tourStepIdx >= 0 && tourStepIdx < TOUR_STEPS.length;
+  const activeTourStep = isTourActive ? TOUR_STEPS[tourStepIdx] : null;
+
+  const advanceTourIfStep = useCallback((expected: FeedTourStepId) => {
+    setTourStepIdx((prev) => {
+      if (prev < 0 || TOUR_STEPS[prev] !== expected) return prev;
+      const next = prev + 1;
+      if (next >= TOUR_STEPS.length) {
+        livingMamaService.setFeedTourCompleted(true);
+        return -1;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTourNext = useCallback(() => {
+    setTourStepIdx((prev) => {
+      if (prev < 0) return -1;
+      const next = prev + 1;
+      if (next >= TOUR_STEPS.length) {
+        livingMamaService.setFeedTourCompleted(true);
+        return -1;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTourSkip = useCallback(() => {
+    livingMamaService.setFeedTourCompleted(true);
+    setTourStepIdx(-1);
+  }, []);
 
   // Living Mama state
   const [goalProgress, setGoalProgress] = useState(() =>
@@ -352,6 +389,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       setTodayPlates(livingMamaService.getTodayPlates());
       setWeeklyStrip(livingMamaService.getWeeklyStrip());
       setPlanStreak(livingMamaService.getPlanStreak());
+      if (!state.hasCompletedFeedTour) {
+        setTourStepIdx((prev) => (prev === -1 ? 0 : prev));
+      }
     });
     return () => {
       unsubPrefs();
@@ -754,6 +794,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   // Decisive Human "Pick For Me" (3D Dice Tumble -> Single Winner Reveal Card!)
   const executePickForMe = useCallback(async () => {
     if (isPickingMeal) return;
+    advanceTourIfStep('pick');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
     setPickedMeal(null);
     setIsPickingMeal(true);
@@ -800,7 +841,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     } finally {
       setIsPickingMeal(false);
     }
-  }, [isPickingMeal, eatingMode, mealPeriod, kitchenPass, activeMeal]);
+  }, [isPickingMeal, eatingMode, mealPeriod, kitchenPass, activeMeal, advanceTourIfStep]);
 
   useShake(executePickForMe, {
     threshold: 1.55,
@@ -837,6 +878,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       slideDwellStartRef.current = Date.now();
       Haptics.selectionAsync().catch(() => { });
       setHasSwipedOnce(true);
+      advanceTourIfStep('swipe');
       setIsVideoPaused(false);
       setActiveIndex(nextIdx);
     }
@@ -1527,6 +1569,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             activeOpacity={0.88}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+              advanceTourIfStep('recipe');
               setRecipeSheetOpen(true);
             }}
           >
@@ -1648,7 +1691,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         </View>
       ) : null}
 
-      {!hasSwipedOnce && !switchingLabel && !goalPickerOpen && !periodMenuOpen ? (
+      {!isTourActive && !hasSwipedOnce && !switchingLabel && !goalPickerOpen && !periodMenuOpen ? (
         <View
           style={[styles.topGestureHintPill, { top: Math.max(insets.top + 56, 64) }]}
           pointerEvents="none"
@@ -1696,6 +1739,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             style={[styles.goalMeterPill, goalPickerOpen && styles.glassPillActive]}
             onPress={() => {
               Haptics.selectionAsync().catch(() => { });
+              advanceTourIfStep('goal');
               setPeriodMenuOpen(false);
               setGoalPickerOpen((prev) => !prev);
             }}
@@ -1961,6 +2005,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           activeOpacity={0.84}
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+            advanceTourIfStep('scan');
             setGoalPickerOpen(false);
             setPeriodMenuOpen(false);
             if (!livingMamaService.canUseScan()) {
@@ -2014,6 +2059,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           activeOpacity={0.84}
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+            advanceTourIfStep('recipe');
             setRecipeSheetOpen(true);
           }}
         >
@@ -2169,6 +2215,27 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         message={toastMessage || ''}
         onDismiss={() => setToastMessage(null)}
       />
+
+      {activeTourStep ? (
+        <FeedTourOverlay
+          visible={
+            isTourActive &&
+            !switchingLabel &&
+            !scannerVisible &&
+            !pickRevealVisible &&
+            !recipeSheetOpen &&
+            !calendarVisible &&
+            !talkSheetVisible &&
+            !passModalVisible &&
+            !paywallVisible
+          }
+          step={activeTourStep}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          onNext={handleTourNext}
+          onSkip={handleTourSkip}
+        />
+      ) : null}
     </View>
   );
 };

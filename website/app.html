@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Mama Dish — Scroll Food Videos</title>
+  <meta name="description" content="Watch food videos tuned to your goal, get recipes, ask Mama for swaps, and track your streak." />
+  <meta property="og:title" content="Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds." />
+  <meta property="og:description" content="Scroll food videos tuned to your goal, tap for recipes, swap ingredients with Mama, and share plates with friends." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="./assets/photos/hero-jollof-chicken.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="theme-color" content="#58673A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="stage">
+    <!-- DESKTOP / LARGE-SCREEN BRAND RAIL -->
+    <aside class="desktop-rail" aria-label="Mama Dish controls">
+      <a class="rail-brand" href="./index.html">
+        <span class="mascot-badge-md">
+          <img src="./assets/mama-mascot.svg" alt="Mama mascot" class="mascot-img" />
+        </span>
+        <span class="rail-brand-text">
+          <span class="rail-wordmark">mama</span>
+          <span class="rail-tag">Good food · Your taste · Your budget</span>
+        </span>
+      </a>
+
+      <h1 class="rail-headline">Breakfast, Lunch, Dinner decided in ten seconds.</h1>
+      <p class="rail-copy">Pick a goal to tune the feed. Tap any plate for the recipe, swap ingredients with Mama, or share a dish link with a friend.</p>
+
+      <div class="rail-section-label">Choose your goal</div>
+      <div class="desktop-goals" id="desktop-goal-list"></div>
+
+      <div class="rail-actions">
+        <a class="rail-cta-primary" href="https://play.google.com/store/apps/details?id=com.mamakitchen.app" target="_blank" rel="noopener noreferrer">Join Android Beta</a>
+        <a class="rail-cta-secondary" href="./index.html">Back to site</a>
+      </div>
+
+      <div class="rail-nav-row">
+        <div class="rail-key-hint">
+          <kbd>&uarr;</kbd>
+          <kbd>&darr;</kbd>
+          <span>keys to scroll dishes</span>
+        </div>
+        <div class="rail-step-btns">
+          <button type="button" class="rail-step-btn" id="desktop-prev-btn" aria-label="Previous dish">&uarr;</button>
+          <button type="button" class="rail-step-btn" id="desktop-next-btn" aria-label="Next dish">&darr;</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="app-shell">
+    <!-- 1. WARM CREAM 1-TAP ONBOARDING -->
+    <section class="onboarding hidden" id="onboarding-screen" aria-label="Choose your food goal">
+      <div class="onb-top">
+        <span class="onb-brand">mama</span>
+        <button type="button" class="onb-skip" id="onb-skip-btn">Skip</button>
+      </div>
+      <div class="onb-hero">
+        <div>
+          <h1 class="onb-title">What are we eating for?</h1>
+          <p class="onb-sub">Tap one — your video feed locks straight in.</p>
+        </div>
+        <div class="mascot-badge-lg">
+          <img src="./assets/mama-mascot.svg" alt="Mama mascot" class="mascot-img" />
+        </div>
+      </div>
+      <div class="onb-menu" id="onb-goal-list"></div>
+      <div class="onb-foot">
+        No account needed &middot; <a href="./index.html">Back to site</a>
+      </div>
+    </section>
+
+    <!-- 2. TOP GLASS BAR -->
+    <header class="top-bar">
+      <div class="top-left">
+        <button type="button" class="glass-pill" id="goal-pill-btn">
+          <span class="goal-fill" id="goal-fill-bar"></span>
+          <span id="goal-pill-label">Clear Skin</span>
+        </button>
+      </div>
+      <div class="top-right">
+        <button type="button" class="glass-circle" id="open-cal-btn" aria-label="Food Calendar" title="Food Calendar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="3"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+          </svg>
+        </button>
+        <a class="glass-pill" href="https://play.google.com/store/apps/details?id=com.mamakitchen.app" target="_blank" rel="noopener noreferrer">Get App</a>
+      </div>
+    </header>
+
+    <!-- GOAL POPOVER -->
+    <div class="popover hidden" id="goal-popover">
+      <div class="goal-chips" id="popover-goal-chips"></div>
+      <div class="week-row">
+        <span id="popover-streak-label" style="font-size:11px;font-weight:800;color:#D9E5C3;text-transform:uppercase;">This week</span>
+        <button type="button" class="popover-link" id="popover-cal-btn">Calendar</button>
+      </div>
+      <div class="week-dots" id="popover-week-dots"></div>
+    </div>
+
+    <!-- 3. TILTED VERTICAL FOOD VIDEO FEED -->
+    <main class="feed-scroller" id="feed-scroller" aria-label="Food video feed"></main>
+
+    <!-- 4. RECIPE SHEET -->
+    <div class="sheet-backdrop hidden" id="recipe-sheet">
+      <div class="sheet-card">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <div>
+            <h2 class="sheet-title" id="rec-title"></h2>
+            <p class="sheet-sub" id="rec-sub"></p>
+          </div>
+          <button type="button" class="sheet-close" id="rec-close-btn" aria-label="Close">&times;</button>
+        </div>
+        <div class="sheet-scroll" id="rec-body"></div>
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" id="rec-swap-btn">Swap item</button>
+          <button type="button" class="btn-primary" id="rec-ate-btn">Ate This</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. FOOD CALENDAR & STREAK SHEET -->
+    <div class="sheet-backdrop hidden" id="calendar-sheet">
+      <div class="sheet-card">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <div>
+            <h2 class="sheet-title">Your Food Calendar</h2>
+            <p class="sheet-sub" id="cal-sub">Tracking Clear Skin</p>
+          </div>
+          <button type="button" class="sheet-close" id="cal-close-btn" aria-label="Close">&times;</button>
+        </div>
+        <div class="cal-stats">
+          <div class="card-box">
+            <strong id="cal-streak-val">0 days</strong>
+            <div class="sheet-sub">Streak</div>
+          </div>
+          <div class="card-box">
+            <strong id="cal-onplan-val">0 days</strong>
+            <div class="sheet-sub">On plan this month</div>
+          </div>
+        </div>
+        <div class="cal-grid" id="cal-grid"></div>
+        <div class="sheet-scroll" id="cal-day-plates"></div>
+        <div class="beta-banner">
+          <span>Want Plate Scan &amp; full app?</span>
+          <a href="https://play.google.com/store/apps/details?id=com.mamakitchen.app" target="_blank" rel="noopener noreferrer">Join Android Beta &rarr;</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. MAMA TALK SHEET -->
+    <div class="sheet-backdrop hidden" id="mama-sheet">
+      <div class="sheet-card">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <div class="mama-sheet-brand">
+            <div class="mascot-badge-sm">
+              <img src="./assets/mama-mascot.svg" alt="Mama" class="mascot-img" />
+            </div>
+            <div>
+              <h2 class="sheet-title">Mama</h2>
+              <p class="sheet-sub" id="mama-sub">Your food coach</p>
+            </div>
+          </div>
+          <button type="button" class="sheet-close" id="mama-close-btn" aria-label="Close">&times;</button>
+        </div>
+        <div class="sheet-scroll" id="mama-thread"></div>
+        <div class="chat-input-row">
+          <input type="text" class="chat-input" id="mama-input" placeholder="Ask Mama or request a swap..." maxlength="240" autocomplete="off" />
+          <button type="button" class="chat-send" id="mama-send-btn" aria-label="Send">&uarr;</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. SHARE SHEET -->
+    <div class="sheet-backdrop hidden" id="share-sheet">
+      <div class="sheet-card share-card">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">
+          <div>
+            <h2 class="sheet-title">Share this dish</h2>
+            <p class="sheet-sub" id="share-sub">Send directly to this plate</p>
+          </div>
+          <button type="button" class="sheet-close" id="share-close-btn" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="share-preview">
+          <img id="share-preview-img" class="share-preview-img" alt="" src="./assets/photos/hero-jollof-chicken.jpg" />
+          <div class="share-preview-copy">
+            <strong id="share-preview-title"></strong>
+            <span id="share-preview-meta"></span>
+          </div>
+        </div>
+
+        <div class="share-link-row">
+          <input type="text" class="share-url-input" id="share-url-input" readonly aria-label="Shareable link" />
+          <button type="button" class="share-copy-btn" id="share-copy-btn">Copy</button>
+        </div>
+
+        <div class="share-socials">
+          <a class="share-social-btn" id="share-wa-btn" target="_blank" rel="noopener noreferrer">
+            <span class="share-social-icon is-wa">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+              </svg>
+            </span>
+            <span>WhatsApp</span>
+          </a>
+          <a class="share-social-btn" id="share-x-btn" target="_blank" rel="noopener noreferrer">
+            <span class="share-social-icon is-x">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 4l16 16"/>
+                <path d="M20 4L4 20"/>
+              </svg>
+            </span>
+            <span>X</span>
+          </a>
+          <a class="share-social-btn" id="share-tg-btn" target="_blank" rel="noopener noreferrer">
+            <span class="share-social-icon is-tg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13"/>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              </svg>
+            </span>
+            <span>Telegram</span>
+          </a>
+          <button type="button" class="share-social-btn hidden" id="share-native-btn">
+            <span class="share-social-icon is-native">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
+                <polyline points="16 6 12 2 8 6"/>
+                <line x1="12" y1="2" x2="12" y2="15"/>
+              </svg>
+            </span>
+            <span>More</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

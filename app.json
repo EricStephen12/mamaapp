@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mama",
     "slug": "mama",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "scheme": "mama",
     "icon": "./assets/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.mamakitchen.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "permissions": [
         "com.android.vending.BILLING"
       ],
