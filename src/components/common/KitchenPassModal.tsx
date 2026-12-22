@@ -18,11 +18,13 @@ import { typography } from '../../theme/typography';
 import {
   preferencesStore,
   BodyGoal,
+  BODY_GOAL_CONFIG,
   SUPPORTED_COUNTRIES,
   SUPPORTED_CURRENCIES,
   SupportedCountry,
   formatCurrency,
 } from '../../services/preferencesStore';
+import { livingMamaService } from '../../services/livingMamaService';
 import { subscriptionService } from '../../services/subscriptionService';
 import { notificationService } from '../../services/notificationService';
 import { authService } from '../../services/api/authService';
@@ -141,6 +143,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
       : ['none']
   );
   const [selectedGoal, setSelectedGoal] = useState<BodyGoal>(currentPass.bodyGoal || 'balanced');
+  const [countryQuery, setCountryQuery] = useState<string>('');
   const [customDietInput, setCustomDietInput] = useState<string>('');
   const [hiddenDishes, setHiddenDishes] = useState<string[]>(currentPass.neverShowDishes || []);
   const [isPlusActive, setIsPlusActive] = useState<boolean>(preferencesStore.isMamaPlus());
@@ -412,7 +415,9 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
 
             {/* Clean Sheet Header */}
             <View style={styles.header}>
-              <Text style={styles.sheetTitle}>Settings</Text>
+              <Text style={styles.sheetTitle}>
+                {activeTab === 'account' ? 'Profile' : activeTab === 'budget' ? 'Budget' : 'Taste'}
+              </Text>
               <TouchableOpacity
                 style={styles.closeBtn}
                 onPress={onClose}
@@ -478,30 +483,34 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                         onPress={() => {
                           Haptics.selectionAsync().catch(() => {});
                           mamaAlert.alert(
-                            'Your Mama XP',
-                            'Earn +50 XP per home meal (up to 2/day). Spend 50 XP for a Healthy Swap or 100 XP for 1 daily bonus roll.'
+                            'Your Consistency Streak',
+                            'Every plate you log moves your daily goal bar forward. Stay on plan to grow your streak inside the Food Calendar.'
                           );
                         }}
                       >
                         <Ionicons name="flame" size={14} color={colors.primary} />
                         <Text style={styles.xpPillText}>
-                          {preferencesStore.getXpBalance()} XP
+                          {livingMamaService.getPlanStreak()}d streak
                         </Text>
                       </TouchableOpacity>
                     </View>
 
                     {(() => {
-                      const streak = preferencesStore.getActiveCookStreak();
-                      const saved = preferencesStore.getTotalSavedFormatted();
-                      const cooked = currentPass.totalMealsCooked || 0;
-                      if (streak <= 0 && cooked <= 0) return null;
+                      const todayProgress = livingMamaService.getTodayGoalProgress();
+                      const goalCfg =
+                        BODY_GOAL_CONFIG[selectedGoal] || BODY_GOAL_CONFIG.balanced;
+                      const countryName =
+                        SUPPORTED_COUNTRIES.find((c) => c.id === selectedCountryId)?.name ||
+                        currentPass.countryName ||
+                        'Your region';
                       return (
                         <View style={styles.profileStatsStrip}>
                           <Text style={styles.profileStatsText}>
-                            {streak > 0
-                              ? `🔥 ${streak}-day streak`
-                              : `${cooked} ${cooked === 1 ? 'meal' : 'meals'} cooked`}
-                            {saved ? `  ·  Saved ${saved} vs delivery` : ''}
+                            {goalCfg.shortLabel}
+                            {'  ·  '}
+                            {todayProgress.percent}% today
+                            {'  ·  '}
+                            {countryName}
                           </Text>
                         </View>
                       );
@@ -698,16 +707,31 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                     </View>
                   </View>
 
-                  {/* Country & Currency Grouped Card */}
+                  {/* Country Picker (currency updates automatically from country) */}
                   <View style={styles.groupCard}>
                     <View style={styles.subSection}>
-                      <Text style={styles.cardLabel}>COUNTRY</Text>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardLabel}>COUNTRY</Text>
+                        <Text style={styles.autoCurrencyHint}>
+                          {activeCurrency.symbol} {activeCurrency.code} auto-set
+                        </Text>
+                      </View>
+                      <TextInput
+                        style={styles.countrySearchInput}
+                        value={countryQuery}
+                        onChangeText={setCountryQuery}
+                        placeholder="Search country..."
+                        placeholderTextColor={colors.text.muted}
+                        autoCorrect={false}
+                      />
                       <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
                         contentContainerStyle={styles.horizontalScrollRow}
                       >
-                        {SUPPORTED_COUNTRIES.map((country) => {
+                        {SUPPORTED_COUNTRIES.filter((c) =>
+                          c.name.toLowerCase().includes(countryQuery.trim().toLowerCase())
+                        ).map((country) => {
                           const active = selectedCountryId === country.id;
                           return (
                             <TouchableOpacity
@@ -718,36 +742,6 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                             >
                               <Text style={[styles.chipText, active && styles.chipTextActive]}>
                                 {country.name}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-
-                    <View style={styles.cardDivider} />
-
-                    <View style={styles.subSection}>
-                      <Text style={styles.cardLabel}>CURRENCY</Text>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.horizontalScrollRow}
-                      >
-                        {SUPPORTED_CURRENCIES.map((curr) => {
-                          const active = selectedCurrencyCode === curr.code;
-                          return (
-                            <TouchableOpacity
-                              key={curr.code}
-                              style={[styles.chip, active && styles.chipActive]}
-                              onPress={() => {
-                                Haptics.selectionAsync().catch(() => {});
-                                setSelectedCurrencyCode(curr.code);
-                              }}
-                              activeOpacity={0.82}
-                            >
-                              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                                {curr.symbol} {curr.code}
                               </Text>
                             </TouchableOpacity>
                           );
@@ -1094,6 +1088,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.text.secondary,
     letterSpacing: 0.9,
+  },
+  autoCurrencyHint: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  countrySearchInput: {
+    backgroundColor: 'rgba(36, 40, 32, 0.05)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 14,
+    color: colors.text.primary,
   },
   subSection: {
     gap: 10,

@@ -779,12 +779,12 @@ export const AtHomeMealDetails: React.FC<Props> = ({ navigation, route }) => {
                     }
                     const spent = preferencesStore.spendXp(50);
                     if (!spent) {
-                      setToastMessage('Need 50 XP — cook a meal (+50 XP) or unlock Pro.');
+                      setToastMessage('Unlock Pro for instant Healthy Swaps.');
                       return;
                     }
                     setHealthyUnlocked(true);
                     setIsHealthyRemix(true);
-                    setToastMessage('Healthy Remix unlocked (-50 XP).');
+                    setToastMessage('Healthy Swap turned on — lighter oil & greens.');
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   style={{
@@ -814,7 +814,7 @@ export const AtHomeMealDetails: React.FC<Props> = ({ navigation, route }) => {
                       ? 'Healthy ✓'
                       : healthyUnlocked || preferencesStore.isMamaPlus()
                       ? 'Healthy · Pro'
-                      : 'Healthy · 50 XP'}
+                      : 'Healthy Swap'}
                   </Text>
                 </TouchableOpacity>
 

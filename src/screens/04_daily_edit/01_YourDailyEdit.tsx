@@ -11,6 +11,7 @@ import {
   Platform,
   Linking,
   RefreshControl,
+  Share,
   LayoutChangeEvent,
   GestureResponderEvent,
   NativeSyntheticEvent,
@@ -172,9 +173,19 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const refreshedVideoTitlesRef = useRef<Set<string>>(new Set());
 
   const streamMeals = useMemo(() => {
-    const valid = candidateMeals.filter((m) => !noVideoTitles[m.title]);
-    return valid.length > 0 ? valid : candidateMeals;
-  }, [candidateMeals, noVideoTitles]);
+    const usedVideoIds = new Set<string>();
+    const deduped: RolledMeal[] = [];
+    for (const meal of candidateMeals) {
+      if (noVideoTitles[meal.title]) continue;
+      const vid = deckVideos[meal.title];
+      if (vid?.id) {
+        if (usedVideoIds.has(vid.id)) continue;
+        usedVideoIds.add(vid.id);
+      }
+      deduped.push(meal);
+    }
+    return deduped.length > 0 ? deduped : candidateMeals;
+  }, [candidateMeals, noVideoTitles, deckVideos]);
 
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, streamMeals.length - 1)));
@@ -194,6 +205,11 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [savedTitles, setSavedTitles] = useState<string[]>(() =>
     savedMealsService.getCachedMeals().map((m) => m.title.toLowerCase())
   );
+  const [savedMealIds, setSavedMealIds] = useState<string[]>(() =>
+    savedMealsService.getCachedMeals().map((m) => m.mealId || m.id)
+  );
+  const [hasSwipedOnce, setHasSwipedOnce] = useState<boolean>(false);
+  const [hasUnmutedOnce, setHasUnmutedOnce] = useState<boolean>(false);
 
   // Living Mama state
   const [goalProgress, setGoalProgress] = useState(() =>
@@ -223,6 +239,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [calendarVisible, setCalendarVisible] = useState<boolean>(false);
   const [scannerVisible, setScannerVisible] = useState<boolean>(false);
   const [talkSheetVisible, setTalkSheetVisible] = useState<boolean>(false);
+  const [talkInitialPrompt, setTalkInitialPrompt] = useState<string | null>(null);
 
   // Decisive "Pick For Me" 3D Dice Reveal Modal
   const [pickRevealVisible, setPickRevealVisible] = useState<boolean>(false);
@@ -243,7 +260,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [passModalInitialTab, setPassModalInitialTab] =
     useState<KitchenPassInitialTab>('account');
   const [paywallVisible, setPaywallVisible] = useState<boolean>(false);
+  const [paywallReason, setPaywallReason] = useState<string | undefined>(undefined);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const openPaywall = useCallback((reason?: string) => {
+    setPaywallReason(reason);
+    setPaywallVisible(true);
+  }, []);
 
   const flatListRef = useRef<FlatList<RolledMeal>>(null);
   const slideDwellStartRef = useRef<number>(0);
@@ -255,6 +278,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const heartScaleAnim = useRef(new Animated.Value(0)).current;
   const heartOpacityAnim = useRef(new Animated.Value(0)).current;
   const saveHeartScale = useRef(new Animated.Value(1)).current;
+  const cardSettleAnim = useRef(new Animated.Value(1)).current;
   const dropAnim = useRef(new Animated.Value(0)).current;
   const shimmerPulse = useRef(new Animated.Value(0.35)).current;
   const switchReqIdRef = useRef<number>(0);
@@ -320,6 +344,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     });
     const unsubSaved = savedMealsService.subscribe((meals) => {
       setSavedTitles(meals.map((m) => m.title.toLowerCase()));
+      setSavedMealIds(meals.map((m) => m.mealId || m.id));
     });
     const unsubBrain = livingMamaService.subscribe((state) => {
       setEatingMode(state.eatingMode);
@@ -444,6 +469,17 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     [topUpStreamInBackground, savedTitles]
   );
 
+  // Tactile spring card-settle every time user lands on a new dish
+  useEffect(() => {
+    cardSettleAnim.setValue(0.915);
+    Animated.spring(cardSettleAnim, {
+      toValue: 1,
+      friction: 6,
+      tension: 110,
+      useNativeDriver: true,
+    }).start();
+  }, [safeIndex, cardSettleAnim]);
+
   // Record every meal the user actually settles on so future launches open fresh
   useEffect(() => {
     if (activeMeal?.title) {
@@ -527,7 +563,24 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       )
         .then((video) => {
           if (video?.videoUrl) {
-            setDeckVideos((prev) => ({ ...prev, [meal.title]: video }));
+            setDeckVideos((prev) => {
+              const takenIds = new Set(
+                Object.entries(prev)
+                  .filter(([title]) => title !== meal.title)
+                  .map(([, v]) => v.id)
+                  .filter(Boolean)
+              );
+              let picked: MealVideoData = video;
+              if (picked.id && takenIds.has(picked.id)) {
+                const freshAlt = (video.alternates || []).find(
+                  (alt) => alt?.videoUrl && (!alt.id || !takenIds.has(alt.id))
+                );
+                if (freshAlt) {
+                  picked = freshAlt;
+                }
+              }
+              return { ...prev, [meal.title]: picked };
+            });
           } else {
             setNoVideoTitles((prev) => ({ ...prev, [meal.title]: true }));
           }
@@ -783,6 +836,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       }
       slideDwellStartRef.current = Date.now();
       Haptics.selectionAsync().catch(() => { });
+      setHasSwipedOnce(true);
       setIsVideoPaused(false);
       setActiveIndex(nextIdx);
     }
@@ -841,6 +895,15 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     setActionEcho(null);
   }, [droppedUndoMeal]);
 
+  const getActiveSaveKey = useCallback(
+    (meal: RolledMeal | null): string => {
+      if (!meal) return '';
+      const vid = deckVideos[meal.title]?.id;
+      return vid ? `${meal.id}::vid:${vid}` : meal.id;
+    },
+    [deckVideos]
+  );
+
   const handleToggleSaveActive = useCallback(() => {
     if (!activeMeal) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
@@ -851,23 +914,33 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       tension: 210,
       useNativeDriver: true,
     }).start();
-    const lower = activeMeal.title.toLowerCase();
-    const currentlySaved = savedTitles.includes(lower);
+    const saveKey = getActiveSaveKey(activeMeal);
+    const activeVidId = deckVideos[activeMeal.title]?.id;
+    const currentlySaved = activeVidId
+      ? savedMealIds.includes(saveKey)
+      : savedTitles.includes(activeMeal.title.toLowerCase());
     if (currentlySaved) {
       const match = savedMealsService
         .getCachedMeals()
-        .find((m) => m.title.toLowerCase() === lower);
+        .find((m) =>
+          activeVidId
+            ? m.mealId === saveKey
+            : m.title.toLowerCase() === activeMeal.title.toLowerCase()
+        );
       if (match) {
         savedMealsService.removeMeal(match.id).catch(() => { });
       }
-      setSavedTitles((prev) => prev.filter((t) => t !== lower));
+      setSavedMealIds((prev) => prev.filter((id) => id !== saveKey));
+      setSavedTitles((prev) =>
+        prev.filter((t) => t !== activeMeal.title.toLowerCase())
+      );
       flashActionEcho('Removed');
     } else {
       const rawCover = deckVideos[activeMeal.title]?.coverUrl || activeMeal.imageUrl;
       const validCover = MealImageService.isValidImageUrl(rawCover) ? rawCover : '';
       savedMealsService
         .saveMeal({
-          mealId: activeMeal.id,
+          mealId: saveKey,
           title: activeMeal.title,
           type: eatingMode === 'outside' ? 'eating_out' : 'home',
           cookTime: `${activeMeal.cookTimeMinutes} min`,
@@ -882,12 +955,15 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           ingredients: activeMeal.ingredients,
         })
         .catch(() => { });
-      setSavedTitles((prev) => [...prev, lower]);
+      setSavedMealIds((prev) => (prev.includes(saveKey) ? prev : [...prev, saveKey]));
+      setSavedTitles((prev) => [...prev, activeMeal.title.toLowerCase()]);
       flashActionEcho('Saved');
     }
   }, [
     activeMeal,
     savedTitles,
+    savedMealIds,
+    getActiveSaveKey,
     deckVideos,
     kitchenPass.currencyCode,
     kitchenPass.currencySymbol,
@@ -1005,6 +1081,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
 
   const handleLoggedScannedPlate = useCallback(
     (scan: VisionScanResult, steerNextMeal: boolean) => {
+      livingMamaService.recordScanUsed();
       livingMamaService.logPlateCheck({
         dishName: scan.dishName,
         verdictTag: scan.impactTag,
@@ -1023,6 +1100,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const handleApplyScannedIngredients = useCallback(
     (ingredients: string[]) => {
       if (ingredients.length === 0) return;
+      livingMamaService.recordScanUsed();
       pantryService
         .syncItems(ingredients.map((name) => ({ name, category: 'pantryStaples' })))
         .catch(() => { });
@@ -1086,6 +1164,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     Haptics.selectionAsync().catch(() => { });
     setIsStreamMuted((m) => {
       const next = !m;
+      if (!next && !hasUnmutedOnce) {
+        setHasUnmutedOnce(true);
+      }
       livingMamaService.setPreferredMuted(next);
       return next;
     });
@@ -1093,7 +1174,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
     soundTimerRef.current = setTimeout(() => {
       setSoundIndicatorVisible(false);
-    }, 850);
+    }, 950);
   };
 
   const triggerHeartBurst = useCallback(() => {
@@ -1134,7 +1215,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         lastTapTimeRef.current = 0;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         triggerHeartBurst();
-        if (activeMeal && !savedTitles.includes(activeMeal.title.toLowerCase())) {
+        const activeVidId = activeMeal ? deckVideos[activeMeal.title]?.id : undefined;
+        const alreadySaved = activeMeal
+          ? activeVidId
+            ? savedMealIds.includes(getActiveSaveKey(activeMeal))
+            : savedTitles.includes(activeMeal.title.toLowerCase())
+          : false;
+        if (activeMeal && !alreadySaved) {
           handleToggleSaveActive();
         }
         return;
@@ -1145,16 +1232,40 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         toggleVideoPause();
       }, 250);
     },
-    [goalPickerOpen, periodMenuOpen, activeMeal, savedTitles, handleToggleSaveActive, triggerHeartBurst, toggleVideoPause]
+    [
+      goalPickerOpen,
+      periodMenuOpen,
+      activeMeal,
+      deckVideos,
+      savedMealIds,
+      getActiveSaveKey,
+      savedTitles,
+      handleToggleSaveActive,
+      triggerHeartBurst,
+      toggleVideoPause,
+    ]
   );
 
   const activeGoalCfg =
     BODY_GOAL_CONFIG[kitchenPass.bodyGoal] || BODY_GOAL_CONFIG.balanced;
   const goalIcon = getGoalIconName(kitchenPass.bodyGoal);
   const isAudioDucked = mamaState === 'listening' || mamaState === 'talking' || talkSheetVisible;
+  const activeVidId = activeMeal ? deckVideos[activeMeal.title]?.id : undefined;
   const isActiveSaved = activeMeal
-    ? savedTitles.includes(activeMeal.title.toLowerCase())
+    ? activeVidId
+      ? savedMealIds.includes(getActiveSaveKey(activeMeal))
+      : savedTitles.includes(activeMeal.title.toLowerCase())
     : false;
+
+  const handleShareActiveDish = useCallback(async (meal: RolledMeal, creator?: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    const handle = creator ? ` (via @${creator})` : '';
+    try {
+      await Share.share({
+        message: `${meal.title} — ${meal.cookTimeMinutes} min${handle}\nFound on Mama Dish.`,
+      });
+    } catch {}
+  }, []);
 
   const onRootLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
@@ -1259,6 +1370,17 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           slideTransform,
         ]}
       >
+        {/* Heavily blurred ambient glow behind tilted card (cinema-room color wash) */}
+        {validCoverUrl ? (
+          <Image
+            source={{ uri: validCoverUrl }}
+            style={styles.ambientGlowImage}
+            blurRadius={42}
+            resizeMode="cover"
+          />
+        ) : null}
+        <View style={styles.ambientGlowScrim} pointerEvents="none" />
+
         {/* Subtle counter-tilted back card gives a stacked, editorial print feel */}
         <View
           pointerEvents="none"
@@ -1272,14 +1394,17 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           ]}
         />
 
-        {/* Signature slightly tilted rounded video card */}
-        <View
+        {/* Signature slightly tilted rounded video card with subtle spring settle */}
+        <Animated.View
           style={[
             styles.tiltedVideoFrame,
             {
               top: frameTop,
               bottom: frameBottom,
-              transform: [{ rotate: tiltDeg }],
+              transform: [
+                { rotate: tiltDeg },
+                ...(isCurrent ? [{ scale: cardSettleAnim }] : []),
+              ],
             },
           ]}
         >
@@ -1346,7 +1471,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
               <Rect x="0" y="0" width="100%" height="100%" fill="url(#bottomFade)" />
             </Svg>
           </View>
-        </View>
+        </Animated.View>
 
         {/* Center tap zone: single-tap pause/play, double-tap save, hold for 2x */}
         <TouchableOpacity
@@ -1419,6 +1544,18 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
               </Text>
             </View>
 
+            <TouchableOpacity
+              style={styles.capsuleShareBtn}
+              onPress={(e) => {
+                e.stopPropagation();
+                handleShareActiveDish(item, resolvedVideo?.author?.unique_id);
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Share dish"
+            >
+              <Ionicons name="share-outline" size={16} color="rgba(255,252,247,0.9)" />
+            </TouchableOpacity>
+
             <View style={styles.dishCapsuleChevron}>
               <Ionicons name="chevron-forward" size={16} color="#FFFFFF" />
             </View>
@@ -1428,11 +1565,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             <TouchableOpacity
               onPress={() => openCreatorOnTikTok(resolvedVideo)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              style={styles.creatorRowBtn}
+              style={styles.creatorChip}
             >
+              <Ionicons name="musical-notes-outline" size={11} color="#D9E5C3" />
               <Text style={styles.creatorHandleText}>
                 @{resolvedVideo.author.unique_id}
               </Text>
+              <Ionicons name="open-outline" size={10.5} color="rgba(248,245,239,0.68)" />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -1456,6 +1595,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           isSpeedBoosted,
           isAudioDucked,
           eatingMode,
+          hasSwipedOnce,
+          hasUnmutedOnce,
           viewportHeight: viewport.height,
         }}
         keyExtractor={(item, idx) => `${item.id || item.title}-${idx}`}
@@ -1478,6 +1619,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           <RefreshControl
             refreshing={isRefreshingFeed}
             onRefresh={handlePullRefresh}
+            progressViewOffset={Math.max(insets.top + 56, 64)}
             tintColor="#FFFCF7"
             colors={[colors.primary]}
           />
@@ -1497,9 +1639,23 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         <View style={styles.centerSoundFeedback} pointerEvents="none">
           <Ionicons
             name={isStreamMuted ? 'volume-mute' : 'volume-high'}
-            size={26}
+            size={24}
             color="#FFFFFF"
           />
+          <Text style={styles.centerSoundText}>
+            {isStreamMuted ? 'Muted' : 'Sound on'}
+          </Text>
+        </View>
+      ) : null}
+
+      {!hasSwipedOnce && !switchingLabel && !goalPickerOpen && !periodMenuOpen ? (
+        <View
+          style={[styles.topGestureHintPill, { top: Math.max(insets.top + 56, 64) }]}
+          pointerEvents="none"
+        >
+          <Text style={styles.topGestureHintText}>
+            Swipe up · Hold for 2x{isStreamMuted && !hasUnmutedOnce ? ' · Tap sound' : ''}
+          </Text>
         </View>
       ) : null}
 
@@ -1643,7 +1799,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
       {/* Goal Switcher & Weekly Plan Progress */}
       {goalPickerOpen ? (
         <View
-          style={[styles.goalPopover, { top: Math.max(insets.top + 52, 60) }]}
+          style={[
+            styles.goalPopover,
+            {
+              top: Math.max(insets.top + 52, 60),
+              maxHeight: Math.round(viewport.height * 0.6),
+            },
+          ]}
         >
           <View style={styles.goalChipsWrap}>
             {GOAL_CHIP_ORDER.map((gId) => {
@@ -1703,13 +1865,29 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             </View>
           </View>
 
-          {/* Today's Logged Plates (Real Editable Daily List) */}
+          {/* Today's Logged Plates (Compact cap — full list lives in Calendar) */}
           {todayPlates.length > 0 ? (
             <View style={styles.todayPlatesBlock}>
-              <Text style={styles.todayPlatesHeading}>
-                Today · {goalProgress.percent}%
-              </Text>
-              {todayPlates.slice(0, 4).map((plate) => (
+              <View style={styles.weeklyHeaderRow}>
+                <Text style={styles.todayPlatesHeading}>
+                  Today · {goalProgress.percent}%
+                </Text>
+                {todayPlates.length > 2 ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setGoalPickerOpen(false);
+                      setCalendarVisible(true);
+                    }}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    <Text style={styles.seeAllPlatesLink}>
+                      +{todayPlates.length - 2} more
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              {todayPlates.slice(0, 2).map((plate) => (
                 <View key={plate.id} style={styles.todayPlateRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.todayPlateTitle} numberOfLines={1}>
@@ -1785,6 +1963,12 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
             setGoalPickerOpen(false);
             setPeriodMenuOpen(false);
+            if (!livingMamaService.canUseScan()) {
+              openPaywall(
+                "You've used today's 2 free scans. Go Pro for unlimited plate & fridge scans."
+              );
+              return;
+            }
             setScannerVisible(true);
           }}
         >
@@ -1860,7 +2044,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         visible={talkSheetVisible}
         activeMeal={activeMeal}
         eatingMode={eatingMode}
-        onClose={() => setTalkSheetVisible(false)}
+        initialPrompt={talkInitialPrompt}
+        onConsumedInitialPrompt={() => setTalkInitialPrompt(null)}
+        onClose={() => {
+          setTalkInitialPrompt(null);
+          setTalkSheetVisible(false);
+        }}
+        onLimitReached={openPaywall}
         onExecuteActions={executeMamaActions}
       />
 
@@ -1899,7 +2089,14 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         mamaPose={mamaPose}
         onClose={() => setRecipeSheetOpen(false)}
         onToggleSave={handleToggleSaveActive}
-        onAskMama={() => setTalkSheetVisible(true)}
+        onAskMama={() => {
+          setTalkInitialPrompt(null);
+          setTalkSheetVisible(true);
+        }}
+        onAskSwap={() => {
+          setTalkInitialPrompt('Swap an ingredient');
+          setTalkSheetVisible(true);
+        }}
         onHideDish={executeDropActiveDish}
         onMarkEaten={handleMarkActiveMealEaten}
       />
@@ -1931,7 +2128,9 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         visible={calendarVisible}
         goalLabel={activeGoalCfg.shortLabel}
         streakCount={planStreak}
+        isPro={preferencesStore.isMamaPlus()}
         onClose={() => setCalendarVisible(false)}
+        onRequirePro={openPaywall}
         onRelogPlate={(plate: LoggedPlateItem) => {
           livingMamaService.logPlateCheck({
             dishName: plate.dishName,
@@ -1954,8 +2153,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
 
       <MamaPaywallModal
         visible={paywallVisible}
-        onClose={() => setPaywallVisible(false)}
+        reasonLabel={paywallReason}
+        onClose={() => {
+          setPaywallVisible(false);
+          setPaywallReason(undefined);
+        }}
         onSubscribed={() => {
+          setPaywallReason(undefined);
           setToastMessage('Mama Dish Pro unlocked.');
         }}
       />
@@ -1978,6 +2182,22 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     backgroundColor: '#121510',
+  },
+  ambientGlowImage: {
+    position: 'absolute',
+    top: -40,
+    left: -40,
+    right: -40,
+    bottom: -40,
+    opacity: 0.72,
+  },
+  ambientGlowScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(14, 17, 12, 0.28)',
   },
   tiltedBackCard: {
     position: 'absolute',
@@ -2141,6 +2361,11 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
+  seeAllPlatesLink: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: 'rgba(217, 229, 195, 0.9)',
+  },
   todayPlateRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2198,14 +2423,39 @@ const styles = StyleSheet.create({
   centerSoundFeedback: {
     position: 'absolute',
     alignSelf: 'center',
-    top: '45%',
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: 'rgba(16, 19, 15, 0.62)',
+    top: '44%',
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 24,
+    backgroundColor: 'rgba(16, 19, 15, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     zIndex: 40,
+  },
+  centerSoundText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  topGestureHintPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(18, 21, 17, 0.72)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(217, 229, 195, 0.25)',
+    zIndex: 28,
+  },
+  topGestureHintText: {
+    color: '#D9E5C3',
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.15,
   },
   speedBoostPill: {
     position: 'absolute',
@@ -2354,6 +2604,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
     gap: 11,
+    overflow: 'hidden',
     zIndex: 45,
   },
   modeSwitchRow: {
@@ -2481,6 +2732,37 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  capsuleShareBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  firstSwipeHintRow: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  firstSwipeHintText: {
+    color: 'rgba(217, 229, 195, 0.78)',
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  creatorChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(18, 21, 17, 0.66)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
   },
   creatorRowBtn: {
     alignSelf: 'flex-start',

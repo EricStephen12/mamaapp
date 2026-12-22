@@ -48,8 +48,9 @@ export default function App() {
     // sync remote pantry/saved meals/billing/OTA updates asynchronously so startup stays instant.
     const initApp = async () => {
       try {
+        // Hydrate auth scope FIRST so preferences & food calendar always read the right user bank
+        await tokenStore.init();
         await Promise.all([
-          tokenStore.init(),
           preferencesStore.init(),
           livingMamaService.init(),
           VideoService.hydrateCache(),

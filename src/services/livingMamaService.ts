@@ -112,6 +112,15 @@ export interface VisionScanResult {
   nextMealFocus: string;
 }
 
+export const FREE_DAILY_SCAN_LIMIT = 2;
+export const FREE_DAILY_CHAT_LIMIT = 5;
+
+interface DailyUsageCounters {
+  dateKey: string;
+  scansUsed: number;
+  chatsUsed: number;
+}
+
 interface PersistedMamaBrain {
   styleNote: string;
   memories: MamaMemoryItem[];
@@ -123,6 +132,7 @@ interface PersistedMamaBrain {
   seenDishes: string[];
   preferredMuted: boolean;
   eatingMode: EatingMode;
+  dailyUsage: DailyUsageCounters;
 }
 
 const DEFAULT_BRAIN: PersistedMamaBrain = {
@@ -136,6 +146,7 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   seenDishes: [],
   preferredMuted: true,
   eatingMode: 'home',
+  dailyUsage: { dateKey: '', scansUsed: 0, chatsUsed: 0 },
 };
 
 function formatDateKey(date: Date): string {
@@ -181,14 +192,29 @@ function getBrainStorageKey(): string {
 }
 
 let brainState: PersistedMamaBrain = { ...DEFAULT_BRAIN };
-let hasHydrated = false;
+let hasHydratedScope: string | null = null;
 let dedicatedEndpointUnavailable = false;
 const listeners = new Set<(state: PersistedMamaBrain) => void>();
+
+const SECURESTORE_CHUNK_SIZE = 1500;
 
 async function readStorage(key: string): Promise<string | null> {
   try {
     if (Platform.OS === 'web') {
       return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    }
+    const metaRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (metaRaw) {
+      const count = parseInt(metaRaw, 10);
+      if (Number.isFinite(count) && count > 0) {
+        const parts: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const chunk = await SecureStore.getItemAsync(`${key}__c${i}`);
+          if (chunk === null) return null;
+          parts.push(chunk);
+        }
+        return parts.join('');
+      }
     }
     return await SecureStore.getItemAsync(key);
   } catch {
@@ -208,7 +234,19 @@ async function writeStorage(key: string, value: string): Promise<void> {
       Platform.OS === 'ios'
         ? { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }
         : undefined;
-    await SecureStore.setItemAsync(key, value, options);
+
+    if (value.length <= SECURESTORE_CHUNK_SIZE) {
+      await SecureStore.setItemAsync(key, value, options);
+      await SecureStore.deleteItemAsync(`${key}__chunks`).catch(() => {});
+      return;
+    }
+
+    const totalChunks = Math.ceil(value.length / SECURESTORE_CHUNK_SIZE);
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = value.slice(i * SECURESTORE_CHUNK_SIZE, (i + 1) * SECURESTORE_CHUNK_SIZE);
+      await SecureStore.setItemAsync(`${key}__c${i}`, slice, options);
+    }
+    await SecureStore.setItemAsync(`${key}__chunks`, String(totalChunks), options);
   } catch {
     // Best-effort persistence
   }
@@ -476,8 +514,9 @@ export function getDishSpecificSignal(
 
 export const livingMamaService = {
   async init(): Promise<void> {
-    if (hasHydrated) return;
-    hasHydrated = true;
+    const scope = tokenStore.getActiveScope();
+    if (hasHydratedScope === scope) return;
+    hasHydratedScope = scope;
     const raw = await readStorage(getBrainStorageKey());
     if (raw) {
       const parsed = safeParseJson<Partial<PersistedMamaBrain>>(raw);
@@ -510,6 +549,50 @@ export const livingMamaService = {
       };
     }
     return brainState;
+  },
+
+  getDailyUsage(): DailyUsageCounters {
+    const today = getTodayKey();
+    if (!brainState.dailyUsage || brainState.dailyUsage.dateKey !== today) {
+      return { dateKey: today, scansUsed: 0, chatsUsed: 0 };
+    }
+    return brainState.dailyUsage;
+  },
+
+  getRemainingFreeScans(): number {
+    if (preferencesStore.isMamaPlus()) return Infinity;
+    return Math.max(0, FREE_DAILY_SCAN_LIMIT - this.getDailyUsage().scansUsed);
+  },
+
+  canUseScan(): boolean {
+    return this.getRemainingFreeScans() > 0;
+  },
+
+  recordScanUsed(): void {
+    const usage = this.getDailyUsage();
+    brainState = {
+      ...brainState,
+      dailyUsage: { ...usage, scansUsed: usage.scansUsed + 1 },
+    };
+    notifyBrainListeners();
+  },
+
+  getRemainingFreeChats(): number {
+    if (preferencesStore.isMamaPlus()) return Infinity;
+    return Math.max(0, FREE_DAILY_CHAT_LIMIT - this.getDailyUsage().chatsUsed);
+  },
+
+  canUseChat(): boolean {
+    return this.getRemainingFreeChats() > 0;
+  },
+
+  recordChatUsed(): void {
+    const usage = this.getDailyUsage();
+    brainState = {
+      ...brainState,
+      dailyUsage: { ...usage, chatsUsed: usage.chatsUsed + 1 },
+    };
+    notifyBrainListeners();
   },
 
   subscribe(listener: (state: PersistedMamaBrain) => void): () => void {
@@ -1030,37 +1113,127 @@ Return STRICT JSON ONLY:
       // Fall through to deterministic local intent parser if offline
     }
 
-    // Resilient offline / instant local command parser so Mama never goes dead on bad signal
+    // Resilient offline / instant local brain so Mama still reads the screen, goal, streak & answers naturally
     const lower = trimmed.toLowerCase();
     const fallbackActions: MamaCommandAction[] = [];
-    let fallbackReply = `Got you — keeping your ${goalCfg.shortLabel.toLowerCase()} front and center.`;
+    const activeTitle = liveState.activeMeal?.title;
+    const activeIngredients = liveState.activeMeal?.ingredients || [];
+    const streak = this.getPlanStreak();
+    const progressPct = this.getTodayGoalProgress().percent;
+    let fallbackReply = activeTitle
+      ? `Keeping your ${goalCfg.shortLabel.toLowerCase()} on track — ${activeTitle} is a solid pick right now.`
+      : `Keeping your ${goalCfg.shortLabel.toLowerCase()} front and center. Tell me what you're craving or holding.`;
     let fallbackMood: MamaPose = 'welcoming';
+    let fallbackChips: string[] = ['Something quicker', 'Swap an ingredient', 'Next dish'];
 
-    if (/\b(next|skip|another|swipe)\b/.test(lower)) {
+    if (/\b(next|skip|another|swipe|different)\b/.test(lower)) {
       fallbackActions.push({ type: 'SWIPE_NEXT' });
-      fallbackReply = 'Moving to the next plate for you.';
-    } else if (/\b(drop|hate|dislike|never show|remove)\b/.test(lower)) {
+      fallbackReply = 'Sliding to the next dish for you.';
+    } else if (/\b(drop|hate|dislike|never show|remove|not feeling)\b/.test(lower)) {
       fallbackActions.push({ type: 'DROP_DISH' });
-      fallbackReply = "Dropped it — you won't see that one again.";
+      fallbackReply = activeTitle
+        ? `Got it — hiding ${activeTitle} so it stays out of your feed.`
+        : "Dropped it — you won't see that one again.";
       fallbackMood = 'judging';
-    } else if (/\b(recipe|how to|steps|ingredients|cook this)\b/.test(lower)) {
+    } else if (/\b(recipe|how to|steps|ingredients|cook this|make this)\b/.test(lower)) {
       fallbackActions.push({ type: 'OPEN_RECIPE' });
-      fallbackReply = 'Pulling up the steps right below the video.';
+      fallbackReply = activeTitle
+        ? `Pulling up ${activeTitle} — check off ingredients or start a step timer right inside.`
+        : 'Pulling up the steps right below the video.';
       fallbackMood = 'cooking';
-    } else if (/\b(outside|buying|event|takeout|restaurant|street)\b/.test(lower)) {
-      fallbackActions.push({ type: 'STEER_FEED', focusQuery: trimmed, mode: 'outside' });
-      fallbackReply = `Switched to smart outside picks that still protect your ${goalCfg.shortLabel.toLowerCase()}.`;
-      fallbackMood = 'thinking';
-    } else if (trimmed.length >= 3) {
-      fallbackActions.push({ type: 'STEER_FEED', focusQuery: trimmed });
-      fallbackReply = `Tuning your stream around "${trimmed}" for ${goalCfg.shortLabel.toLowerCase()}.`;
+    } else if (/\b(good for|fit|goal|help|healthy|why this|skin|muscle|slim|debloat|curves|bulk)\b/.test(lower)) {
+      if (liveState.activeMeal) {
+        const benefit = getDishGoalBenefit(
+          {
+            title: liveState.activeMeal.title,
+            ingredients: activeIngredients.map((n) => ({ name: n, amount: '' })),
+            cookTimeMinutes: liveState.activeMeal.cookTimeMinutes,
+          },
+          pass.bodyGoal,
+          liveState.eatingMode
+        );
+        fallbackReply = `${activeTitle} works for ${goalCfg.shortLabel.toLowerCase()} — ${benefit.headline.toLowerCase()}.`;
+      } else {
+        fallbackReply = `You're at ${progressPct}% today${streak > 0 ? ` with a ${streak}-day streak` : ''}. Every on-goal plate counts.`;
+      }
       fallbackMood = 'delighted';
+      fallbackChips = ['Open recipe', 'Swap an ingredient', 'Next dish'];
+    } else if (/\b(swap|replace|instead|substitute|don't have|dont have)\b/.test(lower)) {
+      if (activeIngredients.length > 0) {
+        const main = activeIngredients[0];
+        const swapSuggestion = /chicken|turkey/i.test(main)
+          ? 'grilled fish or boiled eggs'
+          : /salmon|fish|tilapia|catfish/i.test(main)
+            ? 'sardines, tuna, or skinless chicken'
+            : /rice/i.test(main)
+              ? 'boiled sweet potato, yam, or oats'
+              : /spinach|ugu|greens/i.test(main)
+                ? 'cabbage, cucumber, or broccoli'
+                : /egg/i.test(main)
+                  ? 'beans, sardines, or lean chicken'
+                  : 'another whole protein or fresh veg you have';
+        fallbackReply = `No ${main.toLowerCase()}? Swap it for ${swapSuggestion} — still fits ${goalCfg.shortLabel.toLowerCase()}.`;
+      } else {
+        fallbackReply = 'Tell me what ingredient you want to replace and what you have around.';
+      }
+      fallbackMood = 'thinking';
+      fallbackChips = ['Open recipe', 'Next dish'];
+    } else if (/\b(quick|faster|fast|lazy|tired|10 min|5 min)\b/.test(lower)) {
+      fallbackActions.push({ type: 'STEER_FEED', focusQuery: 'quick boiled eggs salad' });
+      fallbackReply = `Finding quicker ${goalCfg.shortLabel.toLowerCase()} options under 10 minutes.`;
+      fallbackMood = 'delighted';
+    } else if (/\b(progress|streak|today|calendar|how am i doing)\b/.test(lower)) {
+      fallbackReply = `You're at ${progressPct}% toward ${goalCfg.shortLabel.toLowerCase()} today${streak > 0 ? ` on a ${streak}-day streak` : ''}. Keep it steady.`;
+      fallbackMood = 'delighted';
+    } else if (/^(hi|hey|hello|yo|sup|good morning|good afternoon|good evening|how far|mama)\b/.test(lower)) {
+      fallbackReply = activeTitle
+        ? `Hey — we're looking at ${activeTitle} right now. Feeling it, or want something else for your ${goalCfg.shortLabel.toLowerCase()}?`
+        : `Hey — glad you're here. What's the vibe for your ${goalCfg.shortLabel.toLowerCase()} today?`;
+      fallbackMood = 'welcoming';
+      fallbackChips = ['Does this fit my goal?', 'Something quicker', 'My streak'];
+    } else if (/\b(thanks|thank you|appreciate|love it|nice|cool|good|okay|ok|bet|alright|got it)\b/.test(lower) && lower.split(/\s+/).length <= 4) {
+      fallbackReply = activeTitle
+        ? `Anytime. Tap "Ate This" on ${activeTitle} if you make it so we count it toward today.`
+        : "Anytime — I'm right here whenever you're ready to eat.";
+      fallbackMood = 'delighted';
+      fallbackChips = ['Open recipe', 'Next dish'];
+    } else if (/\b(hungry|starving|what should i eat|what to eat|bored|idk|don't know|dont know)\b/.test(lower)) {
+      fallbackReply = activeTitle
+        ? `Start right here with ${activeTitle} (${liveState.activeMeal?.cookTimeMinutes || 15} min) — or hit Pick if you want me to decide.`
+        : `I got you — let's keep it simple and on plan for ${goalCfg.shortLabel.toLowerCase()}.`;
+      fallbackMood = 'hungry';
+      fallbackChips = ['Open recipe', 'Something quicker', 'Next dish'];
+    } else if (
+      /\b(i want|i crave|craving|show me|find me|only got|only have|i have|got only)\b/.test(lower) ||
+      /\b(egg|eggs|chicken|fish|salmon|tilapia|catfish|sardine|tuna|beef|suya|turkey|beans|rice|yam|plantain|oats|avocado|spinach|greens|salad|soup|broth|potato|cucumber|tomato|cabbage|smoothie|pasta|bread|noodle)\b/.test(lower)
+    ) {
+      fallbackActions.push({ type: 'STEER_FEED', focusQuery: trimmed });
+      fallbackReply = `Pulling ${goalCfg.shortLabel.toLowerCase()}-friendly ideas with that right now.`;
+      fallbackMood = 'delighted';
+    } else {
+      fallbackReply = activeTitle
+        ? `I hear you. Right now we've got ${activeTitle} up — ask for a swap, check how it fits ${goalCfg.shortLabel.toLowerCase()}, or tell me what's in your kitchen.`
+        : `I hear you — tell me what's in your kitchen or what you're craving and I'll line it up for ${goalCfg.shortLabel.toLowerCase()}.`;
+      fallbackMood = 'thinking';
+      fallbackChips = ['Does this fit my goal?', 'Swap an ingredient', 'Next dish'];
     }
+
+    const mamaTurn: MamaChatTurn = {
+      role: 'mama',
+      text: fallbackReply,
+      timestamp: Date.now(),
+    };
+    brainState = {
+      ...brainState,
+      recentTurns: [...brainState.recentTurns.slice(-10), userTurn, mamaTurn],
+    };
+    notifyBrainListeners();
 
     return {
       spokenReply: fallbackReply,
       mood: fallbackMood,
       actions: fallbackActions,
+      quickReplies: fallbackChips,
     };
   },
 

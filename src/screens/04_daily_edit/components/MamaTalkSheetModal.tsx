@@ -6,6 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   TextInput,
+  ScrollView,
   KeyboardAvoidingView,
   Platform,
   Animated,
@@ -27,7 +28,10 @@ interface MamaTalkSheetModalProps {
   visible: boolean;
   activeMeal: RolledMeal | null;
   eatingMode: EatingMode;
+  initialPrompt?: string | null;
+  onConsumedInitialPrompt?: () => void;
   onClose: () => void;
+  onLimitReached?: (reason: string) => void;
   onExecuteActions: (actions: MamaCommandAction[], spokenReply: string, mood: MamaPose) => void;
 }
 
@@ -35,7 +39,10 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
   visible,
   activeMeal,
   eatingMode,
+  initialPrompt,
+  onConsumedInitialPrompt,
   onClose,
+  onLimitReached,
   onExecuteActions,
 }) => {
   const bottomInset = useModalBottomInset(14);
@@ -43,21 +50,23 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const sessionKey = `${visible}-${activeMeal?.title || 'none'}`;
+  const scrollRef = useRef<any>(null);
   const [dialogState, setDialogState] = useState<{
     key: string;
     mamaText: string;
     pose: MamaPose;
-    lastUserText: string | null;
+    turns: { role: 'user' | 'mama'; text: string }[];
     chips: string[];
   }>({
     key: sessionKey,
     mamaText: '',
     pose: 'welcoming',
-    lastUserText: null,
+    turns: [],
     chips: [],
   });
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const autoSentPromptRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (visible) {
@@ -81,12 +90,12 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
   }, [visible, slideAnim, fadeAnim]);
 
   const defaultOpening = activeMeal
-    ? `We're looking at ${activeMeal.title}. Want a swap, only got a few ingredients, or want something different?`
-    : "What are you in the mood for, or what's in your kitchen right now?";
+    ? `Looking at ${activeMeal.title} — ask me anything about it, how it fits your goal, or what to swap.`
+    : "Hey — what are you craving or working with today?";
 
   const defaultChips = activeMeal
-    ? ['Swap an ingredient', 'Only got eggs & bread', 'Something quicker', 'Hide this dish']
-    : ['Only got eggs & bread', 'Buying food outside', 'High protein'];
+    ? ['Does this fit my goal?', 'Swap an ingredient', 'Something quicker', 'My streak']
+    : ['Something quick', 'My streak', 'Next dish'];
 
   const current =
     dialogState.key === sessionKey
@@ -95,7 +104,7 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
         key: sessionKey,
         mamaText: defaultOpening,
         pose: 'welcoming' as MamaPose,
-        lastUserText: null,
+        turns: [{ role: 'mama' as const, text: defaultOpening }],
         chips: defaultChips,
       };
 
@@ -122,14 +131,24 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
     const msg = (overrideMsg ?? input).trim();
     if (!msg || isSending) return;
 
+    if (!livingMamaService.canUseChat()) {
+      handleClose();
+      onLimitReached?.(
+        "You've used today's 5 free Mama chats. Go Pro for unlimited coaching anytime."
+      );
+      return;
+    }
+
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
+    livingMamaService.recordChatUsed();
     setInput('');
     setIsSending(true);
+    const baseTurns = current.turns.slice(-6);
     setDialogState({
       key: sessionKey,
       mamaText: 'Thinking...',
       pose: 'thinking',
-      lastUserText: msg,
+      turns: [...baseTurns, { role: 'user', text: msg }],
       chips: [],
     });
 
@@ -150,13 +169,17 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
       const nextChips =
         res.quickReplies && res.quickReplies.length > 0
           ? res.quickReplies
-          : ['Something else', 'Open recipe'];
+          : ['Open recipe', 'Swap an ingredient', 'Next dish'];
 
       setDialogState({
         key: sessionKey,
         mamaText: res.spokenReply,
         pose: res.mood,
-        lastUserText: msg,
+        turns: [
+          ...baseTurns,
+          { role: 'user' as const, text: msg },
+          { role: 'mama' as const, text: res.spokenReply },
+        ].slice(-8),
         chips: nextChips,
       });
 
@@ -173,6 +196,23 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
       setIsSending(false);
     }
   };
+
+  // Auto-fire contextual prompt when opened from e.g. "Swap item" inside the Recipe sheet
+  useEffect(() => {
+    if (!visible) {
+      autoSentPromptRef.current = null;
+      return;
+    }
+    const prompt = initialPrompt?.trim();
+    if (!prompt || autoSentPromptRef.current === prompt) return;
+    autoSentPromptRef.current = prompt;
+    const t = setTimeout(() => {
+      onConsumedInitialPrompt?.();
+      handleSend(prompt);
+    }, 180);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, initialPrompt]);
 
   if (!visible) return null;
 
@@ -206,24 +246,26 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
             },
           ]}
         >
-          {/* Top Row: Live Mama Avatar + Her Reply Right Beside Her */}
+          {/* Top Row: Live Mama Avatar + Header */}
           <View style={styles.mamaHeaderRow}>
             <View style={styles.mamaBadgeCircle}>
               <MamaCharacter
                 pose={current.pose}
-                size={54}
+                size={50}
                 isSpeaking={!isSending}
                 hideArms
               />
             </View>
 
-            <View style={{ flex: 1, gap: 4 }}>
-              {current.lastUserText ? (
-                <Text style={styles.userEchoText} numberOfLines={1}>
-                  You: {current.lastUserText}
-                </Text>
-              ) : null}
-              <Text style={styles.mamaReplyText}>{current.mamaText}</Text>
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={styles.mamaNameHeading}>Mama</Text>
+              <Text style={styles.mamaContextSub} numberOfLines={1}>
+                {activeMeal ? `Watching ${activeMeal.title}` : 'Your food coach'}
+                {Number.isFinite(livingMamaService.getRemainingFreeChats()) &&
+                livingMamaService.getRemainingFreeChats() <= 2
+                  ? ` · ${livingMamaService.getRemainingFreeChats()} free left today`
+                  : ''}
+              </Text>
             </View>
 
             <TouchableOpacity
@@ -234,6 +276,39 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
               <Ionicons name="close" size={18} color={colors.text.primary} />
             </TouchableOpacity>
           </View>
+
+          {/* Warm Scrollable Conversation Thread */}
+          <ScrollView
+            ref={scrollRef}
+            style={styles.threadScroll}
+            contentContainerStyle={styles.threadContent}
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          >
+            {current.turns.map((turn, idx) => (
+              <View
+                key={`${turn.role}-${idx}`}
+                style={[
+                  styles.bubble,
+                  turn.role === 'user' ? styles.userBubble : styles.mamaBubble,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.bubbleText,
+                    turn.role === 'user' ? styles.userBubbleText : styles.mamaBubbleText,
+                  ]}
+                >
+                  {turn.text}
+                </Text>
+              </View>
+            ))}
+            {isSending ? (
+              <View style={[styles.bubble, styles.mamaBubble]}>
+                <Text style={styles.thinkingText}>Thinking...</Text>
+              </View>
+            ) : null}
+          </ScrollView>
 
           {/* Natural Tappable Follow-Ups */}
           {current.chips.length > 0 && !isSending ? (
@@ -320,16 +395,54 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  userEchoText: {
+  mamaNameHeading: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: colors.text.primary,
+  },
+  mamaContextSub: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
     color: colors.text.secondary,
   },
-  mamaReplyText: {
-    fontSize: 15,
-    fontWeight: '600',
+  threadScroll: {
+    maxHeight: 200,
+  },
+  threadContent: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  bubble: {
+    maxWidth: '88%',
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+  },
+  mamaBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.08)',
+  },
+  userBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: colors.primary,
+  },
+  bubbleText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  mamaBubbleText: {
     color: colors.text.primary,
-    lineHeight: 21,
+  },
+  userBubbleText: {
+    color: '#FFFFFF',
+  },
+  thinkingText: {
+    fontSize: 13.5,
+    fontStyle: 'italic',
+    color: colors.text.secondary,
   },
   closeCircle: {
     width: 32,

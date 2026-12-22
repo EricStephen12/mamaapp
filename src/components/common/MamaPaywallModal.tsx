@@ -32,6 +32,8 @@ export interface MamaPaywallProps {
   onSubscribed?: () => void;
   /** 'onboarding' shows the soft-paywall welcome FOMO layout with a clear Free continue button */
   context?: 'default' | 'onboarding';
+  /** Optional contextual explanation shown when triggered by a soft daily limit */
+  reasonLabel?: string;
   countryName?: string;
   budgetLabel?: string;
 }
@@ -46,6 +48,7 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
   onClose,
   onSubscribed,
   context = 'default',
+  reasonLabel,
   countryName,
   budgetLabel,
 }) => {
@@ -82,7 +85,7 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
     }
     mamaAlert.alert(
       'Terms of Service',
-      'Mama Dish Pro unlocks unlimited daily rolls, free healthy meal swaps, and 2x home-cook XP. Subscriptions renew automatically through your Google Play or App Store account unless canceled at least 24 hours before the renewal date.'
+      'Mama Dish Pro unlocks unlimited plate scans, unlimited Mama coaching, and your full 90-day food calendar. Subscriptions renew automatically through your Google Play or App Store account unless canceled at least 24 hours before the renewal date.'
     );
   };
 
@@ -258,14 +261,16 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
             ) : null}
 
             <Text style={styles.heroTitle}>
-              {isOnboarding ? "Don't stop at 2 rolls a day." : 'Mama Dish Pro'}
+              {isOnboarding ? 'Keep your plan on track.' : 'Mama Dish Pro'}
             </Text>
             <Text style={styles.heroSubtitle}>
-              {isOnboarding
-                ? budgetLabel
-                  ? `Your ${budgetLabel} week is set. Unlock unlimited rolls & instant healthy swaps.`
-                  : 'Free caps at 2 rolls/day. Unlock unlimited picks & instant healthy swaps.'
-                : 'Unlimited meal decisions. Zero daily caps.'}
+              {reasonLabel
+                ? reasonLabel
+                : isOnboarding
+                  ? budgetLabel
+                    ? `Your ${budgetLabel} week is set. Go Pro for unlimited scans & full coaching.`
+                    : 'Your video feed stays free forever. Go Pro for unlimited scans & Mama coaching.'
+                  : 'Video feed stays free forever. Go Pro for unlimited scans, coaching & full history.'}
             </Text>
           </View>
 
@@ -281,7 +286,7 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
               <View style={styles.perkDivider} />
 
               <View style={styles.compareRow}>
-                <Text style={styles.compareLabel}>Daily Dice Rolls</Text>
+                <Text style={styles.compareLabel}>Plate & Fridge Scans</Text>
                 <Text style={styles.compareValFree}>2 / day</Text>
                 <Text style={styles.compareValPro}>Unlimited</Text>
               </View>
@@ -289,28 +294,28 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
               <View style={styles.perkDivider} />
 
               <View style={styles.compareRow}>
-                <Text style={styles.compareLabel}>Healthy Swaps</Text>
-                <Text style={styles.compareValFree}>50 XP</Text>
-                <Text style={styles.compareValPro}>Free</Text>
+                <Text style={styles.compareLabel}>Mama Talk Coaching</Text>
+                <Text style={styles.compareValFree}>5 / day</Text>
+                <Text style={styles.compareValPro}>Unlimited</Text>
               </View>
 
               <View style={styles.perkDivider} />
 
               <View style={styles.compareRow}>
-                <Text style={styles.compareLabel}>Home-Cook XP</Text>
-                <Text style={styles.compareValFree}>1x</Text>
-                <Text style={styles.compareValPro}>2x Faster</Text>
+                <Text style={styles.compareLabel}>Food Calendar</Text>
+                <Text style={styles.compareValFree}>This month</Text>
+                <Text style={styles.compareValPro}>Full History</Text>
               </View>
             </View>
           ) : (
             <View style={styles.perksCard}>
               <View style={styles.perkRow}>
                 <View style={styles.perkIconWrap}>
-                  <Ionicons name="dice" size={20} color={colors.primary} />
+                  <Ionicons name="scan" size={20} color={colors.primary} />
                 </View>
                 <View style={styles.perkTextWrap}>
-                  <Text style={styles.perkTitle}>Unlimited Daily Rolls</Text>
-                  <Text style={styles.perkDesc}>Roll until you land on the exact meal you want.</Text>
+                  <Text style={styles.perkTitle}>Unlimited Plate & Fridge Scans</Text>
+                  <Text style={styles.perkDesc}>Snap any meal or fridge with zero daily caps.</Text>
                 </View>
               </View>
 
@@ -318,11 +323,11 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
 
               <View style={styles.perkRow}>
                 <View style={styles.perkIconWrap}>
-                  <Ionicons name="leaf" size={20} color={colors.primary} />
+                  <Ionicons name="chatbubbles" size={20} color={colors.primary} />
                 </View>
                 <View style={styles.perkTextWrap}>
-                  <Text style={styles.perkTitle}>Free Healthy Swaps</Text>
-                  <Text style={styles.perkDesc}>Lighter variations on any dish with zero XP cost.</Text>
+                  <Text style={styles.perkTitle}>Unlimited Mama Coaching</Text>
+                  <Text style={styles.perkDesc}>Ask for swaps, check goal fit, and steer meals anytime.</Text>
                 </View>
               </View>
 
@@ -330,11 +335,11 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
 
               <View style={styles.perkRow}>
                 <View style={styles.perkIconWrap}>
-                  <Ionicons name="flame" size={20} color={colors.primary} />
+                  <Ionicons name="calendar" size={20} color={colors.primary} />
                 </View>
                 <View style={styles.perkTextWrap}>
-                  <Text style={styles.perkTitle}>2x Kitchen XP</Text>
-                  <Text style={styles.perkDesc}>Earn +100 XP every time you cook at home.</Text>
+                  <Text style={styles.perkTitle}>Full 90-Day Food Calendar</Text>
+                  <Text style={styles.perkDesc}>Look back over every month and protect your streak.</Text>
                 </View>
               </View>
             </View>
@@ -510,7 +515,7 @@ export const MamaPaywallContent: React.FC<MamaPaywallProps> = ({
             activeOpacity={0.7}
             disabled={loading}
           >
-            <Text style={styles.continueFreeText}>Continue free (2 rolls/day)</Text>
+            <Text style={styles.continueFreeText}>Continue with free plan</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -523,6 +528,7 @@ export const MamaPaywallModal: React.FC<MamaPaywallProps & { visible: boolean }>
   onClose,
   onSubscribed,
   context,
+  reasonLabel,
   countryName,
   budgetLabel,
 }) => {
@@ -540,6 +546,7 @@ export const MamaPaywallModal: React.FC<MamaPaywallProps & { visible: boolean }>
         onClose={onClose}
         onSubscribed={onSubscribed}
         context={context}
+        reasonLabel={reasonLabel}
         countryName={countryName}
         budgetLabel={budgetLabel}
       />

@@ -104,10 +104,15 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
   // Resolve real cooking video as soon as the rolled meal arrives
   useEffect(() => {
     if (!visible || !meal?.title) return;
-    if (VideoService.getCachedVideo(meal.title)) return;
+    const videoOpts = { goal: kitchenPass.bodyGoal, mode: 'home' as const };
+    if (VideoService.getCachedVideo(meal.title, videoOpts)) return;
 
     let isCancelled = false;
-    VideoService.resolveCookingVideo(meal.title, meal.ingredients?.map((i) => i.name))
+    VideoService.resolveCookingVideo(
+      meal.title,
+      meal.ingredients?.map((i) => i.name),
+      videoOpts
+    )
       .then((data) => {
         if (!isCancelled && data) {
           setVideoEntry({ title: meal.title, data });
@@ -118,7 +123,7 @@ export const RollRevealModal: React.FC<RollRevealModalProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [visible, meal?.title, meal?.ingredients]);
+  }, [visible, meal?.title, meal?.ingredients, kitchenPass.bodyGoal]);
 
   const runLuxuryRevealTransition = useCallback(() => {
     if (hasTriggeredRevealRef.current) return;

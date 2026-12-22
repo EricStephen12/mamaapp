@@ -5,6 +5,8 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  TextInput,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -13,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
 import { colors } from '../../theme/colors';
+import { typography } from '../../theme/typography';
 import {
   preferencesStore,
   SUPPORTED_COUNTRIES,
@@ -21,8 +24,9 @@ import {
 } from '../../services/preferencesStore';
 import { pantryService } from '../../services/api/pantryService';
 import { getCurrentTimeOfDay, rollService } from '../../services/api/rollService';
-import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
 import { livingMamaService } from '../../services/livingMamaService';
+import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
+import { MamaCharacter } from '../../components/common/MamaCharacter';
 import { playRevealThudHaptics } from '../../utils/mamaHaptics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MakeItYours'>;
@@ -37,30 +41,50 @@ function detectDefaultCountryId(fallback?: string): string {
     if (/Accra/i.test(tz)) return 'GH';
     if (/Nairobi/i.test(tz)) return 'KE';
     if (/Johannesburg/i.test(tz)) return 'ZA';
+    if (/Douala/i.test(tz)) return 'CM';
+    if (/Dakar/i.test(tz)) return 'SN';
+    if (/Abidjan/i.test(tz)) return 'CI';
+    if (/Dar_es_Salaam/i.test(tz)) return 'TZ';
+    if (/Kampala/i.test(tz)) return 'UG';
+    if (/Kigali/i.test(tz)) return 'RW';
+    if (/Addis_Ababa/i.test(tz)) return 'ET';
+    if (/Cairo/i.test(tz)) return 'EG';
+    if (/Casablanca/i.test(tz)) return 'MA';
+    if (/Dublin/i.test(tz)) return 'IE';
+    if (/Paris/i.test(tz)) return 'FR';
+    if (/Berlin/i.test(tz)) return 'DE';
+    if (/Amsterdam/i.test(tz)) return 'NL';
+    if (/Madrid/i.test(tz)) return 'ES';
+    if (/Rome/i.test(tz)) return 'IT';
+    if (/Lisbon/i.test(tz)) return 'PT';
+    if (/Dubai/i.test(tz)) return 'AE';
+    if (/Riyadh/i.test(tz)) return 'SA';
+    if (/Kolkata|Calcutta/i.test(tz)) return 'IN';
+    if (/Jamaica/i.test(tz)) return 'JM';
+    if (/Sao_Paulo|Recife|Bahia/i.test(tz)) return 'BR';
     if (/London/i.test(tz)) return 'GB';
     if (/Sydney|Melbourne|Brisbane|Perth/i.test(tz)) return 'AU';
     if (/Toronto|Vancouver|Montreal/i.test(tz)) return 'CA';
-    if (/Europe\//i.test(tz)) return 'EU';
+    if (/Europe\//i.test(tz)) return 'FR';
     if (/America\//i.test(tz)) return 'US';
   } catch {}
   return 'NG';
 }
 
-const GOAL_CARDS: {
+const GOAL_ROWS: {
   id: BodyGoal;
   title: string;
-  subtitle: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  note: string;
 }[] = [
-  { id: 'muscle_gym', title: 'Gym Muscle', subtitle: 'High protein recovery', icon: 'barbell-outline' },
-  { id: 'curves_glutes', title: 'Curves & Hips', subtitle: 'Protein + clean carbs', icon: 'body-outline' },
-  { id: 'reduce_weight', title: 'Slim & Debloat', subtitle: 'Light, lean & filling', icon: 'leaf-outline' },
-  { id: 'clear_skin', title: 'Clear Skin', subtitle: 'Low-oil glow whole foods', icon: 'water-outline' },
-  { id: 'add_weight', title: 'Clean Bulk', subtitle: 'Dense real-food calories', icon: 'flame-outline' },
-  { id: 'balanced', title: 'Daily Energy', subtitle: 'Steady all-day fuel', icon: 'fitness-outline' },
+  { id: 'clear_skin', title: 'Clear skin', note: 'Omega-rich fish, greens, low grease' },
+  { id: 'reduce_weight', title: 'Slim & debloat', note: 'Light, filling, high-satiety plates' },
+  { id: 'muscle_gym', title: 'Build muscle', note: 'High protein recovery meals' },
+  { id: 'curves_glutes', title: 'Curves & hips', note: 'Protein paired with slow carbs' },
+  { id: 'add_weight', title: 'Clean bulk', note: 'Dense real-food calories' },
+  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash' },
 ];
 
-const QUICK_STAPLES = [
+const LOVE_ITEMS = [
   'Eggs',
   'Chicken',
   'Fish',
@@ -73,25 +97,26 @@ const QUICK_STAPLES = [
   'Avocado',
 ];
 
-const QUICK_DIET_SKIPS = [
-  { id: 'dairy-free', label: 'No Dairy' },
-  { id: 'halal', label: 'Halal' },
-  { id: 'no-pork', label: 'No Pork' },
-  { id: 'vegetarian', label: 'Vegetarian' },
-  { id: 'gluten-free', label: 'Gluten-Free' },
-  { id: 'low-spice', label: 'Less Pepper' },
+const SKIP_ITEMS = [
+  { id: 'dairy-free', label: 'Dairy' },
+  { id: 'halal', label: 'Non-halal' },
+  { id: 'no-pork', label: 'Pork' },
+  { id: 'vegetarian', label: 'Meat' },
+  { id: 'gluten-free', label: 'Gluten' },
+  { id: 'low-spice', label: 'Heavy pepper' },
 ];
 
 export const MakeItYours: React.FC<Props> = ({ navigation }) => {
   const existingPass = preferencesStore.getKitchenPass();
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedGoal, setSelectedGoal] = useState<BodyGoal>(
-    existingPass.bodyGoal || 'muscle_gym'
+    existingPass.bodyGoal || 'clear_skin'
   );
   const [selectedCountryId, setSelectedCountryId] = useState<string>(() =>
     detectDefaultCountryId(existingPass.country)
   );
   const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
   const [selectedStaples, setSelectedStaples] = useState<string[]>([
     'Eggs',
     'Chicken',
@@ -101,9 +126,35 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
     existingPass.dietaryRestrictions?.filter((d) => d !== 'none') || []
   );
 
+  const stepFade = useRef(new Animated.Value(1)).current;
+  const stepY = useRef(new Animated.Value(0)).current;
   const hasLaunchedRef = useRef(false);
   const selectedCountry =
     SUPPORTED_COUNTRIES.find((c) => c.id === selectedCountryId) || SUPPORTED_COUNTRIES[0];
+
+  const transitionToStep = (nextStep: 1 | 2) => {
+    Animated.timing(stepFade, {
+      toValue: 0,
+      duration: 120,
+      useNativeDriver: true,
+    }).start(() => {
+      setStep(nextStep);
+      stepY.setValue(12);
+      Animated.parallel([
+        Animated.timing(stepFade, {
+          toValue: 1,
+          duration: 210,
+          useNativeDriver: true,
+        }),
+        Animated.spring(stepY, {
+          toValue: 0,
+          damping: 20,
+          stiffness: 180,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    });
+  };
 
   const finishOnboarding = useCallback(
     (overrideGoal?: BodyGoal) => {
@@ -138,7 +189,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
   const handlePickGoal = (goalId: BodyGoal) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSelectedGoal(goalId);
-    setStep(2);
+    transitionToStep(2);
   };
 
   const toggleStaple = (item: string) => {
@@ -155,28 +206,31 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
     );
   };
 
+  const filteredCountries = SUPPORTED_COUNTRIES.filter((c) =>
+    c.name.toLowerCase().includes(countrySearch.trim().toLowerCase())
+  );
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="dark" />
       <KitchenAtmosphere period={getCurrentTimeOfDay()} />
 
-      {/* Minimal 2-Step TikTok-Style Top Bar */}
+      {/* Calm Warm Editorial Header */}
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
           {step === 2 ? (
             <TouchableOpacity
-              style={styles.backBtn}
+              style={styles.iconCircle}
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
-                setStep(1);
+                transitionToStep(1);
               }}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityLabel="Go back"
+              accessibilityLabel="Back"
             >
               <Ionicons name="arrow-back" size={18} color={colors.text.primary} />
             </TouchableOpacity>
           ) : (
-            <View style={{ width: 34 }} />
+            <Text style={styles.brandMark}>mama</Text>
           )}
 
           <TouchableOpacity
@@ -185,8 +239,9 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
               Haptics.selectionAsync().catch(() => {});
               setShowCountryPicker((p) => !p);
             }}
+            activeOpacity={0.8}
           >
-            <Ionicons name="globe-outline" size={13} color={colors.primary} />
+            <Ionicons name="location-outline" size={12.5} color={colors.primary} />
             <Text style={styles.countryPillText}>{selectedCountry.name}</Text>
             <Ionicons name="chevron-down" size={12} color={colors.text.secondary} />
           </TouchableOpacity>
@@ -200,19 +255,28 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
         </TouchableOpacity>
       </View>
 
-      {/* Progress Bar */}
+      {/* Hairline Progress Indicator */}
       <View style={styles.progressTrackWrap}>
-        <View style={[styles.progressTrackFill, { width: `${(step / 2) * 100}%` }]} />
+        <View style={[styles.progressTrackFill, { width: step === 1 ? '50%' : '100%' }]} />
       </View>
 
+      {/* Searchable Country Drawer */}
       {showCountryPicker ? (
-        <View style={styles.countryStripWrap}>
+        <View style={styles.countryDrawer}>
+          <TextInput
+            style={styles.countrySearchInput}
+            value={countrySearch}
+            onChangeText={setCountrySearch}
+            placeholder="Find your country..."
+            placeholderTextColor={colors.text.muted}
+            autoCorrect={false}
+          />
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.countryStripContent}
           >
-            {SUPPORTED_COUNTRIES.filter((c) => c.id !== 'custom').map((c) => {
+            {filteredCountries.map((c) => {
               const active = c.id === selectedCountryId;
               return (
                 <TouchableOpacity
@@ -222,6 +286,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
                     Haptics.selectionAsync().catch(() => {});
                     setSelectedCountryId(c.id);
                     setShowCountryPicker(false);
+                    setCountrySearch('');
                   }}
                 >
                   <Text
@@ -244,107 +309,122 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {step === 1 ? (
-          <View style={styles.stepWrap}>
-            <Text style={styles.stepEyebrow}>STEP 1 OF 2</Text>
-            <Text style={styles.headline}>Pick your food goal</Text>
-            <Text style={styles.subhead}>
-              Your feed tunes immediately to what you tap.
-            </Text>
+        <Animated.View
+          style={{
+            gap: 24,
+            opacity: stepFade,
+            transform: [{ translateY: stepY }],
+          }}
+        >
+          {/* Editorial Greeting with Live Mama Anchor */}
+          <View style={styles.heroRow}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={styles.headline}>
+                {step === 1 ? 'What are we eating for?' : 'Any foods to keep or skip?'}
+              </Text>
+              <Text style={styles.subhead}>
+                {step === 1
+                  ? 'Tap one — your feed tunes immediately.'
+                  : 'Optional. Helps Mama keep your feed spot-on.'}
+              </Text>
+            </View>
+            <View style={styles.mamaAnchor}>
+              <MamaCharacter
+                pose={step === 1 ? 'welcoming' : 'delighted'}
+                size={60}
+                isSpeaking={false}
+                hideArms
+              />
+            </View>
+          </View>
 
-            <View style={styles.goalGrid}>
-              {GOAL_CARDS.map((card) => {
-                const selected = card.id === selectedGoal;
+          {step === 1 ? (
+            /* Tactile Printed-Menu Paper Card (warm, calm, unmistakably Mama) */
+            <View style={styles.menuCard}>
+              {GOAL_ROWS.map((row, idx) => {
+                const selected = row.id === selectedGoal;
+                const isLast = idx === GOAL_ROWS.length - 1;
                 return (
                   <TouchableOpacity
-                    key={card.id}
-                    style={[styles.goalCard, selected && styles.goalCardSelected]}
-                    onPress={() => handlePickGoal(card.id)}
-                    activeOpacity={0.82}
+                    key={row.id}
+                    style={[
+                      styles.menuRow,
+                      !isLast && styles.menuRowDivider,
+                      selected && styles.menuRowSelected,
+                    ]}
+                    onPress={() => handlePickGoal(row.id)}
+                    activeOpacity={0.78}
                   >
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[styles.rowTitle, selected && styles.rowTitleSelected]}>
+                        {row.title}
+                      </Text>
+                      <Text style={styles.rowNote}>{row.note}</Text>
+                    </View>
                     <View
                       style={[
-                        styles.goalIconWrap,
-                        selected && styles.goalIconWrapSelected,
+                        styles.rowArrowCircle,
+                        selected && styles.rowArrowCircleSelected,
                       ]}
                     >
                       <Ionicons
-                        name={card.icon}
-                        size={20}
+                        name={selected ? 'checkmark' : 'arrow-forward'}
+                        size={15}
                         color={selected ? '#FFFFFF' : colors.primary}
                       />
                     </View>
-                    <Text
-                      style={[
-                        styles.goalCardTitle,
-                        selected && styles.goalCardTitleSelected,
-                      ]}
-                    >
-                      {card.title}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.goalCardSub,
-                        selected && styles.goalCardSubSelected,
-                      ]}
-                    >
-                      {card.subtitle}
-                    </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-          </View>
-        ) : (
-          <View style={styles.stepWrap}>
-            <Text style={styles.stepEyebrow}>STEP 2 OF 2 · OPTIONAL</Text>
-            <Text style={styles.headline}>Foods you love or skip</Text>
-            <Text style={styles.subhead}>
-              Quick tap so we never show foods you don’t eat.
-            </Text>
+          ) : (
+            <View style={styles.stepTwoCard}>
+              <View style={styles.sectionBlock}>
+                <Text style={styles.sectionHeading}>Keep around</Text>
+                <View style={styles.inlineWrap}>
+                  {LOVE_ITEMS.map((item) => {
+                    const active = selectedStaples.includes(item);
+                    return (
+                      <TouchableOpacity
+                        key={item}
+                        style={[styles.chip, active && styles.chipOn]}
+                        onPress={() => toggleStaple(item)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextOn]}>
+                          {item}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
 
-            <Text style={styles.groupLabel}>Foods you usually eat</Text>
-            <View style={styles.chipsWrap}>
-              {QUICK_STAPLES.map((item) => {
-                const active = selectedStaples.includes(item);
-                return (
-                  <TouchableOpacity
-                    key={item}
-                    style={[styles.chip, active && styles.chipActive]}
-                    onPress={() => toggleStaple(item)}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {item}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+              <View style={styles.sectionDivider} />
 
-            <Text style={[styles.groupLabel, { marginTop: 14 }]}>Anything to skip?</Text>
-            <View style={styles.chipsWrap}>
-              {QUICK_DIET_SKIPS.map((d) => {
-                const active = selectedDiets.includes(d.id);
-                return (
-                  <TouchableOpacity
-                    key={d.id}
-                    style={[styles.chip, active && styles.chipSkipActive]}
-                    onPress={() => toggleDiet(d.id)}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}
-                    >
-                      {d.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+              <View style={styles.sectionBlock}>
+                <Text style={styles.sectionHeading}>Skip completely</Text>
+                <View style={styles.inlineWrap}>
+                  {SKIP_ITEMS.map((d) => {
+                    const active = selectedDiets.includes(d.id);
+                    return (
+                      <TouchableOpacity
+                        key={d.id}
+                        style={[styles.chip, active && styles.chipSkip]}
+                        onPress={() => toggleDiet(d.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextOn]}>
+                          {d.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
             </View>
-          </View>
-        )}
+          )}
+        </Animated.View>
       </ScrollView>
 
       {step === 2 ? (
@@ -354,7 +434,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
             onPress={() => finishOnboarding()}
             activeOpacity={0.88}
           >
-            <Text style={styles.startBtnText}>Start Watching</Text>
+            <Text style={styles.startBtnText}>Watch my feed</Text>
             <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
@@ -372,8 +452,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 8,
+    paddingHorizontal: 20,
+    paddingTop: 10,
     paddingBottom: 10,
   },
   topLeft: {
@@ -381,18 +461,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  backBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(36, 40, 32, 0.08)',
+  brandMark: {
+    fontSize: 23,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '700',
+    color: colors.text.primary,
+    letterSpacing: -0.6,
+  },
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.09)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   countryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: '#FFFFFF',
     paddingHorizontal: 11,
     paddingVertical: 6,
@@ -411,24 +500,36 @@ const styles = StyleSheet.create({
     color: colors.text.secondary,
   },
   progressTrackWrap: {
-    height: 3,
-    marginHorizontal: 18,
+    height: 2.5,
+    marginHorizontal: 20,
     borderRadius: 2,
-    backgroundColor: 'rgba(36, 40, 32, 0.1)',
+    backgroundColor: 'rgba(36, 40, 32, 0.08)',
     overflow: 'hidden',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   progressTrackFill: {
     height: '100%',
     borderRadius: 2,
     backgroundColor: colors.primary,
   },
-  countryStripWrap: {
-    paddingVertical: 6,
+  countryDrawer: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 6,
+    gap: 8,
+  },
+  countrySearchInput: {
+    height: 40,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.1)',
+    color: colors.text.primary,
+    fontSize: 13.5,
   },
   countryStripContent: {
-    paddingHorizontal: 18,
-    gap: 8,
+    gap: 7,
   },
   countryOption: {
     paddingHorizontal: 12,
@@ -436,7 +537,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: 'rgba(36, 40, 32, 0.1)',
+    borderColor: 'rgba(36, 40, 32, 0.09)',
   },
   countryOptionActive: {
     backgroundColor: colors.primary,
@@ -444,140 +545,189 @@ const styles = StyleSheet.create({
   },
   countryOptionText: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.text.primary,
   },
   countryOptionTextActive: {
     color: '#FFFFFF',
+    fontWeight: '700',
   },
   scrollBody: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 18,
-    paddingTop: 18,
+    paddingHorizontal: 20,
+    paddingTop: 22,
     paddingBottom: 28,
   },
-  stepWrap: {
-    gap: 8,
+  heroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
-  stepEyebrow: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: colors.primary,
-    letterSpacing: 0.8,
+  mamaAnchor: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#58673A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    shadowColor: '#242820',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 6,
   },
   headline: {
-    fontSize: 30,
-    fontWeight: '800',
+    fontSize: 31,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '700',
     color: colors.text.primary,
     letterSpacing: -0.6,
+    lineHeight: 36,
   },
   subhead: {
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: '500',
     color: colors.text.secondary,
-    marginBottom: 14,
     lineHeight: 20,
   },
-  goalGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 11,
-  },
-  goalCard: {
-    width: '48.2%',
+  menuCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 15,
-    gap: 7,
-    borderWidth: 1.5,
-    borderColor: 'rgba(36, 40, 32, 0.08)',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.07)',
+    paddingHorizontal: 18,
+    paddingVertical: 4,
+    shadowColor: '#242820',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.06,
+    shadowRadius: 20,
+    elevation: 4,
   },
-  goalCardSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 16,
   },
-  goalIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(88, 103, 58, 0.12)',
+  menuRowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(36, 40, 32, 0.09)',
+  },
+  menuRowSelected: {
+    backgroundColor: 'rgba(88, 103, 58, 0.06)',
+    marginHorizontal: -12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+  },
+  rowTitle: {
+    fontSize: 18,
+    fontFamily: typography.fontFamily.serif,
+    fontWeight: '600',
+    color: colors.text.primary,
+    letterSpacing: -0.2,
+  },
+  rowTitleSelected: {
+    color: colors.primary,
+  },
+  rowNote: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: colors.text.secondary,
+  },
+  rowArrowCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(88, 103, 58, 0.1)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  goalIconWrapSelected: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  rowArrowCircleSelected: {
+    backgroundColor: colors.primary,
   },
-  goalCardTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: colors.text.primary,
+  stepTwoCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(36, 40, 32, 0.07)',
+    padding: 18,
+    gap: 18,
+    shadowColor: '#242820',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.06,
+    shadowRadius: 20,
+    elevation: 4,
   },
-  goalCardTitleSelected: {
-    color: '#FFFFFF',
+  sectionBlock: {
+    gap: 11,
   },
-  goalCardSub: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.text.secondary,
+  sectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(36, 40, 32, 0.09)',
   },
-  goalCardSubSelected: {
-    color: 'rgba(255, 255, 255, 0.85)',
-  },
-  groupLabel: {
+  sectionHeading: {
     fontSize: 13.5,
     fontWeight: '800',
-    color: colors.text.primary,
-    marginBottom: 8,
+    color: colors.primary,
+    letterSpacing: 0.2,
   },
-  chipsWrap: {
+  inlineWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 9,
+    gap: 8,
   },
   chip: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 9,
     borderRadius: 18,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(36, 40, 32, 0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(36, 40, 32, 0.12)',
+    borderColor: 'rgba(36, 40, 32, 0.08)',
   },
-  chipActive: {
+  chipOn: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  chipSkipActive: {
+  chipSkip: {
     backgroundColor: '#2B3126',
     borderColor: '#2B3126',
   },
   chipText: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.text.primary,
   },
-  chipTextActive: {
+  chipTextOn: {
     color: '#FFFFFF',
+    fontWeight: '700',
   },
   footerWrap: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 14,
   },
   startBtn: {
-    height: 52,
-    borderRadius: 26,
+    height: 54,
+    borderRadius: 27,
     backgroundColor: colors.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 6,
   },
   startBtnText: {
     fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
+    letterSpacing: -0.2,
   },
 });
 

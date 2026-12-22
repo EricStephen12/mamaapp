@@ -30,6 +30,7 @@ interface RecipeHalfSheetProps {
   onClose: () => void;
   onToggleSave: () => void;
   onAskMama: () => void;
+  onAskSwap?: () => void;
   onHideDish?: () => void;
   onMarkEaten: () => void;
 }
@@ -72,6 +73,7 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
   onClose,
   onToggleSave,
   onAskMama,
+  onAskSwap,
   onHideDish,
   onMarkEaten,
 }) => {
@@ -339,14 +341,14 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
 
             <TouchableOpacity
               style={styles.utilityChip}
-              onPress={() => animateClose(onAskMama)}
+              onPress={() => animateClose(onAskSwap || onAskMama)}
             >
               <Ionicons
-                name="chatbubble-outline"
-                size={13.5}
+                name="swap-horizontal-outline"
+                size={14}
                 color={colors.primary}
               />
-              <Text style={styles.utilityChipText}>Ask a swap</Text>
+              <Text style={styles.utilityChipText}>Swap item</Text>
             </TouchableOpacity>
 
             <View style={{ flex: 1 }} />

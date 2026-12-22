@@ -7,6 +7,7 @@ import {
   Image,
   Linking,
   PanResponder,
+  Animated,
   StyleProp,
   ViewStyle,
 } from 'react-native';
@@ -94,6 +95,32 @@ function formatSeconds(sec: number): string {
   return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
+// Global guard guaranteeing only ONE video player can ever play or emit sound at once
+let activeNativePlayer: { pause: () => void; muted: boolean } | null = null;
+
+function claimActivePlayer(p: { pause: () => void; muted: boolean; play: () => void }) {
+  if (activeNativePlayer && activeNativePlayer !== p) {
+    try {
+      activeNativePlayer.muted = true;
+      activeNativePlayer.pause();
+    } catch {}
+  }
+  activeNativePlayer = p;
+  try {
+    p.play();
+  } catch {}
+}
+
+function releaseActivePlayer(p: { pause: () => void; muted: boolean }) {
+  try {
+    p.muted = true;
+    p.pause();
+  } catch {}
+  if (activeNativePlayer === p) {
+    activeNativePlayer = null;
+  }
+}
+
 export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
   videoId,
   videoUrl,
@@ -126,6 +153,7 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
   const isReady = readyUrl === videoUrl;
 
   const isActiveRef = useRef(isActive);
+  const isMountedRef = useRef(true);
   const isScrubbingRef = useRef(false);
   const trackWidthRef = useRef(1);
   const durationRef = useRef(0);
@@ -133,6 +161,30 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
   const usingProxyRef = useRef(false);
   const reportedFailureRef = useRef<string>('');
   const onPlaybackFailedRef = useRef(onPlaybackFailed);
+  const bufferPulse = useRef(new Animated.Value(0.3)).current;
+
+  useEffect(() => {
+    if (!isActive || isReady || hasError) {
+      bufferPulse.setValue(0.3);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bufferPulse, {
+          toValue: 0.92,
+          duration: 620,
+          useNativeDriver: true,
+        }),
+        Animated.timing(bufferPulse, {
+          toValue: 0.25,
+          duration: 620,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isActive, isReady, hasError, bufferPulse]);
 
   useEffect(() => {
     isActiveRef.current = isActive;
@@ -153,13 +205,23 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
     };
     p.timeUpdateEventInterval = showScrubber ? 0.25 : 0;
     if (isActiveRef.current) {
-      p.play();
+      claimActivePlayer(p);
     }
   });
   const playerRef = useRef(player);
 
   useEffect(() => {
     playerRef.current = player;
+  }, [player]);
+
+  // Hard cleanup on unmount so outgoing players never keep playing audio in the background
+  useEffect(() => {
+    isMountedRef.current = true;
+    const instance = player;
+    return () => {
+      isMountedRef.current = false;
+      releaseActivePlayer(instance);
+    };
   }, [player]);
 
   // Reset retry state whenever URL changes
@@ -195,8 +257,8 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
           playerRef.current
             .replaceAsync(nextSource)
             .then(() => {
-              if (isActiveRef.current) {
-                playerRef.current.play();
+              if (isMountedRef.current && isActiveRef.current) {
+                claimActivePlayer(playerRef.current);
               }
             })
             .catch(() => {
@@ -229,8 +291,8 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
           durationRef.current = dur;
           setDurationSec(dur);
         }
-        if (isActiveRef.current) {
-          playerRef.current.play();
+        if (isMountedRef.current && isActiveRef.current) {
+          claimActivePlayer(playerRef.current);
         }
       } else if (status === 'error') {
         attemptRetryOrFail(error?.message || 'unknown error');
@@ -317,8 +379,8 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
     playerRef.current
       .replaceAsync(retrySource)
       .then(() => {
-        if (isActiveRef.current) {
-          playerRef.current.play();
+        if (isMountedRef.current && isActiveRef.current) {
+          claimActivePlayer(playerRef.current);
         }
       })
       .catch(() => {
@@ -335,9 +397,9 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
     playerRef.current.playbackRate = playbackSpeed;
     playerRef.current.timeUpdateEventInterval = showScrubber && isActive ? 0.25 : 0;
     if (isActive) {
-      playerRef.current.play();
+      claimActivePlayer(playerRef.current);
     } else {
-      playerRef.current.pause();
+      releaseActivePlayer(playerRef.current);
     }
   }, [isActive, ducked, externalMuted, isMuted, playbackSpeed, showScrubber]);
 
@@ -448,6 +510,16 @@ export const MealVideoPlayer: React.FC<MealVideoPlayerProps> = ({
         </TouchableOpacity>
       )}
 
+      {/* Live subtle buffering line while clip is loading */}
+      {isActive && !isReady && !hasError && showScrubber ? (
+        <View
+          style={[styles.bufferingLineWrap, { bottom: scrubberBottom + 6 }]}
+          pointerEvents="none"
+        >
+          <Animated.View style={[styles.bufferingLineFill, { opacity: bufferPulse }]} />
+        </View>
+      ) : null}
+
       {/* Razor-thin scrubbable progress bar (shows timestamp only while dragging!) */}
       {showScrubber && !hasError && durationSec > 0 ? (
         <View
@@ -547,6 +619,22 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     paddingBottom: 6,
     zIndex: 32,
+  },
+  bufferingLineWrap: {
+    position: 'absolute',
+    left: 18,
+    right: 18,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    overflow: 'hidden',
+    zIndex: 31,
+  },
+  bufferingLineFill: {
+    height: '100%',
+    width: '100%',
+    backgroundColor: '#D9E5C3',
+    borderRadius: 2,
   },
   scrubTimePill: {
     alignSelf: 'center',

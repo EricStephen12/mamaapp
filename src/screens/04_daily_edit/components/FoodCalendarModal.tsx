@@ -20,7 +20,9 @@ interface FoodCalendarModalProps {
   visible: boolean;
   goalLabel: string;
   streakCount: number;
+  isPro?: boolean;
   onClose: () => void;
+  onRequirePro?: (reason: string) => void;
   onRelogPlate: (plate: LoggedPlateItem) => void;
   onRemovePlate: (plateId: string) => void;
 }
@@ -67,7 +69,9 @@ export const FoodCalendarModal: React.FC<FoodCalendarModalProps> = ({
   visible,
   goalLabel,
   streakCount,
+  isPro = false,
   onClose,
+  onRequirePro,
   onRelogPlate,
   onRemovePlate,
 }) => {
@@ -109,6 +113,14 @@ export const FoodCalendarModal: React.FC<FoodCalendarModalProps> = ({
 
   const shiftMonth = (delta: number) => {
     Haptics.selectionAsync().catch(() => {});
+    const isCurrentMonth =
+      monthCursor.year === today.getFullYear() &&
+      monthCursor.month === today.getMonth();
+    if (delta < 0 && !isPro && isCurrentMonth && onRequirePro) {
+      onClose();
+      onRequirePro('Unlock your full 90-day Food Calendar history with Mama Dish Pro.');
+      return;
+    }
     setMonthCursor((prev) => {
       const next = new Date(prev.year, prev.month + delta, 1);
       return { year: next.getFullYear(), month: next.getMonth() };
@@ -174,7 +186,17 @@ export const FoodCalendarModal: React.FC<FoodCalendarModalProps> = ({
           {/* Month Switcher */}
           <View style={styles.monthBar}>
             <TouchableOpacity style={styles.monthArrow} onPress={() => shiftMonth(-1)}>
-              <Ionicons name="chevron-back" size={18} color={colors.text.primary} />
+              <Ionicons
+                name={
+                  !isPro &&
+                  monthCursor.year === today.getFullYear() &&
+                  monthCursor.month === today.getMonth()
+                    ? 'lock-closed-outline'
+                    : 'chevron-back'
+                }
+                size={16}
+                color={colors.text.primary}
+              />
             </TouchableOpacity>
             <Text style={styles.monthTitle}>
               {MONTH_NAMES[monthCursor.month]} {monthCursor.year}

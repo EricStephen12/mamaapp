@@ -279,15 +279,22 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
                 {mealPairs.length > 0 ? (
                   mealPairs.map((pair, rowIndex) => (
                     <View key={`row-${rowIndex}`} style={styles.mealRow}>
-                      {pair.map((meal) => (
-                        <SavedMealCard
-                          key={meal.id}
-                          item={meal}
-                          onPress={() => handleRollToday(meal)}
-                          onUnsave={() => handleUnsave(meal)}
-                          onRollToday={() => handleRollToday(meal)}
-                        />
-                      ))}
+                      {pair.map((meal, colIdx) => {
+                        const tilt = (rowIndex + colIdx) % 2 === 0 ? '-1.6deg' : '1.4deg';
+                        return (
+                          <View
+                            key={meal.id}
+                            style={{ flex: 1, transform: [{ rotate: tilt }] }}
+                          >
+                            <SavedMealCard
+                              item={meal}
+                              onPress={() => handleRollToday(meal)}
+                              onUnsave={() => handleUnsave(meal)}
+                              onRollToday={() => handleRollToday(meal)}
+                            />
+                          </View>
+                        );
+                      })}
                       {pair.length === 1 && <View style={styles.spacer} />}
                     </View>
                   ))
@@ -417,7 +424,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 14,
     paddingBottom: 100,
   },
   animatedContainer: {
@@ -433,11 +440,11 @@ const styles = StyleSheet.create({
     color: colors.text.muted,
   },
   savedMealsContainer: {
-    gap: 14,
+    gap: 18,
   },
   mealRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 14,
   },
   spacer: {
     flex: 1,
