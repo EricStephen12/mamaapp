@@ -6,11 +6,18 @@ import { ArrowRight, Clock, Flame, Play } from 'lucide-react';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
 import { formatLocalMealCost } from '@/lib/countries';
-import { findMealById, getGoalLabel, getMealsForGoal } from '@/lib/server/catalog';
+import {
+  estimateMealNutrition,
+  findMealById,
+  getGoalLabel,
+  getMealsForGoal,
+  slugifyMealTitle,
+} from '@/lib/server/catalog';
 import {
   detectVisitorCountryFromHeaders,
   getDynamicFoodPhotoPool,
 } from '@/lib/server/geo';
+import { DISCOVER_IDEA_PAGES, INGREDIENT_HUBS } from '@/lib/server/programmaticSeo';
 import { getRequestSiteOrigin } from '@/lib/server/seo';
 
 interface RecipePageProps {
@@ -27,12 +34,13 @@ export async function generateMetadata({ params }: RecipePageProps): Promise<Met
   const found = findMealById(id, photoPool);
   if (!found) return { title: 'Recipe Not Found' };
 
-  const { goal, meal } = found;
+  const { goal, meal, slug } = found;
   const goalLabel = getGoalLabel(goal);
-  const title = `${meal.title} — ${meal.time}-Min ${goalLabel} Recipe`;
-  const description = `Make ${meal.title} in ${meal.time} minutes (${meal.tag}). Ingredients: ${meal.ingredients
+  const macros = estimateMealNutrition(meal, goal);
+  const title = `${meal.title} Recipe (${meal.time} Min · ~${macros.proteinGrams}g Protein)`;
+  const description = `Cook ${meal.title} in ${meal.time} minutes (~${macros.calories} kcal, ~${macros.proteinGrams}g protein). Ingredients: ${meal.ingredients
     .map((i) => i[0])
-    .join(', ')}. Watch the cooking video and get live ingredient swaps on Mama Dish.`;
+    .join(', ')}. Watch the video & get instant swaps on Mama Dish.`;
 
   return {
     metadataBase: new URL(origin),
@@ -42,16 +50,17 @@ export async function generateMetadata({ params }: RecipePageProps): Promise<Met
       meal.title,
       `${meal.title} recipe`,
       `easy ${meal.title}`,
+      `high protein ${meal.title}`,
       `${goalLabel} recipe`,
       `${meal.time} minute dinner`,
       ...meal.ingredients.map((i) => `${i[0]} recipe`),
     ],
-    alternates: { canonical: `${origin}/recipe/${meal.id}` },
+    alternates: { canonical: `${origin}/recipe/${slug}` },
     openGraph: {
       siteName: 'Mama Dish',
       title: `${title} — Mama Dish`,
       description,
-      url: `${origin}/recipe/${meal.id}`,
+      url: `${origin}/recipe/${slug}`,
       type: 'article',
       images: [
         {
@@ -82,46 +91,78 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
 
   const origin = getRequestSiteOrigin(reqHeaders);
   const country = detectVisitorCountryFromHeaders(reqHeaders);
-  const { goal, meal } = found;
+  const { goal, meal, slug } = found;
   const goalLabel = getGoalLabel(goal);
+  const macros = estimateMealNutrition(meal, goal);
   const localCost = formatLocalMealCost(meal.estCostUsd, country);
   const moreMeals = getMealsForGoal(goal, 'all', country, photoPool)
     .filter((m) => m.id !== meal.id)
-    .slice(0, 3);
+    .slice(0, 4);
 
-  const recipeJsonLd = {
+  const matchedIngredientHubs = INGREDIENT_HUBS.filter((hub) => {
+    const hay = `${meal.title} ${meal.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase();
+    return hub.matchTerms.some((t) => hay.includes(t.toLowerCase()));
+  }).slice(0, 6);
+
+  const relatedIdeas = DISCOVER_IDEA_PAGES.filter((idea) => idea.goal === goal).slice(0, 4);
+
+  const jsonLd = {
     '@context': 'https://schema.org',
-    '@type': 'Recipe',
-    name: meal.title,
-    description: `${meal.title} (${meal.tag}) — ready in ${meal.time} minutes. Tuned for ${goalLabel} on Mama Dish.`,
-    image: [meal.poster],
-    author: {
-      '@type': 'Organization',
-      name: 'Mama Dish',
-    },
-    prepTime: 'PT5M',
-    cookTime: `PT${meal.time}M`,
-    totalTime: `PT${meal.time + 5}M`,
-    recipeYield: '1 serving (scalable to 2 servings)',
-    recipeCategory: meal.timeOfDay === 'morning' ? 'Breakfast' : meal.timeOfDay === 'lunch' ? 'Lunch' : 'Dinner',
-    keywords: `${meal.title}, ${goalLabel}, ${meal.tag}, quick home cooking`,
-    recipeIngredient: meal.ingredients.map(([item, qty]) => `${qty} ${item}`),
-    recipeInstructions: meal.steps.map((step, idx) => ({
-      '@type': 'HowToStep',
-      position: idx + 1,
-      text: step,
-    })),
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Mama Dish', item: `${origin}/` },
+          { '@type': 'ListItem', position: 2, name: 'Explore Recipes', item: `${origin}/explore` },
+          { '@type': 'ListItem', position: 3, name: meal.title, item: `${origin}/recipe/${slug}` },
+        ],
+      },
+      {
+        '@type': 'Recipe',
+        name: meal.title,
+        description: `${meal.title} (${meal.tag}) — ready in ${meal.time} minutes (~${macros.calories} kcal, ~${macros.proteinGrams}g protein). Tuned for ${goalLabel} on Mama Dish.`,
+        image: [meal.poster],
+        author: {
+          '@type': 'Organization',
+          name: 'Mama Dish',
+        },
+        prepTime: 'PT5M',
+        cookTime: `PT${meal.time}M`,
+        totalTime: `PT${meal.time + 5}M`,
+        recipeYield: '1 serving (scalable to 2 servings)',
+        recipeCategory:
+          meal.timeOfDay === 'morning'
+            ? 'Breakfast'
+            : meal.timeOfDay === 'lunch'
+            ? 'Lunch'
+            : 'Dinner',
+        keywords: `${meal.title}, ${goalLabel}, ${meal.tag}, quick home cooking, high protein`,
+        nutrition: {
+          '@type': 'NutritionInformation',
+          calories: `${macros.calories} calories`,
+          proteinContent: `${macros.proteinGrams} g`,
+          carbohydrateContent: `${macros.carbsGrams} g`,
+          fatContent: `${macros.fatGrams} g`,
+        },
+        recipeIngredient: meal.ingredients.map(([item, qty]) => `${qty} ${item}`),
+        recipeInstructions: meal.steps.map((step, idx) => ({
+          '@type': 'HowToStep',
+          position: idx + 1,
+          text: step,
+        })),
+      },
+    ],
   };
 
   return (
     <div className="doc-shell">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(recipeJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <SiteHeader active="explore" />
 
-      <main className="doc-main" style={{ maxWidth: 780 }}>
+      <main className="doc-main" style={{ maxWidth: 800 }}>
         <article
           style={{
             background: '#FFFFFF',
@@ -131,7 +172,7 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
             boxShadow: '0 16px 40px rgba(36, 40, 32, 0.06)',
           }}
         >
-          <div style={{ position: 'relative', height: 290, background: '#1C2018' }}>
+          <div style={{ position: 'relative', height: 295, background: '#1C2018' }}>
             <img
               src={meal.poster}
               alt={meal.title}
@@ -184,7 +225,11 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
                 {meal.time} mins
               </span>
               <span>&middot;</span>
-              <span>Est. {localCost} at home</span>
+              <span>~{macros.calories} kcal</span>
+              <span>&middot;</span>
+              <span>~{macros.proteinGrams}g protein</span>
+              <span>&middot;</span>
+              <span>Est. {localCost}</span>
             </div>
 
             <h1
@@ -308,6 +353,33 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
               ))}
             </ol>
 
+            {matchedIngredientHubs.length > 0 && (
+              <div style={{ marginBottom: 22 }}>
+                <span style={{ display: 'block', fontSize: 11.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: '#666B5F', marginBottom: 8 }}>
+                  More Recipes With These Staples
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                  {matchedIngredientHubs.map((hub) => (
+                    <Link
+                      key={hub.slug}
+                      href={`/ingredients/${hub.slug}`}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 999,
+                        background: 'rgba(88, 103, 58, 0.1)',
+                        color: '#58673A',
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      {hub.name} Recipes
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               <Link
                 href={`/?goal=${encodeURIComponent(goal)}&dish=${encodeURIComponent(meal.id)}`}
@@ -345,7 +417,7 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
               {moreMeals.map((m) => (
                 <Link
                   key={m.id}
-                  href={`/recipe/${m.id}`}
+                  href={`/recipe/${slugifyMealTitle(m.title)}`}
                   style={{
                     padding: 14,
                     borderRadius: 16,
@@ -361,6 +433,34 @@ export default async function RecipeSeoPage({ params }: RecipePageProps) {
                   <strong style={{ fontFamily: 'var(--font-serif), Georgia, serif', fontSize: 17 }}>
                     {m.title}
                   </strong>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {relatedIdeas.length > 0 && (
+          <section style={{ marginTop: 28 }}>
+            <h3 style={{ fontSize: 12.5, textTransform: 'uppercase', letterSpacing: '0.7px', color: '#666B5F' }}>
+              Related {goalLabel} Guides
+            </h3>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              {relatedIdeas.map((idea) => (
+                <Link
+                  key={idea.slug}
+                  href={`/ideas/${idea.slug}`}
+                  style={{
+                    padding: '7px 13px',
+                    borderRadius: 999,
+                    background: '#FFFFFF',
+                    border: '1px solid rgba(36, 40, 32, 0.1)',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#242820',
+                    textDecoration: 'none',
+                  }}
+                >
+                  {idea.title.split('—')[0].split('(')[0].trim()}
                 </Link>
               ))}
             </div>

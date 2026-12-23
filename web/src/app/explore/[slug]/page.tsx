@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation';
 import { ArrowRight, Check, Clock } from 'lucide-react';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
-import { getGoalLabel, getMealsForGoal } from '@/lib/server/catalog';
+import { getGoalLabel, getMealsForGoal, slugifyMealTitle } from '@/lib/server/catalog';
 import {
   detectVisitorCountryFromHeaders,
   getDynamicFoodPhotoPool,
@@ -88,7 +88,7 @@ export default async function ExploreTopicPage({ params }: TopicPageProps) {
           '@type': 'ListItem',
           position: idx + 1,
           name: m.title,
-          url: `${origin}/recipe/${m.id}`,
+          url: `${origin}/recipe/${slugifyMealTitle(m.title)}`,
         })),
       },
     ],
@@ -190,7 +190,7 @@ export default async function ExploreTopicPage({ params }: TopicPageProps) {
           {sampleMeals.map((meal) => (
             <Link
               key={meal.id}
-              href={`/recipe/${meal.id}`}
+              href={`/recipe/${slugifyMealTitle(meal.title)}`}
               style={{
                 display: 'flex',
                 flexDirection: 'column',

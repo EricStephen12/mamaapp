@@ -131,7 +131,7 @@ const ROOT_JSON_LD = {
         'Breakfast, Lunch, Dinner decided in ten seconds. Goal-tuned food video feed, AI fridge & plate scanner, budget meal planner, and cooking assistant.',
       potentialAction: {
         '@type': 'SearchAction',
-        target: `${DEFAULT_SITE_URL}/explore?q={search_term_string}`,
+        target: `${DEFAULT_SITE_URL}/?q={search_term_string}`,
         'query-input': 'required name=search_term_string',
       },
     },

@@ -735,8 +735,343 @@ const GOAL_MEALS: Record<GoalId, RegionalCatalogMeal[]> = {
       ingredients: [['Rolled Oats', '1 cup'], ['Whole Milk or Oat Milk', '1.25 cups'], ['Peanut Butter', '2 tbsp'], ['Banana', '1']],
       steps: ['Simmer oats in milk 5 mins.', 'Stir in peanut butter and banana for clean dense calories.'],
     },
+    {
+      id: 'viral-bulk-7',
+      title: 'Cajun Shrimp, Chicken & Garlic Rice Skillet',
+      tag: '~720 kcal · 44g Protein',
+      time: 16,
+      estCostUsd: 4.1,
+      timeOfDay: 'dinner',
+      mamaTip: 'Toast the Cajun spices in butter for 20 seconds before adding rice so the whole pan smells incredible.',
+      ingredients: [['Chicken Thighs & Shrimp', '220g'], ['Cooked Jasmine Rice', '1.5 cups'], ['Garlic Butter & Cajun Spice', '1.5 tbsp'], ['Bell Peppers & Scallions', '3/4 cup']],
+      steps: ['Sear seasoned chicken and peppers 6 mins, then toss in shrimp for 2 mins.', 'Fold in warm rice and garlic Cajun butter until glossy and steaming.'],
+    },
+    {
+      id: 'viral-bulk-8',
+      title: 'High-Protein Cinnamon French Toast & Eggs',
+      tag: '~660 kcal · 36g Protein',
+      time: 10,
+      estCostUsd: 2.2,
+      timeOfDay: 'morning',
+      mamaTip: 'Whisk 3 whole eggs into the cinnamon wash so the bread soaks up extra protein.',
+      ingredients: [['Thick Brioche or Sourdough', '3 slices'], ['Eggs', '3 large'], ['Milk & Cinnamon Vanilla', '1/4 cup'], ['Banana & Honey Drizzle', '1']],
+      steps: ['Soak bread slices in whisked 3-egg cinnamon wash.', 'Pan-toast 2.5 mins per side until golden; top with sliced banana and warm honey.'],
+    },
+    {
+      id: 'viral-bulk-9',
+      regions: ['latam_caribbean', 'africa', 'uk_europe_anz'],
+      title: 'Jamaican Jerk Chicken, Rice & Peas Bowl',
+      tag: '~700 kcal · Island Fuel',
+      time: 22,
+      estCostUsd: 3.5,
+      timeOfDay: 'dinner',
+      mamaTip: 'Simmer kidney beans and rice with a splash of coconut milk and thyme for authentic island richness.',
+      ingredients: [['Chicken Thighs', '220g'], ['Rice & Red Kidney Beans', '1.5 cups'], ['Jerk Seasoning, Thyme & Lime', '1 tbsp'], ['Ripe Plantain', '1/2']],
+      steps: ['Rub chicken thighs with jerk paste and lime; sear or air-fry 12 mins until charred.', 'Serve alongside coconut-thyme rice & beans and golden plantain.'],
+    },
   ],
 };
+
+const EXTRA_VIRAL_MEALS: Record<GoalId, RegionalCatalogMeal[]> = {
+  balanced: [
+    {
+      id: 'viral-bal-10',
+      title: '15-Minute Marry Me Chicken Pasta',
+      tag: 'Viral TikTok · 1 Pan',
+      time: 15,
+      estCostUsd: 3.4,
+      timeOfDay: 'dinner',
+      mamaTip: 'Swap heavy cream for light cream cheese + pasta water to get the velvety sun-dried tomato sauce without feeling heavy.',
+      ingredients: [['Chicken Breast', '190g'], ['Penne or Rigatoni', '110g'], ['Sun-Dried Tomatoes & Garlic', '1/3 cup'], ['Light Cream Cheese & Spinach', '2 tbsp']],
+      steps: ['Boil pasta 9 mins and save 1/3 cup starchy water.', 'Sear sliced chicken with garlic and sun-dried tomatoes 5 mins, melt in cream cheese + pasta water + spinach, and toss.'],
+    },
+    {
+      id: 'viral-bal-11',
+      title: 'Smash Burger Crispy Tortilla Tacos',
+      tag: 'Viral TikTok · 12 min',
+      time: 12,
+      estCostUsd: 3.0,
+      timeOfDay: 'dinner',
+      mamaTip: 'Press thin lean beef straight onto small tortillas and sear beef-side down for instant crispy lacy edges.',
+      ingredients: [['Lean Ground Beef', '180g'], ['Small Flour or Corn Tortillas', '3'], ['Shredded Lettuce, Pickles & Onion', '1 cup'], ['Light Burger Yogurt Sauce', '1.5 tbsp']],
+      steps: ['Smash seasoned beef thin onto tortillas and sear meat-side down 3.5 mins.', 'Flip for 1 min with cheese, then top with crisp lettuce, pickles, and tangy burger sauce.'],
+    },
+    {
+      id: 'viral-bal-12',
+      title: 'Turkish Eggs Cilbir With Garlic Yogurt',
+      tag: '10 min · Cafe Brunch',
+      time: 10,
+      estCostUsd: 2.1,
+      timeOfDay: 'morning',
+      mamaTip: 'Room-temperature Greek yogurt topped with warm paprika-olive oil turns 2 eggs into a restaurant brunch.',
+      ingredients: [['Eggs', '2 large'], ['Greek Yogurt & Grated Garlic', '3/4 cup'], ['Olive Oil & Smoked Paprika', '2 tsp'], ['Toasted Sourdough', '1 slice']],
+      steps: ['Spread garlicky salted Greek yogurt onto a shallow bowl.', 'Top with 2 soft-poached eggs, warm paprika olive oil, herbs, and crusty toast.'],
+    },
+    {
+      id: 'viral-bal-13',
+      title: 'Thai Basil Chicken (Gai Pad Kra Pao) & Egg',
+      tag: '12 min · Street Stir-Fry',
+      time: 12,
+      estCostUsd: 2.9,
+      timeOfDay: 'lunch',
+      mamaTip: 'Turn off the burner before tossing in the fresh basil leaves so they stay bright and fragrant.',
+      ingredients: [['Minced or Diced Chicken', '190g'], ['Jasmine Rice', '1 cup'], ['Garlic, Chili & Fresh Basil', '1 handful'], ['Egg', '1 large']],
+      steps: ['Fry a crispy-edged sunny egg first and set aside.', 'Stir-fry chicken with garlic, chili, and light soy-oyster glaze 5 mins; fold in basil and serve over rice with the egg.'],
+    },
+    {
+      id: 'viral-bal-14',
+      regions: ['africa'],
+      title: 'Ghanaian Waakye Bowl & Grilled Tilapia',
+      tag: 'West African Classic · Balanced',
+      time: 24,
+      estCostUsd: 3.3,
+      timeOfDay: 'lunch',
+      mamaTip: 'Pair rice-and-beans waakye with fresh cabbage-cucumber salad and grilled fish instead of heavy oil stew.',
+      ingredients: [['Cooked Rice & Black-Eyed Beans', '1.25 cups'], ['Seasoned Tilapia or Mackerel', '180g'], ['Fresh Shito Pepper & Cabbage Slaw', '1 cup']],
+      steps: ['Grill or air-fry ginger-garlic seasoned fish 11 mins until crisp.', 'Plate warm waakye rice-and-beans with crisp slaw, fish, and 1 tsp shito.'],
+    },
+    {
+      id: 'viral-bal-15',
+      regions: ['africa'],
+      title: 'Kenyan Sukuma Wiki, Lean Beef & Ugali',
+      tag: 'East African Staple · 18 min',
+      time: 18,
+      estCostUsd: 2.5,
+      timeOfDay: 'dinner',
+      mamaTip: 'Saute collard greens quickly for 3 minutes at the end so they stay bright green and tender-crisp.',
+      ingredients: [['Lean Beef Strips', '170g'], ['Collard Greens / Kale (Sukuma)', '2 cups'], ['Maize Meal (Ugali)', '3/4 cup'], ['Tomato, Onion & Royco Spices', '1/2 cup']],
+      steps: ['Brown beef strips with onion and tomato 8 mins, then toss shredded sukuma greens 3 mins.', 'Whisk maize meal into boiling water 5 mins until firm and serve warm.'],
+    },
+  ],
+  muscle_gym: [
+    {
+      id: 'viral-gym-10',
+      title: 'Korean Gochujang Beef & Egg Protein Bowl',
+      tag: '~44g Protein · 14 min',
+      time: 14,
+      estCostUsd: 3.6,
+      timeOfDay: 'dinner',
+      mamaTip: 'Lean ground beef browns in 5 minutes flat and soaks up sweet-spicy gochujang glaze.',
+      ingredients: [['Lean Ground Beef (90/10)', '200g'], ['Steamed Rice', '1 cup'], ['Eggs', '2 large'], ['Gochujang, Soy, Garlic & Cucumber', '1.5 tbsp']],
+      steps: ['Brown lean beef with garlic and ginger 5 mins, then stir in gochujang-soy glaze.', 'Spoon over rice with crisp cucumber ribbons and 2 jammy or fried eggs.'],
+    },
+    {
+      id: 'viral-gym-11',
+      title: 'Greek Chicken Tzatziki Protein Bowl',
+      tag: '~46g Protein · Meal Prep Hit',
+      time: 16,
+      estCostUsd: 3.5,
+      timeOfDay: 'lunch',
+      mamaTip: 'Greek yogurt tzatziki adds +8g extra protein while keeping chicken breast super juicy.',
+      ingredients: [['Chicken Breast', '210g'], ['Greek Yogurt Cucumber Tzatziki', '1/3 cup'], ['Warm Rice or Pita', '1 cup'], ['Tomato, Red Onion & Lemon Oregano', '1 cup']],
+      steps: ['Sear lemon-oregano diced chicken breast 6 mins until golden.', 'Assemble bowl with rice, crisp tomato-cucumber salad, chicken, and cool tzatziki.'],
+    },
+    {
+      id: 'viral-gym-12',
+      title: 'High-Protein Cottage Cheese Berry Pancakes',
+      tag: '~36g Protein · Blender Morning',
+      time: 10,
+      estCostUsd: 2.2,
+      timeOfDay: 'morning',
+      mamaTip: 'Blend oats, cottage cheese, and eggs smooth for 20 seconds — tastes like diner pancakes with 3x the protein.',
+      ingredients: [['Rolled Oats', '2/3 cup'], ['Cottage Cheese or Greek Yogurt', '1/2 cup'], ['Eggs', '2 large'], ['Berries', '1/2 cup']],
+      steps: ['Blend oats, cottage cheese, eggs, and cinnamon until smooth.', 'Cook 3 pancakes on a medium non-stick pan 2 mins per side and top with berries.'],
+    },
+    {
+      id: 'viral-gym-13',
+      title: 'Air Fryer Garlic Parmesan Chicken Bites',
+      tag: '~48g Protein · 12 min',
+      time: 12,
+      estCostUsd: 3.2,
+      timeOfDay: 'dinner',
+      mamaTip: 'Toss hot air-fried chicken cubes immediately in grated parmesan, garlic, and parsley.',
+      ingredients: [['Chicken Breast Cubed', '220g'], ['Grated Parmesan & Garlic Powder', '2 tbsp'], ['Baby Potatoes or Broccoli', '1.5 cups']],
+      steps: ['Toss cubed chicken with 1 tsp olive oil, paprika, and garlic; air-fry at 200C for 9 mins.', 'Shake warm bites in parmesan and herbs; serve with roasted broccoli or potatoes.'],
+    },
+    {
+      id: 'viral-gym-14',
+      regions: ['africa'],
+      title: 'Nigerian Suya Chicken & Egg Avocado Bowl',
+      tag: '~45g Protein · Street Power',
+      time: 15,
+      estCostUsd: 2.9,
+      timeOfDay: 'dinner',
+      mamaTip: 'Authentic yaji peanut-ginger spice rub gives dry-grilled chicken crazy flavor without deep frying.',
+      ingredients: [['Chicken Breast or Thigh', '210g'], ['Suya Yaji Spice', '1 tbsp'], ['Boiled Eggs', '2'], ['Cabbage, Tomato, Onion & Avocado', '1.5 cups']],
+      steps: ['Coat chicken strips in suya spice and 1 tsp oil; sear or air-fry 8 mins.', 'Plate with crunchy onion-tomato cabbage slaw, halved eggs, and avocado.'],
+    },
+    {
+      id: 'viral-gym-15',
+      regions: ['south_asia', 'uk_europe_anz'],
+      title: 'Tandoori Paneer & Chickpea Protein Wrap',
+      tag: '~34g Veg Protein · 12 min',
+      time: 12,
+      estCostUsd: 2.6,
+      timeOfDay: 'lunch',
+      mamaTip: 'Marinate paneer cubes in spiced Greek yogurt for 3 minutes before charring in a hot skillet.',
+      ingredients: [['Paneer Cubed', '140g'], ['Roasted Chickpeas', '1/2 cup'], ['Spiced Greek Yogurt & Mint', '3 tbsp'], ['Whole-Wheat Roti or Wrap', '1 large']],
+      steps: ['Char yogurt-spiced paneer and chickpeas in a hot pan 5 mins.', 'Roll tightly inside a warm wrap with crunchy onion, cucumber, and mint yogurt.'],
+    },
+  ],
+  reduce_weight: [
+    {
+      id: 'viral-slim-10',
+      title: '12-Minute Garlic Shrimp & Zucchini Noodles',
+      tag: '~310 kcal · 35g Protein',
+      time: 12,
+      estCostUsd: 3.7,
+      timeOfDay: 'dinner',
+      mamaTip: 'Toss zucchini ribbons for only 90 seconds at the end so they never turn watery.',
+      ingredients: [['Peeled Shrimp / Prawns', '200g'], ['Spiralized or Julienne Zucchini', '2 medium'], ['Garlic, Chili Flakes & Lemon', '1 tbsp'], ['Cherry Tomatoes', '3/4 cup']],
+      steps: ['Sear shrimp with garlic and blistered cherry tomatoes 4 mins.', 'Toss zucchini noodles and fresh lemon juice in the pan 90 seconds and plate immediately.'],
+    },
+    {
+      id: 'viral-slim-11',
+      title: 'Crispy Garlic Tofu & Broccoli Stir-Fry',
+      tag: '~360 kcal · Plant Protein',
+      time: 14,
+      estCostUsd: 2.3,
+      timeOfDay: 'dinner',
+      mamaTip: 'Press firm tofu in a paper towel and dust with 1 tsp cornstarch for restaurant-crispy cubes in 1 tsp oil.',
+      ingredients: [['Extra-Firm Tofu', '200g'], ['Broccoli Florets', '2 cups'], ['Soy, Ginger, Garlic & Rice Vinegar', '2 tbsp'], ['Sesame Seeds', '1 tsp']],
+      steps: ['Pan-crisp cubed tofu 6 mins until golden on all sides.', 'Steam-sear broccoli 3 mins, pour in ginger-garlic soy glaze, and toss until glossy.'],
+    },
+    {
+      id: 'viral-slim-12',
+      title: 'Crispy Tuna Cucumber Seaweed Bite Bowl',
+      tag: '~340 kcal · Viral Debloat',
+      time: 8,
+      estCostUsd: 2.4,
+      timeOfDay: 'lunch',
+      mamaTip: 'Swap heavy mayo for Greek yogurt + sriracha + sesame to cut 180 calories while boosting protein.',
+      ingredients: [['Canned Tuna in Water', '1 can (140g)'], ['Steamed Rice', '1/2 cup'], ['Crisp Cucumber & Scallions', '1.25 cups'], ['Greek Yogurt, Soy & Sriracha', '1.5 tbsp'], ['Roasted Nori Sheets', '1 pack']],
+      steps: ['Flake tuna with Greek yogurt, sriracha, and soy.', 'Layer over a light scoop of rice and crunchy cucumber; scoop up with crispy nori sheets.'],
+    },
+    {
+      id: 'viral-slim-13',
+      title: 'Mediterranean Chickpea, Tuna & Feta Salad',
+      tag: '~380 kcal · Zero-Cook Lunch',
+      time: 7,
+      estCostUsd: 2.5,
+      timeOfDay: 'lunch',
+      mamaTip: 'Zero stove required — fiber from chickpeas + lean tuna keeps you full for 5 straight hours.',
+      ingredients: [['Canned Tuna or Grilled Chicken', '140g'], ['Chickpeas Rinsed', '1/2 cup'], ['Cucumber, Tomato, Parsley & Red Onion', '1.5 cups'], ['Crumbled Feta, Lemon & Olive Oil', '2 tbsp']],
+      steps: ['Dice crisp cucumber, tomato, red onion, and parsley into a bowl.', 'Toss with chickpeas, tuna, feta, fresh lemon juice, and 1 tsp extra-virgin olive oil.'],
+    },
+    {
+      id: 'viral-slim-14',
+      regions: ['africa'],
+      title: 'South African Peri-Peri Grilled Chicken Salad',
+      tag: '~350 kcal · Zesty Lean',
+      time: 15,
+      estCostUsd: 2.8,
+      timeOfDay: 'dinner',
+      mamaTip: 'Lemon, garlic, and bird’s-eye chili peri-peri marinade packs massive flavor for nearly zero calories.',
+      ingredients: [['Chicken Breast', '200g'], ['Peri-Peri Lemon Garlic Rub', '1 tbsp'], ['Crisp Greens, Corn & Tomato', '2 cups'], ['Avocado', '1/4']],
+      steps: ['Char peri-peri lemon chicken breast in a skillet or air fryer 8 mins.', 'Slice warm over crunchy greens, charred corn, tomato, and quarter avocado.'],
+    },
+  ],
+  clear_skin: [
+    {
+      id: 'viral-skin-10',
+      title: 'Air Fryer Honey Lemon Salmon & Asparagus',
+      tag: 'Omega-3 Glow · 12 min',
+      time: 12,
+      estCostUsd: 4.3,
+      timeOfDay: 'dinner',
+      mamaTip: 'Salmon + vitamin E-rich greens in 12 minutes with zero burnt pan oils.',
+      ingredients: [['Salmon Fillet', '175g'], ['Asparagus or Green Beans', '1.5 cups'], ['Lemon Zest, Garlic & Raw Honey', '1 tsp'], ['Extra-Virgin Olive Oil', '1 tsp']],
+      steps: ['Brush salmon with olive oil, lemon, garlic, and a touch of raw honey.', 'Air-fry salmon alongside green spears at 200C for 9–10 mins until flaky.'],
+    },
+    {
+      id: 'viral-skin-11',
+      title: 'Overnight Chia Berry & Greek Yogurt Jar',
+      tag: 'Gut-Skin Axis · Antioxidant',
+      time: 5,
+      estCostUsd: 2.1,
+      timeOfDay: 'morning',
+      mamaTip: 'Probiotics + chia omega-3 + dark berries calm morning puffiness and sugar spikes.',
+      ingredients: [['Rolled Oats & Chia Seeds', '1/2 cup + 1 tbsp'], ['Unsweetened Almond Milk or Yogurt', '3/4 cup'], ['Blueberries or Strawberries', '3/4 cup'], ['Pumpkin Seeds', '1 tbsp']],
+      steps: ['Stir oats, chia seeds, and milk/yogurt in a jar until creamy.', 'Top generously with antioxidant berries and zinc-rich pumpkin seeds.'],
+    },
+    {
+      id: 'viral-skin-12',
+      title: 'Chickpea, Spinach & Turmeric Coconut Curry',
+      tag: 'Dairy-Free · Anti-Inflammatory',
+      time: 15,
+      estCostUsd: 2.2,
+      timeOfDay: 'dinner',
+      mamaTip: 'Fresh grated ginger, turmeric, and black pepper unlock curcumin absorption for calm skin.',
+      ingredients: [['Chickpeas', '1 can'], ['Baby Spinach', '2.5 cups'], ['Light Coconut Milk', '1/2 cup'], ['Fresh Ginger, Turmeric & Garlic', '1 tbsp']],
+      steps: ['Bloom garlic, fresh ginger, and turmeric in 1 tsp olive oil for 45 seconds.', 'Simmer chickpeas and light coconut milk 8 mins, then wilt spinach right off the heat.'],
+    },
+    {
+      id: 'viral-skin-13',
+      title: '10-Minute Sardine, Avocado & Lemon Sourdough',
+      tag: 'Omega-3 Bomb · Budget Glow',
+      time: 10,
+      estCostUsd: 2.0,
+      timeOfDay: 'lunch',
+      mamaTip: 'Wild sardines have even higher skin-clearing Omega-3s per dollar than salmon.',
+      ingredients: [['Sardines in Olive Oil (drained)', '1 tin'], ['Ripe Avocado', '1/2'], ['Sourdough Toast', '2 slices'], ['Lemon Juice, Parsley & Chili Flakes', '1 tbsp']],
+      steps: ['Smash avocado with plenty of fresh lemon juice over toasted sourdough.', 'Flake sardines on top and finish with chopped parsley and cracked pepper.'],
+    },
+  ],
+  curves_glutes: [
+    {
+      id: 'viral-curv-10',
+      title: 'Garlic Steak Bites & Roasted Sweet Potato Bowl',
+      tag: '~40g Protein + Slow Carbs',
+      time: 16,
+      estCostUsd: 4.0,
+      timeOfDay: 'dinner',
+      mamaTip: 'Iron-rich steak + slow sweet potato carbs replenish leg-day glycogen fast.',
+      ingredients: [['Sirloin Steak Cubes', '190g'], ['Cubed Sweet Potato', '1.5 cups'], ['Avocado & Chimichurri Herbs', '1/2'], ['Garlic & Olive Oil', '1 tsp']],
+      steps: ['Air-fry or pan-roast small sweet potato cubes 11 mins until tender.', 'Sear seasoned steak cubes on high heat 3.5 mins with garlic and plate with avocado.'],
+    },
+    {
+      id: 'viral-curv-11',
+      title: 'Mexican Street Corn Chicken & Black Bean Bowl',
+      tag: 'Glute Fuel · 39g Protein',
+      time: 15,
+      estCostUsd: 3.2,
+      timeOfDay: 'lunch',
+      mamaTip: 'Chicken + black beans + corn + rice delivers complete amino acids and steady training energy.',
+      ingredients: [['Chicken Thighs or Breast', '190g'], ['Warm Rice & Black Beans', '1 cup'], ['Charred Corn, Lime & Cilantro', '3/4 cup'], ['Greek Yogurt Cotija Drizzle', '1.5 tbsp']],
+      steps: ['Sear chili-lime chicken in a skillet 6 mins, charring corn alongside.', 'Build bowl over warm rice and black beans with zesty yogurt-lime drizzle.'],
+    },
+    {
+      id: 'viral-curv-12',
+      title: 'Sweet Potato, Black Bean & Egg Enchilada Skillet',
+      tag: '1 Pan · Slow-Carb Recovery',
+      time: 18,
+      estCostUsd: 2.5,
+      timeOfDay: 'dinner',
+      mamaTip: 'Crack 2 eggs straight into the bubbling sweet-potato bean skillet for easy extra protein.',
+      ingredients: [['Diced Sweet Potato', '1.5 cups'], ['Black Beans', '3/4 cup'], ['Eggs', '2 large'], ['Salsa, Cumin & Light Cheese', '1/2 cup']],
+      steps: ['Simmer diced sweet potato with salsa, cumin, and black beans covered for 11 mins.', 'Crack 2 eggs on top, cover 3 mins until set, and finish with avocado or cilantro.'],
+    },
+    {
+      id: 'viral-curv-13',
+      regions: ['africa'],
+      title: 'Party Jollof Spaghetti & Peppered Grilled Turkey',
+      tag: 'High-Protein Naija Favorite',
+      time: 18,
+      estCostUsd: 3.2,
+      timeOfDay: 'dinner',
+      mamaTip: 'Air-fry or grill the seasoned turkey cutlets so you get maximum protein with light oil.',
+      ingredients: [['Lean Turkey or Chicken Cutlets', '200g'], ['Spaghetti', '120g'], ['Roasted Tomato, Bell Pepper & Thyme Base', '3/4 cup']],
+      steps: ['Grill or air-fry well-seasoned turkey 12 mins until golden.', 'Simmer spaghetti directly inside the smoky tomato-pepper reduction 9 mins until al dente.'],
+    },
+  ],
+  add_weight: [],
+};
+
+for (const g of Object.keys(EXTRA_VIRAL_MEALS) as GoalId[]) {
+  if (EXTRA_VIRAL_MEALS[g].length > 0) {
+    GOAL_MEALS[g].push(...EXTRA_VIRAL_MEALS[g]);
+  }
+}
 
 function hydrateMeal(raw: RegionalCatalogMeal, posterUrl: string): MealItem {
   return {
@@ -804,19 +1139,59 @@ export function getMealsForGoal(
   return ordered.map((m, idx) => hydrateMeal(m, placeholders[idx]));
 }
 
+export function slugifyMealTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function estimateMealNutrition(
+  meal: Pick<MealItem, 'tag' | 'time' | 'title'>,
+  goal: GoalId
+): { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number } {
+  const kcalMatch = meal.tag.match(/(\d{3,4})\s*kcal/i);
+  const protMatch = meal.tag.match(/(\d{2,3})\s*g\s*(?:veg\s*)?protein/i);
+
+  const defaultByGoal: Record<
+    GoalId,
+    { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number }
+  > = {
+    muscle_gym: { calories: 520, proteinGrams: 43, carbsGrams: 46, fatGrams: 16 },
+    curves_glutes: { calories: 560, proteinGrams: 37, carbsGrams: 58, fatGrams: 18 },
+    reduce_weight: { calories: 355, proteinGrams: 33, carbsGrams: 28, fatGrams: 11 },
+    clear_skin: { calories: 440, proteinGrams: 31, carbsGrams: 36, fatGrams: 17 },
+    add_weight: { calories: 690, proteinGrams: 38, carbsGrams: 76, fatGrams: 24 },
+    balanced: { calories: 470, proteinGrams: 32, carbsGrams: 48, fatGrams: 15 },
+  };
+
+  const base = defaultByGoal[goal] || defaultByGoal.balanced;
+  return {
+    calories: kcalMatch ? Number(kcalMatch[1]) : base.calories,
+    proteinGrams: protMatch ? Number(protMatch[1]) : base.proteinGrams,
+    carbsGrams: base.carbsGrams,
+    fatGrams: base.fatGrams,
+  };
+}
+
 export function findMealById(
-  dishId: string,
+  dishIdOrSlug: string,
   extraPlaceholders?: string[]
-): { goal: GoalId; meal: MealItem } | null {
+): { goal: GoalId; meal: MealItem; slug: string } | null {
+  const target = (dishIdOrSlug || '').trim().toLowerCase();
+  if (!target) return null;
+
   for (const goal of Object.keys(GOAL_MEALS) as GoalId[]) {
-    const idx = GOAL_MEALS[goal].findIndex((m) => m.id === dishId);
+    const idx = GOAL_MEALS[goal].findIndex(
+      (m) => m.id.toLowerCase() === target || slugifyMealTitle(m.title) === target
+    );
     if (idx >= 0) {
       const match = GOAL_MEALS[goal][idx];
       const pool =
         extraPlaceholders && extraPlaceholders.length > 0
           ? extraPlaceholders
           : pickRandomPlaceholders(12);
-      // Deterministic vivid food photo per dish ID for consistent social previews & SEO indexing
       let hash = 0;
       for (let i = 0; i < match.id.length; i++) {
         hash = (hash * 31 + match.id.charCodeAt(i)) >>> 0;
@@ -825,6 +1200,7 @@ export function findMealById(
       return {
         goal,
         meal: hydrateMeal(match, poster),
+        slug: slugifyMealTitle(match.title),
       };
     }
   }
@@ -833,12 +1209,12 @@ export function findMealById(
 
 export function getAllCatalogMeals(
   extraPlaceholders?: string[]
-): { goal: GoalId; goalLabel: string; meal: MealItem }[] {
+): { goal: GoalId; goalLabel: string; meal: MealItem; slug: string }[] {
   const pool =
     extraPlaceholders && extraPlaceholders.length > 0
       ? extraPlaceholders
       : pickRandomPlaceholders(24);
-  const out: { goal: GoalId; goalLabel: string; meal: MealItem }[] = [];
+  const out: { goal: GoalId; goalLabel: string; meal: MealItem; slug: string }[] = [];
   let cursor = 0;
   for (const goal of Object.keys(GOAL_MEALS) as GoalId[]) {
     const goalLabel = getGoalLabel(goal);
@@ -849,6 +1225,7 @@ export function getAllCatalogMeals(
         goal,
         goalLabel,
         meal: hydrateMeal(raw, poster),
+        slug: slugifyMealTitle(raw.title),
       });
     }
   }

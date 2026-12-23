@@ -7,7 +7,10 @@ export function SiteFooter() {
         <span>&copy; 2026 Mama Dish</span>
         <div className="min-footer-links">
           <Link href="/">Feed</Link>
-          <Link href="/explore">Explore Recipes</Link>
+          <Link href="/explore">Explore</Link>
+          <Link href="/ideas">Meal Ideas</Link>
+          <Link href="/ingredients">Ingredients</Link>
+          <Link href="/cuisines">34 Countries</Link>
           <Link href="/about">About</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>

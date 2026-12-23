@@ -80,7 +80,10 @@ import styles from './FeedApp.module.css';
 interface FeedAppProps {
   goals: GoalOption[];
   initialGoal: GoalId;
+  initialPeriod?: MealPeriod;
   initialCountry: string;
+  initialCountryExplicit?: boolean;
+  initialFocusQuery?: string;
   initialMeals: MealItem[];
   initialDishId?: string;
   initialUser: SessionUser | null;
@@ -186,7 +189,10 @@ function formatTimer(sec: number): string {
 export function FeedApp({
   goals,
   initialGoal,
+  initialPeriod = 'all',
   initialCountry,
+  initialCountryExplicit = false,
+  initialFocusQuery,
   initialMeals,
   initialDishId,
   initialUser,
@@ -202,7 +208,7 @@ export function FeedApp({
 
   const [user, setUser] = useState<SessionUser | null>(initialUser);
   const [goal, setGoal] = useState<GoalId>(initialGoal);
-  const [period, setPeriod] = useState<MealPeriod>('all');
+  const [period, setPeriod] = useState<MealPeriod>(initialPeriod);
   const [prefs, setPrefs] = useState<KitchenPassPrefs>(() =>
     buildPrefsForCountry(initialCountry)
   );
@@ -335,8 +341,10 @@ export function FeedApp({
       setCanNativeShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function');
       let completedTour = false;
       let loadedSeen: string[] = [];
-      let effectivePrefs = buildPrefsForCountry(detectBrowserCountry(initialCountry));
-      let hasExplicitCountry = false;
+      let effectivePrefs = buildPrefsForCountry(
+        initialCountryExplicit ? initialCountry : detectBrowserCountry(initialCountry)
+      );
+      let hasExplicitCountry = initialCountryExplicit;
 
       try {
         const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY);
@@ -345,9 +353,21 @@ export function FeedApp({
             chatUsage?: { dateKey: string; count: number };
           };
           if (typeof parsed.muted === 'boolean') setMuted(parsed.muted);
-          hasExplicitCountry = Boolean(parsed.countryCustomized);
+          hasExplicitCountry = initialCountryExplicit || Boolean(parsed.countryCustomized);
           if (parsed.prefs && typeof parsed.prefs === 'object') {
-            if (hasExplicitCountry) {
+            if (initialCountryExplicit) {
+              effectivePrefs = {
+                ...effectivePrefs,
+                cookingGear: parsed.prefs.cookingGear || effectivePrefs.cookingGear,
+                timeLimitMinutes:
+                  parsed.prefs.timeLimitMinutes || effectivePrefs.timeLimitMinutes,
+                dietaryRestrictions:
+                  parsed.prefs.dietaryRestrictions || effectivePrefs.dietaryRestrictions,
+                neverShowDishes:
+                  parsed.prefs.neverShowDishes || effectivePrefs.neverShowDishes,
+                isPro: Boolean(parsed.prefs.isPro),
+              };
+            } else if (hasExplicitCountry) {
               effectivePrefs = { ...effectivePrefs, ...parsed.prefs };
             } else {
               // Keep non-country taste settings (diet, hidden dishes, Pro) while auto-matching real geo country
@@ -384,12 +404,12 @@ export function FeedApp({
       setPrefs(effectivePrefs);
       setCountryCustomized(hasExplicitCountry);
 
-      if (!completedTour && !initialDishId) {
+      if (!completedTour && !initialDishId && !initialFocusQuery) {
         setTourIdx(0);
       }
 
       // Immediate rotation of SSR starter list so previously seen titles sink to the bottom
-      if (!initialDishId && loadedSeen.length > 0) {
+      if (!initialDishId && !initialFocusQuery && loadedSeen.length > 0) {
         setRawMeals((prev) => {
           if (prev.length <= 1) return prev;
           const seenSet = new Set(loadedSeen.map((s) => s.toLowerCase()));
@@ -402,10 +422,10 @@ export function FeedApp({
       setHydrated(true);
 
       // Hydrate fresh live OpenRouter AI meals tailored to visitor's country & goal on every fresh open
-      if (!initialDishId) {
+      if (!initialDishId && !initialFocusQuery) {
         const qs = new URLSearchParams({
           goal: initialGoal,
-          period: 'all',
+          period: initialPeriod,
           country: effectivePrefs.country,
           cuisine: effectivePrefs.cuisineAnchor,
           gear: effectivePrefs.cookingGear,
@@ -441,7 +461,14 @@ export function FeedApp({
       cancelled = true;
       cancelAnimationFrame(id);
     };
-  }, [initialCountry, initialDishId, initialGoal]);
+  }, [
+    initialCountry,
+    initialCountryExplicit,
+    initialDishId,
+    initialFocusQuery,
+    initialGoal,
+    initialPeriod,
+  ]);
 
   // Persist changes locally
   useEffect(() => {

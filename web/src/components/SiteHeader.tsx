@@ -16,19 +16,13 @@ export function SiteHeader({ active }: SiteHeaderProps) {
 
         <nav className="min-nav" aria-label="Info pages">
           <Link href="/explore" className={active === 'explore' ? 'min-nav-active' : ''}>
-            Explore Recipes
+            Explore
           </Link>
+          <Link href="/ideas">Trending Ideas</Link>
+          <Link href="/ingredients">Ingredients</Link>
+          <Link href="/cuisines">Countries</Link>
           <Link href="/about" className={active === 'about' ? 'min-nav-active' : ''}>
             About
-          </Link>
-          <Link href="/privacy" className={active === 'privacy' ? 'min-nav-active' : ''}>
-            Privacy
-          </Link>
-          <Link href="/terms" className={active === 'terms' ? 'min-nav-active' : ''}>
-            Terms
-          </Link>
-          <Link href="/delete-account" className={active === 'delete' ? 'min-nav-active' : ''}>
-            Delete Account
           </Link>
         </nav>
       </div>
