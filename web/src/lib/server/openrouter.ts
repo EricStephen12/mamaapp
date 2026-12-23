@@ -34,15 +34,24 @@ export async function callServerOpenRouterJson<T>(opts: {
   userPrompt: string;
   imageDataUrl?: string;
   maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
 }): Promise<T | null> {
   const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
   if (!apiKey) return null;
 
   const isVision = Boolean(opts.imageDataUrl);
-  // Vision uses free/low-cost multimodal Gemini Flash / Llama Vision; text uses fast Llama 3.3 / Gemini Flash
   const models = isVision
-    ? ['google/gemini-2.0-flash-001', 'meta-llama/llama-3.2-11b-vision-instruct']
-    : ['google/gemini-2.0-flash-001', 'meta-llama/llama-3.3-70b-instruct'];
+    ? [
+        'google/gemini-2.0-flash-001',
+        'openai/gpt-4o-mini',
+        'meta-llama/llama-3.2-11b-vision-instruct',
+      ]
+    : [
+        'google/gemini-2.0-flash-001',
+        'openai/gpt-4o-mini',
+        'meta-llama/llama-3.3-70b-instruct',
+      ];
 
   const userContent = isVision
     ? [
@@ -51,10 +60,18 @@ export async function callServerOpenRouterJson<T>(opts: {
       ]
     : opts.userPrompt;
 
+  const temp =
+    typeof opts.temperature === 'number'
+      ? opts.temperature
+      : isVision
+      ? 0.3
+      : 0.72;
+  const timeout = opts.timeoutMs || 11000;
+
   for (const model of models) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 11000);
+      const timer = setTimeout(() => controller.abort(), timeout);
       const res = await fetch(OPENROUTER_URL, {
         method: 'POST',
         headers: {
@@ -69,7 +86,7 @@ export async function callServerOpenRouterJson<T>(opts: {
             { role: 'system', content: opts.systemPrompt },
             { role: 'user', content: userContent },
           ],
-          temperature: isVision ? 0.3 : 0.65,
+          temperature: temp,
           max_tokens: opts.maxTokens || 320,
           response_format: { type: 'json_object' },
         }),

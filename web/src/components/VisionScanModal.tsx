@@ -409,7 +409,7 @@ export function VisionScanModal({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '16px 16px 0',
+            padding: 'calc(env(safe-area-inset-top, 0px) + 12px) 16px 0',
           }}
         >
           <button

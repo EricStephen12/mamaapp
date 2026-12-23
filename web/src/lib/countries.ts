@@ -36,21 +36,142 @@ export const SUPPORTED_COUNTRIES: CountryConfig[] = [
   { id: 'MX', name: 'Mexico', currencyCode: 'MXN', currencySymbol: 'MX$', usdRate: 20.1, defaultWeeklyBudget: 1400, proMonthly: 'MX$39/mo', proYearly: 'MX$199/yr' },
 ];
 
+export type CulinaryRegion =
+  | 'africa'
+  | 'north_america'
+  | 'uk_europe_anz'
+  | 'south_asia'
+  | 'mena'
+  | 'latam_caribbean';
+
+const AFRICA_IDS = new Set([
+  'NG', 'GH', 'KE', 'ZA', 'CM', 'SN', 'CI', 'TZ', 'UG', 'RW', 'ET',
+]);
+const NORTH_AMERICA_IDS = new Set(['US', 'CA']);
+const SOUTH_ASIA_IDS = new Set(['IN', 'PK']);
+const MENA_IDS = new Set(['AE', 'SA', 'EG', 'MA']);
+const LATAM_CARIBBEAN_IDS = new Set(['BR', 'MX', 'JM', 'TT']);
+
+export function getCulinaryRegion(countryId: string): CulinaryRegion {
+  const id = (countryId || 'US').toUpperCase();
+  if (AFRICA_IDS.has(id)) return 'africa';
+  if (NORTH_AMERICA_IDS.has(id)) return 'north_america';
+  if (SOUTH_ASIA_IDS.has(id)) return 'south_asia';
+  if (MENA_IDS.has(id)) return 'mena';
+  if (LATAM_CARIBBEAN_IDS.has(id)) return 'latam_caribbean';
+  return 'uk_europe_anz';
+}
+
+export function getDefaultCuisineAnchorForCountry(
+  countryId: string
+): KitchenPassPrefs['cuisineAnchor'] {
+  const id = (countryId || 'US').toUpperCase();
+  if (AFRICA_IDS.has(id) || id === 'JM' || id === 'TT') return 'african_caribbean';
+  if (NORTH_AMERICA_IDS.has(id) || ['GB', 'IE', 'AU'].includes(id)) {
+    return 'weeknight_comfort';
+  }
+  return 'global';
+}
+
 export const DEFAULT_KITCHEN_PASS: KitchenPassPrefs = {
-  country: 'NG',
-  currencyCode: 'NGN',
-  currencySymbol: '₦',
-  weeklyBudget: 35000,
+  country: 'US',
+  currencyCode: 'USD',
+  currencySymbol: '$',
+  weeklyBudget: 85,
   cookingGear: 'one_pan',
   timeLimitMinutes: 25,
-  cuisineAnchor: 'african_caribbean',
+  cuisineAnchor: 'weeknight_comfort',
   dietaryRestrictions: ['none'],
   neverShowDishes: [],
   isPro: false,
 };
 
 export function getCountryById(id: string): CountryConfig {
-  return SUPPORTED_COUNTRIES.find((c) => c.id === id) || SUPPORTED_COUNTRIES[0];
+  const norm = (id || '').trim().toUpperCase();
+  return (
+    SUPPORTED_COUNTRIES.find((c) => c.id === norm) ||
+    SUPPORTED_COUNTRIES.find((c) => c.id === 'US') ||
+    SUPPORTED_COUNTRIES[0]
+  );
+}
+
+export function buildPrefsForCountry(countryId: string): KitchenPassPrefs {
+  const c = getCountryById(countryId);
+  return {
+    ...DEFAULT_KITCHEN_PASS,
+    country: c.id,
+    currencyCode: c.currencyCode,
+    currencySymbol: c.currencySymbol,
+    weeklyBudget: c.defaultWeeklyBudget,
+    cuisineAnchor: getDefaultCuisineAnchorForCountry(c.id),
+  };
+}
+
+/**
+ * Refines cold-start country detection in the browser using OS IANA TimeZone
+ * (e.g. 'Africa/Lagos' -> 'NG', 'America/New_York' -> 'US', 'Europe/London' -> 'GB')
+ * so even localhost or generic Accept-Language browsers get the visitor's real country.
+ */
+export function detectBrowserCountry(fallbackCountryId = 'US'): string {
+  if (typeof window === 'undefined') return getCountryById(fallbackCountryId).id;
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    const tzMap: Record<string, string> = {
+      'Africa/Lagos': 'NG',
+      'Africa/Accra': 'GH',
+      'Africa/Nairobi': 'KE',
+      'Africa/Johannesburg': 'ZA',
+      'Africa/Douala': 'CM',
+      'Africa/Dakar': 'SN',
+      'Africa/Abidjan': 'CI',
+      'Africa/Dar_es_Salaam': 'TZ',
+      'Africa/Kampala': 'UG',
+      'Africa/Kigali': 'RW',
+      'Africa/Addis_Ababa': 'ET',
+      'Africa/Cairo': 'EG',
+      'Africa/Casablanca': 'MA',
+      'Europe/London': 'GB',
+      'Europe/Belfast': 'GB',
+      'Europe/Dublin': 'IE',
+      'Europe/Paris': 'FR',
+      'Europe/Berlin': 'DE',
+      'Europe/Amsterdam': 'NL',
+      'Europe/Madrid': 'ES',
+      'Europe/Rome': 'IT',
+      'Europe/Lisbon': 'PT',
+      'Europe/Stockholm': 'SE',
+      'Asia/Dubai': 'AE',
+      'Asia/Riyadh': 'SA',
+      'Asia/Kolkata': 'IN',
+      'Asia/Calcutta': 'IN',
+      'Asia/Karachi': 'PK',
+      'America/Jamaica': 'JM',
+      'America/Port_of_Spain': 'TT',
+      'America/Sao_Paulo': 'BR',
+      'America/Mexico_City': 'MX',
+      'America/Toronto': 'CA',
+      'America/Vancouver': 'CA',
+      'America/Montreal': 'CA',
+      'America/Edmonton': 'CA',
+      'America/Winnipeg': 'CA',
+      'America/Halifax': 'CA',
+    };
+    if (tzMap[tz]) return tzMap[tz];
+    if (tz.startsWith('Australia/')) return 'AU';
+    if (tz.startsWith('America/')) return 'US';
+
+    const langs = navigator.languages || [navigator.language || ''];
+    for (const l of langs) {
+      const m = l.match(/\b[a-z]{2,3}[-_]([A-Za-z]{2})\b/);
+      if (m?.[1]) {
+        const found = SUPPORTED_COUNTRIES.find((c) => c.id === m[1].toUpperCase());
+        if (found) return found.id;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return getCountryById(fallbackCountryId).id;
 }
 
 export function formatLocalMealCost(estCostUsd: number, countryId: string): string {

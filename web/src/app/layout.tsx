@@ -23,7 +23,12 @@ export const metadata: Metadata = {
   description:
     'One real meal from what is already in your kitchen and budget. Scroll food videos tuned to your goal, get recipes, ask Mama for swaps, and track your streak.',
   manifest: '/manifest.webmanifest',
-  icons: { icon: '/favicon.svg' },
+  icons: { icon: '/favicon.svg', apple: '/favicon.svg' },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Mama Dish',
+  },
   openGraph: {
     title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
     description:
@@ -37,7 +42,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#58673A',
+  themeColor: '#0F120D',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',

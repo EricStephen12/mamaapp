@@ -1,11 +1,14 @@
 .shell {
+  position: fixed;
+  inset: 0;
   display: flex;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
+  min-height: -webkit-fill-available;
   background: #0F120D;
   color: #F8F5EF;
   overflow: hidden;
-  position: relative;
+  overscroll-behavior: none;
 }
 
 /* ===== TIKTOK-STYLE LEFT SIDEBAR (Desktop & Tablet) ===== */
@@ -17,7 +20,7 @@
 .stage {
   flex: 1;
   min-width: 0;
-  height: 100dvh;
+  height: 100%;
   position: relative;
   overflow: hidden;
   background: #0F120D;
@@ -25,7 +28,7 @@
 
 .mobileTopBar {
   position: absolute;
-  top: max(env(safe-area-inset-top), 12px);
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
   left: 12px;
   right: 12px;
   z-index: 30;
@@ -97,7 +100,7 @@
 /* Mobile Goal Popover */
 .popover {
   position: absolute;
-  top: 56px;
+  top: calc(env(safe-area-inset-top, 0px) + 48px);
   left: 12px;
   right: 12px;
   z-index: 45;
@@ -175,15 +178,16 @@
   width: 100%;
   height: 100%;
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 48px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
 }
 
 .cardWrap {
   position: relative;
-  width: calc(100% - 28px);
-  height: calc(100% - 118px);
-  margin: 68px 14px 50px;
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 .depthCard {
@@ -300,7 +304,7 @@
 
 .feedLoaderOverlay {
   position: fixed;
-  top: 20px;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 95;
@@ -343,8 +347,8 @@
 .captionWrap {
   position: absolute;
   left: 14px;
-  right: 76px;
-  bottom: max(env(safe-area-inset-bottom), 26px);
+  right: 72px;
+  bottom: 18px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -396,7 +400,7 @@
 .actionRail {
   position: absolute;
   right: 12px;
-  bottom: max(env(safe-area-inset-bottom), 26px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -506,7 +510,7 @@
 
 .speedBadge {
   position: fixed;
-  top: 64px;
+  top: calc(env(safe-area-inset-top, 0px) + 52px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 88;
@@ -1404,9 +1408,10 @@
 
   .videoRow {
     width: auto;
-    height: calc(100dvh - 56px);
+    height: calc(100% - 36px);
     max-height: 860px;
     align-items: flex-end;
+    padding: 0;
     gap: 24px;
   }
 
@@ -1497,7 +1502,7 @@
     z-index: 30;
     width: 376px;
     max-width: 40vw;
-    height: 100dvh;
+    height: 100%;
     flex-shrink: 0;
     background: rgba(16, 20, 14, 0.78);
     backdrop-filter: blur(22px);
@@ -1513,7 +1518,7 @@
     width: 100%;
     max-width: none;
     height: 100%;
-    max-height: 100dvh;
+    max-height: 100%;
     border-radius: 0;
     border-top: none;
     background: transparent;

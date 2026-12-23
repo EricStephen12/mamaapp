@@ -33,11 +33,16 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_KITCHEN_PASS,
+  buildPrefsForCountry,
+  detectBrowserCountry,
   formatLocalMealCost,
   getCountryById,
   isMealCompliantWithPrefs,
 } from '@/lib/countries';
+import {
+  pickOneRandomPlaceholder,
+  VERIFIED_FOOD_PLACEHOLDERS,
+} from '@/lib/placeholders';
 import type {
   GoalId,
   GoalOption,
@@ -62,6 +67,7 @@ import styles from './FeedApp.module.css';
 interface FeedAppProps {
   goals: GoalOption[];
   initialGoal: GoalId;
+  initialCountry: string;
   initialMeals: MealItem[];
   initialDishId?: string;
   initialUser: SessionUser | null;
@@ -71,6 +77,7 @@ interface StoredState {
   goal: GoalId;
   muted: boolean;
   prefs: KitchenPassPrefs;
+  countryCustomized?: boolean;
   seenTitles: string[];
   hasCompletedTour: boolean;
   savedMeals: { key: string; meal: MealItem; goalLabel: string }[];
@@ -133,6 +140,7 @@ function formatTimer(sec: number): string {
 export function FeedApp({
   goals,
   initialGoal,
+  initialCountry,
   initialMeals,
   initialDishId,
   initialUser,
@@ -144,11 +152,15 @@ export function FeedApp({
   const echoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSendingRef = useRef(false);
+  const activeIndexRef = useRef(0);
 
   const [user, setUser] = useState<SessionUser | null>(initialUser);
   const [goal, setGoal] = useState<GoalId>(initialGoal);
   const [period, setPeriod] = useState<MealPeriod>('all');
-  const [prefs, setPrefs] = useState<KitchenPassPrefs>(DEFAULT_KITCHEN_PASS);
+  const [prefs, setPrefs] = useState<KitchenPassPrefs>(() =>
+    buildPrefsForCountry(initialCountry)
+  );
+  const [countryCustomized, setCountryCustomized] = useState(false);
   const [seenTitles, setSeenTitles] = useState<string[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -233,6 +245,7 @@ export function FeedApp({
   }, [rawMeals, prefs]);
 
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, meals.length - 1)));
+  activeIndexRef.current = safeIndex;
   const activeMeal = meals[safeIndex] || meals[0] || null;
   const goalObj = goals.find((g) => g.id === goal) || goals[0];
   const goalLabel = goalObj?.label ?? 'Daily Energy';
@@ -261,12 +274,16 @@ export function FeedApp({
     });
   }, []);
 
-  // Hydrate persisted state + rotate unseen dishes to front on fresh open
+  // Hydrate persisted state + auto-detect visitor country + pull fresh live OpenRouter AI meals
   useEffect(() => {
+    let cancelled = false;
     const id = requestAnimationFrame(() => {
       setCanNativeShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function');
       let completedTour = false;
       let loadedSeen: string[] = [];
+      let effectivePrefs = buildPrefsForCountry(detectBrowserCountry(initialCountry));
+      let hasExplicitCountry = false;
+
       try {
         const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY);
         if (raw) {
@@ -274,8 +291,24 @@ export function FeedApp({
             chatUsage?: { dateKey: string; count: number };
           };
           if (typeof parsed.muted === 'boolean') setMuted(parsed.muted);
+          hasExplicitCountry = Boolean(parsed.countryCustomized);
           if (parsed.prefs && typeof parsed.prefs === 'object') {
-            setPrefs({ ...DEFAULT_KITCHEN_PASS, ...parsed.prefs });
+            if (hasExplicitCountry) {
+              effectivePrefs = { ...effectivePrefs, ...parsed.prefs };
+            } else {
+              // Keep non-country taste settings (diet, hidden dishes, Pro) while auto-matching real geo country
+              effectivePrefs = {
+                ...effectivePrefs,
+                cookingGear: parsed.prefs.cookingGear || effectivePrefs.cookingGear,
+                timeLimitMinutes:
+                  parsed.prefs.timeLimitMinutes || effectivePrefs.timeLimitMinutes,
+                dietaryRestrictions:
+                  parsed.prefs.dietaryRestrictions || effectivePrefs.dietaryRestrictions,
+                neverShowDishes:
+                  parsed.prefs.neverShowDishes || effectivePrefs.neverShowDishes,
+                isPro: Boolean(parsed.prefs.isPro),
+              };
+            }
           }
           if (Array.isArray(parsed.seenTitles)) {
             loadedSeen = parsed.seenTitles.slice(-40);
@@ -294,11 +327,14 @@ export function FeedApp({
         // ignore storage errors
       }
 
+      setPrefs(effectivePrefs);
+      setCountryCustomized(hasExplicitCountry);
+
       if (!completedTour && !initialDishId) {
         setTourIdx(0);
       }
 
-      // Fresh launch rotation (if not opening a specific shared dish deep link)
+      // Immediate rotation of SSR starter list so previously seen titles sink to the bottom
       if (!initialDishId && loadedSeen.length > 0) {
         setRawMeals((prev) => {
           if (prev.length <= 1) return prev;
@@ -310,9 +346,45 @@ export function FeedApp({
       }
 
       setHydrated(true);
+
+      // Hydrate fresh live OpenRouter AI meals tailored to visitor's country & goal on every fresh open
+      if (!initialDishId) {
+        const qs = new URLSearchParams({
+          goal: initialGoal,
+          period: 'all',
+          country: effectivePrefs.country,
+          cuisine: effectivePrefs.cuisineAnchor,
+          diet: (effectivePrefs.dietaryRestrictions || []).join(','),
+          exclude: loadedSeen.slice(-24).join('|'),
+        });
+        fetch(`/api/feed?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((json: { meals?: MealItem[]; liveCount?: number } | null) => {
+            if (cancelled || !Array.isArray(json?.meals) || json.meals.length === 0) return;
+            const freshMeals = json.meals;
+            setRawMeals((prev) => {
+              // If user hasn't scrolled past card 0 (or browser timezone detected a new country), show fresh AI deck right from card 0
+              if (
+                activeIndexRef.current === 0 &&
+                (effectivePrefs.country !== initialCountry || (json.liveCount || 0) > 0)
+              ) {
+                return freshMeals;
+              }
+              // If user already scrolled down, preserve watched cards up to current index and place fresh AI cards right next
+              const head = prev.slice(0, activeIndexRef.current + 1);
+              const headTitles = new Set(head.map((m) => m.title.toLowerCase()));
+              const tail = freshMeals.filter((m) => !headTitles.has(m.title.toLowerCase()));
+              return [...head, ...tail];
+            });
+          })
+          .catch(() => {});
+      }
     });
-    return () => cancelAnimationFrame(id);
-  }, [initialDishId]);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(id);
+    };
+  }, [initialCountry, initialDishId, initialGoal]);
 
   // Persist changes locally
   useEffect(() => {
@@ -322,6 +394,7 @@ export function FeedApp({
         goal,
         muted,
         prefs,
+        countryCustomized,
         seenTitles,
         hasCompletedTour: tourIdx === -1,
         savedMeals,
@@ -332,7 +405,18 @@ export function FeedApp({
     } catch {
       // ignore
     }
-  }, [hydrated, goal, muted, prefs, seenTitles, tourIdx, savedMeals, plateHistory, dailyUsage]);
+  }, [
+    hydrated,
+    goal,
+    muted,
+    prefs,
+    countryCustomized,
+    seenTitles,
+    tourIdx,
+    savedMeals,
+    plateHistory,
+    dailyUsage,
+  ]);
 
   // Cloud sync pull when signed in
   useEffect(() => {
@@ -359,6 +443,7 @@ export function FeedApp({
         ) => {
           const u = data?.user;
           if (!data?.signedIn || !u) return;
+          if (u.country) setCountryCustomized(true);
           setPrefs((prev) => ({
             ...prev,
             ...(u.country ? { country: u.country } : {}),
@@ -366,6 +451,11 @@ export function FeedApp({
             ...(u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
             ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0
               ? { weeklyBudget: u.weeklyBudget }
+              : {}),
+            ...(u.tasteProfile?.cuisineAnchor === 'african_caribbean' ||
+            u.tasteProfile?.cuisineAnchor === 'weeknight_comfort' ||
+            u.tasteProfile?.cuisineAnchor === 'global'
+              ? { cuisineAnchor: u.tasteProfile.cuisineAnchor }
               : {}),
             ...(u.tasteProfile?.dietaryRestrictions?.length
               ? { dietaryRestrictions: u.tasteProfile.dietaryRestrictions }
@@ -409,7 +499,7 @@ export function FeedApp({
                   estCostUsd: 2.5,
                   timeOfDay: 'dinner',
                   video: '',
-                  poster: sm.imageUrl || '/assets/photos/hero-jollof-chicken.jpg',
+                  poster: sm.imageUrl || pickOneRandomPlaceholder(),
                   author: '',
                   ingredients: Array.isArray(sm.ingredients)
                     ? sm.ingredients
@@ -565,8 +655,62 @@ export function FeedApp({
   const todayPct = getDatePct(todayKey());
   const streak = getStreak();
 
+  const loadFeed = useCallback(
+    async (
+      nextGoal: GoalId,
+      nextPeriod: MealPeriod,
+      opts?: { prefsOverride?: KitchenPassPrefs; extraExclude?: string[]; silentEcho?: boolean }
+    ) => {
+      const activePrefs = opts?.prefsOverride || prefs;
+      const excludePool = Array.from(
+        new Set([...(opts?.extraExclude || []), ...seenTitles])
+      ).slice(-26);
+      setGoal(nextGoal);
+      setPeriod(nextPeriod);
+      setPopoverOpen(false);
+      setPausedIdx(null);
+      setFeedLoading(true);
+      advanceTourIf('goal');
+      try {
+        const qs = new URLSearchParams({
+          goal: nextGoal,
+          period: nextPeriod,
+          country: activePrefs.country,
+          cuisine: activePrefs.cuisineAnchor,
+          diet: (activePrefs.dietaryRestrictions || []).join(','),
+          exclude: excludePool.join('|'),
+        });
+        const res = await fetch(`/api/feed?${qs.toString()}`);
+        if (!res.ok) return;
+        const json = (await res.json()) as { meals?: MealItem[]; liveCount?: number };
+        if (Array.isArray(json.meals) && json.meals.length > 0) {
+          setRawMeals(json.meals);
+          setActiveIndex(0);
+          if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+          if (!opts?.silentEcho) {
+            const nextLabel = goals.find((g) => g.id === nextGoal)?.label ?? '';
+            const periodLbl = PERIOD_OPTIONS.find((p) => p.id === nextPeriod)?.label ?? 'All';
+            flashEcho(
+              nextPeriod === 'all'
+                ? `Tuned to ${nextLabel}`
+                : `${nextLabel} · ${periodLbl}`
+            );
+          }
+        }
+      } catch {
+        showToast('Could not refresh feed');
+      } finally {
+        setFeedLoading(false);
+      }
+    },
+    [prefs, seenTitles, goals, showToast, flashEcho, advanceTourIf]
+  );
+
   const updatePrefs = useCallback(
     (patch: Partial<KitchenPassPrefs>) => {
+      if (patch.country !== undefined) {
+        setCountryCustomized(true);
+      }
       setPrefs((prev) => {
         const next = { ...prev, ...patch };
         if (user) {
@@ -587,45 +731,18 @@ export function FeedApp({
             }),
           }).catch(() => {});
         }
+        const shouldReloadFeed =
+          (patch.country && patch.country !== prev.country) ||
+          (patch.cuisineAnchor && patch.cuisineAnchor !== prev.cuisineAnchor);
+        if (shouldReloadFeed) {
+          setTimeout(() => {
+            void loadFeed(goal, period, { prefsOverride: next });
+          }, 0);
+        }
         return next;
       });
     },
-    [user]
-  );
-
-  const loadFeed = useCallback(
-    async (nextGoal: GoalId, nextPeriod: MealPeriod) => {
-      setGoal(nextGoal);
-      setPeriod(nextPeriod);
-      setPopoverOpen(false);
-      setPausedIdx(null);
-      setFeedLoading(true);
-      advanceTourIf('goal');
-      try {
-        const res = await fetch(
-          `/api/feed?goal=${encodeURIComponent(nextGoal)}&period=${encodeURIComponent(nextPeriod)}`
-        );
-        if (!res.ok) return;
-        const json = (await res.json()) as { meals?: MealItem[]; liveCount?: number };
-        if (Array.isArray(json.meals) && json.meals.length > 0) {
-          setRawMeals(json.meals);
-          setActiveIndex(0);
-          if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-          const nextLabel = goals.find((g) => g.id === nextGoal)?.label ?? '';
-          const periodLbl = PERIOD_OPTIONS.find((p) => p.id === nextPeriod)?.label ?? 'All';
-          flashEcho(
-            nextPeriod === 'all'
-              ? `Tuned to ${nextLabel}`
-              : `${nextLabel} · ${periodLbl}`
-          );
-        }
-      } catch {
-        showToast('Could not refresh feed');
-      } finally {
-        setFeedLoading(false);
-      }
-    },
-    [goals, showToast, flashEcho, advanceTourIf]
+    [user, goal, period, loadFeed]
   );
 
   const loadMoreMeal = useCallback(async () => {
@@ -638,27 +755,41 @@ export function FeedApp({
         body: JSON.stringify({
           goal,
           period,
-          seenTitles: rawMeals.map((m) => m.title),
+          country: prefs.country,
+          cuisineAnchor: prefs.cuisineAnchor,
+          dietaryRestrictions: prefs.dietaryRestrictions,
+          seenTitles: Array.from(
+            new Set([...seenTitles, ...rawMeals.map((m) => m.title)])
+          ).slice(-36),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         meal?: MealItem | null;
+        extraMeals?: MealItem[];
       };
       if (json.success && json.meal) {
-        const freshMeal = json.meal;
-        setRawMeals((prev) =>
-          prev.some((p) => p.title.toLowerCase() === freshMeal.title.toLowerCase())
-            ? prev
-            : [...prev, freshMeal]
-        );
+        const incoming = [
+          json.meal,
+          ...(Array.isArray(json.extraMeals) ? json.extraMeals : []),
+        ];
+        setRawMeals((prev) => {
+          const existing = new Set(prev.map((p) => p.title.toLowerCase()));
+          const additions = incoming.filter((m) => {
+            const k = m.title.toLowerCase();
+            if (existing.has(k)) return false;
+            existing.add(k);
+            return true;
+          });
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
       }
     } catch {
       // silent
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, goal, period, rawMeals]);
+  }, [loadingMore, goal, period, prefs, seenTitles, rawMeals]);
 
   useEffect(() => {
     if (meals.length > 0 && safeIndex >= meals.length - 1) {
@@ -1449,7 +1580,20 @@ export function FeedApp({
                         }
                       }}
                     >
-                      <img src={posterSrc} alt={meal.title} className={styles.posterImg} />
+                      <img
+                        src={posterSrc}
+                        alt={meal.title}
+                        className={styles.posterImg}
+                        onError={(e) => {
+                          const fallback =
+                            VERIFIED_FOOD_PLACEHOLDERS[
+                              idx % VERIFIED_FOOD_PLACEHOLDERS.length
+                            ];
+                          if (e.currentTarget.src !== fallback) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
+                      />
                       {videoSrc && (
                         <video
                           ref={(el) => {
@@ -2368,10 +2512,35 @@ export function FeedApp({
           onAuthenticated={(nextUser, isNew) => {
             setUser(nextUser);
             showToast(isNew ? `Welcome, ${nextUser.name}!` : `Signed in as ${nextUser.name}`);
+            if (isNew) {
+              const c = getCountryById(prefs.country);
+              fetch('/api/sync/preferences', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  country: c.id,
+                  countryName: c.name,
+                  currencyCode: c.currencyCode,
+                  currencySymbol: c.currencySymbol,
+                  weeklyBudget: prefs.weeklyBudget,
+                  cookingGear: prefs.cookingGear,
+                  timeLimitMinutes: prefs.timeLimitMinutes,
+                  cuisineAnchor: prefs.cuisineAnchor,
+                  dietaryRestrictions: prefs.dietaryRestrictions,
+                }),
+              }).catch(() => {});
+              // Pull a brand-new set of live OpenRouter AI meals for this new account so nothing repeats!
+              void loadFeed(goal, period, {
+                extraExclude: rawMeals.slice(0, 8).map((m) => m.title),
+                silentEcho: true,
+              });
+            }
             router.refresh();
           }}
           onSelectGoal={(nextGoal) => {
-            void loadFeed(nextGoal, period);
+            void loadFeed(nextGoal, period, {
+              extraExclude: rawMeals.slice(0, 6).map((m) => m.title),
+            });
           }}
         />
       )}
