@@ -334,6 +334,21 @@ export function FeedApp({
     });
   }, []);
 
+  // Keep document background dark while on the feed so iOS Home Screen never shows a cream strip at bottom
+  useEffect(() => {
+    const prevHtmlBg = document.documentElement.style.backgroundColor;
+    const prevBodyBg = document.body.style.backgroundColor;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.backgroundColor = '#0F120D';
+    document.body.style.backgroundColor = '#0F120D';
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.backgroundColor = prevHtmlBg;
+      document.body.style.backgroundColor = prevBodyBg;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, []);
+
   // Hydrate persisted state + auto-detect visitor country + pull fresh live OpenRouter AI meals
   useEffect(() => {
     let cancelled = false;
