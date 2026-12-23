@@ -1,28 +1,68 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { ArrowRight, X } from 'lucide-react';
-import type { GoalId, GoalOption, SessionUser } from '@/lib/types';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, MapPin, X } from 'lucide-react';
+import { getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
+import type { GoalId, GoalOption, KitchenPassPrefs, SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
 export type AuthOverlayStep = 'signin' | 'signup' | 'forgot' | 'onboarding';
+
+const GOAL_ROWS: { id: GoalId; title: string; note: string }[] = [
+  { id: 'clear_skin', title: 'Clear skin', note: 'Omega-rich fish, greens, low grease' },
+  { id: 'reduce_weight', title: 'Slim & debloat', note: 'Light, filling, high-satiety plates' },
+  { id: 'muscle_gym', title: 'Build muscle', note: 'High protein recovery meals' },
+  { id: 'curves_glutes', title: 'Curves & hips', note: 'Protein paired with slow carbs' },
+  { id: 'add_weight', title: 'Clean bulk', note: 'Dense real-food calories' },
+  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash' },
+];
+
+const LOVE_ITEMS = [
+  'Eggs',
+  'Chicken',
+  'Fish',
+  'Rice',
+  'Plantain',
+  'Oats',
+  'Beans',
+  'Greens',
+  'Sweet Potato',
+  'Avocado',
+];
+
+const SKIP_ITEMS = [
+  { id: 'dairy_free', label: 'Dairy' },
+  { id: 'halal', label: 'Non-halal' },
+  { id: 'no_pork', label: 'Pork' },
+  { id: 'vegetarian', label: 'Meat' },
+  { id: 'gluten_free', label: 'Gluten' },
+  { id: 'low_spice', label: 'Heavy pepper' },
+];
 
 interface AuthOnboardingModalProps {
   initialStep: AuthOverlayStep;
   goals: GoalOption[];
   activeGoal: GoalId;
+  prefs: KitchenPassPrefs;
   onClose: () => void;
   onAuthenticated: (user: SessionUser, isNewUser: boolean) => void;
   onSelectGoal: (goalId: GoalId) => void;
+  onCompleteTuning?: (payload: {
+    goal: GoalId;
+    countryId: string;
+    favoriteStaples: string[];
+    dietaryRestrictions: string[];
+  }) => void;
 }
 
 export function AuthOnboardingModal({
   initialStep,
-  goals,
   activeGoal,
+  prefs,
   onClose,
   onAuthenticated,
   onSelectGoal,
+  onCompleteTuning,
 }: AuthOnboardingModalProps) {
   const [step, setStep] = useState<AuthOverlayStep>(initialStep);
   const [name, setName] = useState('');
@@ -34,6 +74,57 @@ export function AuthOnboardingModal({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // 1-for-1 Mobile `MakeItYours` 2-step tuning state
+  const [tuneStep, setTuneStep] = useState<1 | 2>(1);
+  const [selectedGoal, setSelectedGoal] = useState<GoalId>(activeGoal || 'clear_skin');
+  const [selectedCountryId, setSelectedCountryId] = useState<string>(prefs.country || 'US');
+  const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
+  const [selectedStaples, setSelectedStaples] = useState<string[]>(
+    prefs.favoriteStaples && prefs.favoriteStaples.length > 0
+      ? prefs.favoriteStaples
+      : ['Eggs', 'Chicken', 'Fish']
+  );
+  const [selectedDiets, setSelectedDiets] = useState<string[]>(
+    (prefs.dietaryRestrictions || []).filter((d) => d !== 'none')
+  );
+
+  const selectedCountry = getCountryById(selectedCountryId);
+  const filteredCountries = SUPPORTED_COUNTRIES.filter(
+    (c) =>
+      c.name.toLowerCase().includes(countrySearch.trim().toLowerCase()) ||
+      c.currencyCode.toLowerCase().includes(countrySearch.trim().toLowerCase())
+  );
+
+  function finishTuning(overrideGoal?: GoalId) {
+    const finalGoal = overrideGoal || selectedGoal;
+    const staples = selectedStaples.length > 0 ? selectedStaples : ['Eggs', 'Chicken', 'Fish'];
+    const diets = selectedDiets.length > 0 ? selectedDiets : ['none'];
+    if (onCompleteTuning) {
+      onCompleteTuning({
+        goal: finalGoal,
+        countryId: selectedCountry.id,
+        favoriteStaples: staples,
+        dietaryRestrictions: diets,
+      });
+    } else {
+      onSelectGoal(finalGoal);
+    }
+    onClose();
+  }
+
+  function toggleStaple(item: string) {
+    setSelectedStaples((prev) =>
+      prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]
+    );
+  }
+
+  function toggleDiet(id: string) {
+    setSelectedDiets((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
@@ -75,6 +166,7 @@ export function AuthOnboardingModal({
       onAuthenticated(json.user, isSignup);
       if (isSignup) {
         setBusy(false);
+        setTuneStep(1);
         setStep('onboarding');
       } else {
         onClose();
@@ -141,145 +233,493 @@ export function AuthOnboardingModal({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 18,
+        padding: 16,
       }}
       onClick={onClose}
     >
       <div
         style={{
           width: '100%',
-          maxWidth: 430,
+          maxWidth: step === 'onboarding' ? 450 : 430,
           maxHeight: '90dvh',
           overflowY: 'auto',
           background: '#F8F5EF',
           color: '#242820',
           borderRadius: 28,
-          padding: '22px 22px 24px',
+          padding: step === 'onboarding' ? '18px 20px 22px' : '22px 22px 24px',
           boxShadow: '0 28px 70px rgba(0, 0, 0, 0.45)',
           position: 'relative',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onClose}
-          style={{
-            position: 'absolute',
-            top: 16,
-            right: 16,
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            border: 'none',
-            background: 'rgba(36, 40, 32, 0.08)',
-            color: '#242820',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
-        >
-          <X size={17} />
-        </button>
-
         {step === 'onboarding' ? (
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, paddingRight: 36 }}>
-              <div className="auth-mascot">
-                <MamaMascot size={54} pose="happy" />
-              </div>
-              <div>
-                <h2 className="auth-title" style={{ fontSize: 26 }}>What are we eating for?</h2>
-                <p className="auth-sub">Tap one — your video feed tunes straight in.</p>
-              </div>
-            </div>
-
+            {/* 1-for-1 Mobile `MakeItYours` Warm Editorial Top Bar */}
             <div
               style={{
-                background: '#FFFFFF',
-                border: '1px solid rgba(36, 40, 32, 0.08)',
-                borderRadius: 22,
-                padding: '4px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                marginBottom: 12,
               }}
             >
-              {goals.map((g, idx) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectGoal(g.id);
-                    onClose();
-                  }}
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '14px 0',
-                    border: 'none',
-                    borderBottom: idx === goals.length - 1 ? 'none' : '1px solid rgba(36, 40, 32, 0.08)',
-                    background: 'none',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    color: '#242820',
-                  }}
-                >
-                  <span>
-                    <strong
-                      style={{
-                        display: 'block',
-                        fontFamily: 'var(--font-serif), Georgia, serif',
-                        fontSize: 18,
-                        color: g.id === activeGoal ? '#58673A' : '#242820',
-                      }}
-                    >
-                      {g.label}
-                    </strong>
-                    <span style={{ display: 'block', fontSize: 12.5, color: '#666B5F' }}>
-                      {g.note}
-                    </span>
-                  </span>
-                  <span
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                {tuneStep === 2 ? (
+                  <button
+                    type="button"
+                    aria-label="Back"
+                    onClick={() => setTuneStep(1)}
                     style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 14,
-                      background: 'rgba(88, 103, 58, 0.12)',
-                      color: '#58673A',
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      background: '#FFFFFF',
+                      border: '1px solid rgba(36, 40, 32, 0.09)',
+                      color: '#242820',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      flexShrink: 0,
+                      cursor: 'pointer',
                     }}
                   >
-                    <ArrowRight size={14} />
+                    <ArrowLeft size={16} />
+                  </button>
+                ) : (
+                  <span
+                    style={{
+                      fontFamily: 'var(--font-serif), Georgia, serif',
+                      fontSize: 23,
+                      fontWeight: 700,
+                      letterSpacing: '-0.6px',
+                      color: '#242820',
+                    }}
+                  >
+                    mama
                   </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowCountryPicker((v) => !v)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: '#FFFFFF',
+                    padding: '6px 11px',
+                    borderRadius: 16,
+                    border: '1px solid rgba(36, 40, 32, 0.09)',
+                    color: '#242820',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <MapPin size={12.5} color="#58673A" />
+                  <span>{selectedCountry.name}</span>
+                  <ChevronDown size={12} color="#666B5F" />
                 </button>
-              ))}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => finishTuning()}
+                  style={{
+                    border: 'none',
+                    background: 'none',
+                    color: '#666B5F',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    padding: '4px 6px',
+                  }}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={onClose}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 15,
+                    border: 'none',
+                    background: 'rgba(36, 40, 32, 0.07)',
+                    color: '#242820',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
+            {/* Hairline Progress Indicator (50% -> 100%) */}
+            <div
               style={{
-                width: '100%',
-                marginTop: 12,
-                background: 'none',
-                border: 'none',
-                color: '#666B5F',
-                fontSize: 13.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-                padding: '6px 0',
+                height: 3,
+                borderRadius: 2,
+                background: 'rgba(36, 40, 32, 0.08)',
+                overflow: 'hidden',
+                marginBottom: 14,
               }}
             >
-              Skip for now
-            </button>
+              <div
+                style={{
+                  height: '100%',
+                  width: tuneStep === 1 ? '50%' : '100%',
+                  background: '#58673A',
+                  borderRadius: 2,
+                  transition: 'width 0.25s ease',
+                }}
+              />
+            </div>
+
+            {/* Searchable Country Drawer matching mobile */}
+            {showCountryPicker && (
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(36, 40, 32, 0.09)',
+                  borderRadius: 18,
+                  padding: 12,
+                  marginBottom: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                }}
+              >
+                <input
+                  type="text"
+                  value={countrySearch}
+                  onChange={(e) => setCountrySearch(e.target.value)}
+                  placeholder="Find your country..."
+                  style={{
+                    width: '100%',
+                    height: 38,
+                    borderRadius: 11,
+                    border: '1px solid rgba(36, 40, 32, 0.12)',
+                    background: '#F8F5EF',
+                    color: '#242820',
+                    padding: '0 12px',
+                    fontSize: 13.5,
+                    outline: 'none',
+                  }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 6,
+                    maxHeight: 150,
+                    overflowY: 'auto',
+                  }}
+                >
+                  {filteredCountries.map((c) => {
+                    const active = c.id === selectedCountryId;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCountryId(c.id);
+                          setShowCountryPicker(false);
+                          setCountrySearch('');
+                        }}
+                        style={{
+                          padding: '6px 11px',
+                          borderRadius: 14,
+                          border: active
+                            ? '1px solid #58673A'
+                            : '1px solid rgba(36, 40, 32, 0.09)',
+                          background: active ? '#58673A' : '#F8F5EF',
+                          color: active ? '#FFFFFF' : '#242820',
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {c.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Editorial Greeting with Live Mama Anchor */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 14,
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                <h2
+                  style={{
+                    margin: '0 0 5px',
+                    fontFamily: 'var(--font-serif), Georgia, serif',
+                    fontSize: 27,
+                    lineHeight: 1.12,
+                    fontWeight: 700,
+                    color: '#242820',
+                  }}
+                >
+                  {tuneStep === 1 ? 'What are we eating for?' : 'Any foods to keep or skip?'}
+                </h2>
+                <p style={{ margin: 0, fontSize: 13.5, color: '#666B5F' }}>
+                  {tuneStep === 1
+                    ? 'Tap one — your feed tunes immediately.'
+                    : 'Optional. Helps Mama keep your feed spot-on.'}
+                </p>
+              </div>
+              <div
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: 30,
+                  background: '#EFEAE0',
+                  border: '1px solid rgba(36, 40, 32, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <MamaMascot size={50} pose={tuneStep === 1 ? 'idle' : 'happy'} />
+              </div>
+            </div>
+
+            {tuneStep === 1 ? (
+              /* Step 1: Tactile Printed-Menu Paper Card */
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid rgba(36, 40, 32, 0.08)',
+                  borderRadius: 22,
+                  overflow: 'hidden',
+                }}
+              >
+                {GOAL_ROWS.map((row, idx) => {
+                  const selected = row.id === selectedGoal;
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedGoal(row.id);
+                        setTuneStep(2);
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: '13px 16px',
+                        border: 'none',
+                        borderBottom:
+                          idx === GOAL_ROWS.length - 1
+                            ? 'none'
+                            : '1px solid rgba(36, 40, 32, 0.07)',
+                        background: selected ? 'rgba(88, 103, 58, 0.06)' : 'transparent',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        color: '#242820',
+                      }}
+                    >
+                      <span>
+                        <strong
+                          style={{
+                            display: 'block',
+                            fontFamily: 'var(--font-serif), Georgia, serif',
+                            fontSize: 18.5,
+                            color: selected ? '#58673A' : '#242820',
+                          }}
+                        >
+                          {row.title}
+                        </strong>
+                        <span style={{ display: 'block', fontSize: 12.5, color: '#666B5F' }}>
+                          {row.note}
+                        </span>
+                      </span>
+                      <span
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 15,
+                          background: selected ? '#58673A' : 'rgba(88, 103, 58, 0.12)',
+                          color: selected ? '#FFFFFF' : '#58673A',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {selected ? <Check size={15} /> : <ArrowRight size={15} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              /* Step 2: Keep around & Skip completely matching mobile `MakeItYours` */
+              <div>
+                <div
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid rgba(36, 40, 32, 0.08)',
+                    borderRadius: 22,
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 14,
+                  }}
+                >
+                  <div>
+                    <strong
+                      style={{
+                        display: 'block',
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: '#242820',
+                        marginBottom: 10,
+                      }}
+                    >
+                      Keep around
+                    </strong>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                      {LOVE_ITEMS.map((item) => {
+                        const active = selectedStaples.includes(item);
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => toggleStaple(item)}
+                            style={{
+                              padding: '8px 13px',
+                              borderRadius: 16,
+                              border: active
+                                ? '1px solid #58673A'
+                                : '1px solid rgba(36, 40, 32, 0.1)',
+                              background: active ? '#58673A' : '#F8F5EF',
+                              color: active ? '#FFFFFF' : '#242820',
+                              fontSize: 13,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {item}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.08)' }} />
+
+                  <div>
+                    <strong
+                      style={{
+                        display: 'block',
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: '#242820',
+                        marginBottom: 10,
+                      }}
+                    >
+                      Skip completely
+                    </strong>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                      {SKIP_ITEMS.map((d) => {
+                        const active = selectedDiets.includes(d.id);
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => toggleDiet(d.id)}
+                            style={{
+                              padding: '8px 13px',
+                              borderRadius: 16,
+                              border: active
+                                ? '1px solid #A94732'
+                                : '1px solid rgba(36, 40, 32, 0.1)',
+                              background: active ? '#A94732' : '#F8F5EF',
+                              color: active ? '#FFFFFF' : '#242820',
+                              fontSize: 13,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {d.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => finishTuning()}
+                  style={{
+                    width: '100%',
+                    height: 50,
+                    marginTop: 14,
+                    borderRadius: 25,
+                    border: 'none',
+                    background: '#58673A',
+                    color: '#FFFFFF',
+                    fontSize: 15.5,
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    cursor: 'pointer',
+                    boxShadow: '0 10px 24px rgba(88, 103, 58, 0.28)',
+                  }}
+                >
+                  <span>Watch my feed</span>
+                  <ArrowRight size={17} />
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              style={{
+                position: 'absolute',
+                top: 16,
+                right: 16,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                border: 'none',
+                background: 'rgba(36, 40, 32, 0.08)',
+                color: '#242820',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <X size={17} />
+            </button>
+
             <div className="auth-head" style={{ paddingRight: 36 }}>
               <div className="auth-mascot">
                 <MamaMascot size={54} pose={busy ? 'thinking' : 'idle'} />
@@ -410,38 +850,42 @@ export function AuthOnboardingModal({
                   </>
                 )}
                 <button type="submit" className="auth-submit" disabled={busy}>
-                  {busy ? 'Please wait...' : resetSent ? 'Update password' : 'Send reset code'}
+                  {busy
+                    ? 'Working...'
+                    : resetSent
+                    ? 'Set new password'
+                    : 'Send reset code'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('signin');
-                    setError('');
-                    setResetSent(false);
-                  }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#58673A',
-                    fontWeight: 700,
-                    fontSize: 13.5,
-                    cursor: 'pointer',
-                    marginTop: 4,
-                  }}
-                >
-                  Back to Sign in
-                </button>
+                <div className="auth-foot">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setNotice('');
+                      setResetSent(false);
+                      setStep('signin');
+                    }}
+                    style={{
+                      border: 'none',
+                      background: 'none',
+                      color: '#58673A',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Back to Sign in
+                  </button>
+                </div>
               </form>
             ) : (
               <form className="auth-form" onSubmit={handleAuthSubmit}>
                 {step === 'signup' && (
                   <div className="auth-field">
-                    <label htmlFor="modal-name">First name</label>
+                    <label htmlFor="modal-name">Your name</label>
                     <input
                       id="modal-name"
                       type="text"
-                      autoComplete="given-name"
-                      placeholder="e.g. Tunde"
+                      placeholder="Ada"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                     />
@@ -453,8 +897,8 @@ export function AuthOnboardingModal({
                   <input
                     id="modal-email"
                     type="email"
-                    required
                     autoComplete="email"
+                    required
                     placeholder="you@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -462,13 +906,34 @@ export function AuthOnboardingModal({
                 </div>
 
                 <div className="auth-field">
-                  <label htmlFor="modal-password">Password</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label htmlFor="modal-pw">Password</label>
+                    {step === 'signin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setNotice('');
+                          setStep('forgot');
+                        }}
+                        style={{
+                          border: 'none',
+                          background: 'none',
+                          color: '#58673A',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Forgot?
+                      </button>
+                    )}
+                  </div>
                   <input
-                    id="modal-password"
+                    id="modal-pw"
                     type="password"
-                    required
-                    minLength={6}
                     autoComplete={step === 'signup' ? 'new-password' : 'current-password'}
+                    required
                     placeholder={step === 'signup' ? 'At least 6 characters' : 'Your password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -484,28 +949,6 @@ export function AuthOnboardingModal({
                     ? 'Create account'
                     : 'Sign in'}
                 </button>
-
-                {step === 'signin' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStep('forgot');
-                      setError('');
-                      setNotice('');
-                    }}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#58673A',
-                      fontWeight: 700,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                      marginTop: 2,
-                    }}
-                  >
-                    Forgot password?
-                  </button>
-                )}
               </form>
             )}
           </div>

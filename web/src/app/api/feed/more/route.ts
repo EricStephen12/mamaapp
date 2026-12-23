@@ -23,6 +23,9 @@ export async function POST(req: NextRequest) {
       period?: string;
       country?: string;
       cuisineAnchor?: string;
+      cookingGear?: string;
+      timeLimitMinutes?: number;
+      favoriteStaples?: string[];
       dietaryRestrictions?: string[];
       seenTitles?: string[];
     };
@@ -43,6 +46,9 @@ export async function POST(req: NextRequest) {
       count: 2,
       excludeTitles: seen,
       cuisineAnchor: body.cuisineAnchor,
+      cookingGear: body.cookingGear,
+      timeLimitMinutes: body.timeLimitMinutes,
+      favoriteStaples: body.favoriteStaples,
       dietaryRestrictions: body.dietaryRestrictions,
     });
     if (aiBatch.length > 0) {

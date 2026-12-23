@@ -78,11 +78,14 @@ export const DEFAULT_KITCHEN_PASS: KitchenPassPrefs = {
   currencyCode: 'USD',
   currencySymbol: '$',
   weeklyBudget: 85,
+  spentThisWeek: 0,
   cookingGear: 'one_pan',
   timeLimitMinutes: 25,
   cuisineAnchor: 'weeknight_comfort',
   dietaryRestrictions: ['none'],
+  favoriteStaples: ['Eggs', 'Chicken', 'Fish'],
   neverShowDishes: [],
+  notificationsEnabled: false,
   isPro: false,
 };
 
@@ -174,17 +177,32 @@ export function detectBrowserCountry(fallbackCountryId = 'US'): string {
   return getCountryById(fallbackCountryId).id;
 }
 
-export function formatLocalMealCost(estCostUsd: number, countryId: string): string {
+export function convertMealCostNumeric(estCostUsd: number, countryId: string): number {
   const country = getCountryById(countryId);
   const raw = Math.max(0.8, estCostUsd || 2.2) * country.usdRate;
-  if (country.usdRate >= 100) {
-    const rounded = Math.round(raw / 100) * 100;
-    return `${country.currencySymbol}${rounded.toLocaleString()}`;
-  }
+  if (country.usdRate >= 100) return Math.round(raw / 100) * 100;
+  if (country.usdRate >= 10) return Math.round(raw);
+  return Number(raw.toFixed(2));
+}
+
+export function formatCurrencyAmount(amount: number, countryId: string): string {
+  const country = getCountryById(countryId);
+  const safe = Math.max(0, amount || 0);
   if (country.usdRate >= 10) {
-    return `${country.currencySymbol}${Math.round(raw).toLocaleString()}`;
+    return `${country.currencySymbol}${Math.round(safe).toLocaleString()}`;
   }
-  return `${country.currencySymbol}${raw.toFixed(2)}`;
+  return Number.isInteger(safe)
+    ? `${country.currencySymbol}${safe.toLocaleString()}`
+    : `${country.currencySymbol}${safe.toFixed(2)}`;
+}
+
+export function formatLocalMealCost(estCostUsd: number, countryId: string): string {
+  const country = getCountryById(countryId);
+  const val = convertMealCostNumeric(estCostUsd, countryId);
+  if (country.usdRate >= 10) {
+    return `${country.currencySymbol}${Math.round(val).toLocaleString()}`;
+  }
+  return `${country.currencySymbol}${val.toFixed(2)}`;
 }
 
 const MEAT_TERMS = [
@@ -196,6 +214,8 @@ const NON_VEGAN_TERMS = [...MEAT_TERMS, 'egg', 'cheese', 'milk', 'butter', 'hone
 const DAIRY_TERMS = ['cheese', 'milk', 'butter', 'cheddar', 'cream', 'yogurt'];
 const GLUTEN_TERMS = ['bread', 'spaghetti', 'pasta', 'indomie', 'noodles', 'sourdough', 'flour', 'tortilla', 'toast'];
 const NON_HALAL_TERMS = ['pork', 'bacon', 'ham ', 'wine', 'beer'];
+const PORK_TERMS = ['pork', 'bacon', 'ham ', 'chorizo', 'pepperoni'];
+const HEAVY_SPICE_TERMS = ['scotch bonnet', 'spicy', 'habanero', 'chili', 'chilli', 'pepper soup', 'peri-peri'];
 
 export function isMealCompliantWithPrefs(meal: MealItem, prefs: KitchenPassPrefs): boolean {
   const titleLower = meal.title.toLowerCase();
@@ -212,14 +232,31 @@ export function isMealCompliantWithPrefs(meal: MealItem, prefs: KitchenPassPrefs
   const isDairyFree = diets.some((d) => d.includes('dairy'));
   const isGlutenFree = diets.some((d) => d.includes('gluten'));
   const isHalal = diets.some((d) => d.includes('halal'));
+  const isNoPork = diets.some((d) => d === 'no-pork' || d === 'no_pork' || d === 'pork');
+  const isLowSpice = diets.some((d) => d === 'low-spice' || d === 'low_spice');
 
   if (isVegan && NON_VEGAN_TERMS.some((t) => text.includes(t))) return false;
   if (isVeg && MEAT_TERMS.some((t) => text.includes(t))) return false;
   if (isDairyFree && DAIRY_TERMS.some((t) => text.includes(t))) return false;
   if (isGlutenFree && GLUTEN_TERMS.some((t) => text.includes(t))) return false;
   if (isHalal && NON_HALAL_TERMS.some((t) => text.includes(t))) return false;
+  if (isNoPork && PORK_TERMS.some((t) => text.includes(t))) return false;
+  if (isLowSpice && HEAVY_SPICE_TERMS.some((t) => text.includes(t))) return false;
 
-  const standard = new Set(['none', 'vegan', 'vegetarian', 'dairy_free', 'dairy-free', 'gluten_free', 'gluten-free', 'halal']);
+  const standard = new Set([
+    'none',
+    'vegan',
+    'vegetarian',
+    'dairy_free',
+    'dairy-free',
+    'gluten_free',
+    'gluten-free',
+    'halal',
+    'no_pork',
+    'no-pork',
+    'low_spice',
+    'low-spice',
+  ]);
   for (const custom of diets) {
     if (standard.has(custom)) continue;
     const cleaned = custom.replace(/\b(no|without|avoid|allergy|allergic to|free)\b/g, '').trim();

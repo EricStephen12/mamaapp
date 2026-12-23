@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 
 interface SiteHeaderProps {
-  active?: 'about' | 'privacy' | 'terms' | 'delete';
+  active?: 'explore' | 'about' | 'privacy' | 'terms' | 'delete';
 }
 
 export function SiteHeader({ active }: SiteHeaderProps) {
@@ -15,6 +15,9 @@ export function SiteHeader({ active }: SiteHeaderProps) {
         </Link>
 
         <nav className="min-nav" aria-label="Info pages">
+          <Link href="/explore" className={active === 'explore' ? 'min-nav-active' : ''}>
+            Explore Recipes
+          </Link>
           <Link href="/about" className={active === 'about' ? 'min-nav-active' : ''}>
             About
           </Link>

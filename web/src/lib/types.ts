@@ -61,11 +61,14 @@ export interface KitchenPassPrefs {
   currencyCode: string;
   currencySymbol: string;
   weeklyBudget: number;
+  spentThisWeek?: number;
   cookingGear: 'one_pan' | 'air_fryer' | 'full_kitchen';
   timeLimitMinutes: 15 | 25 | 45;
   cuisineAnchor: 'african_caribbean' | 'weeknight_comfort' | 'global';
   dietaryRestrictions: string[];
+  favoriteStaples?: string[];
   neverShowDishes: string[];
+  notificationsEnabled?: boolean;
   isPro: boolean;
 }
 

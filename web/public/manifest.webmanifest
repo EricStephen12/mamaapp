@@ -1,17 +1,50 @@
 {
-  "name": "Mama Dish",
-  "short_name": "Mama",
-  "description": "Scroll food videos tuned to your goal, get recipes, and track your streak.",
+  "id": "/",
+  "name": "Mama Dish — Food Video Feed & Meal Planner",
+  "short_name": "Mama Dish",
+  "description": "Breakfast, Lunch, Dinner decided in ten seconds. Swipe food videos tuned to your goal, scan your fridge with AI, get instant recipes, and track your streak.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0F120D",
   "theme_color": "#0F120D",
+  "categories": ["food", "lifestyle", "health", "fitness"],
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Watch Food Feed",
+      "short_name": "For You",
+      "url": "/"
+    },
+    {
+      "name": "Explore Recipes & Ideas",
+      "short_name": "Explore",
+      "url": "/explore"
     }
   ]
 }

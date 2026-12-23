@@ -357,3 +357,114 @@ apiRouter.post('/pantry', async (req: Request, res: Response) => {
     res.status(500).json({ error: 'Failed to save pantry items' });
   }
 });
+
+let pushTableReady = false;
+async function ensurePushDeviceTable() {
+  if (pushTableReady) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "PushDevice" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "userId" TEXT,
+      "platform" TEXT NOT NULL,
+      "tokenOrEndpoint" TEXT NOT NULL UNIQUE,
+      "p256dh" TEXT,
+      "auth" TEXT,
+      "country" TEXT NOT NULL DEFAULT 'US',
+      "enabled" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  pushTableReady = true;
+}
+
+/**
+ * Register Mobile (Expo Push Token) or Web (Service Worker Push Subscription)
+ * POST /api/push/register
+ */
+apiRouter.post('/push/register', async (req: Request, res: Response) => {
+  try {
+    await ensurePushDeviceTable();
+    const userId = (req as AuthRequest).userId || null;
+    const {
+      platform = 'web',
+      expoPushToken,
+      endpoint,
+      keys,
+      country = 'US',
+    } = req.body || {};
+
+    const tokenOrEndpoint =
+      typeof expoPushToken === 'string' && expoPushToken.trim()
+        ? expoPushToken.trim()
+        : typeof endpoint === 'string' && endpoint.trim()
+        ? endpoint.trim()
+        : '';
+
+    if (!tokenOrEndpoint) {
+      res.status(400).json({ error: 'Missing push token or web push endpoint.' });
+      return;
+    }
+
+    const id = `pd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const p256dh = typeof keys?.p256dh === 'string' ? keys.p256dh : null;
+    const auth = typeof keys?.auth === 'string' ? keys.auth : null;
+    const cleanPlatform = ['ios', 'android', 'web'].includes(String(platform))
+      ? String(platform)
+      : 'web';
+    const cleanCountry = String(country || 'US').slice(0, 4).toUpperCase();
+
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "PushDevice" ("id", "userId", "platform", "tokenOrEndpoint", "p256dh", "auth", "country", "enabled", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, true, CURRENT_TIMESTAMP)
+       ON CONFLICT ("tokenOrEndpoint") DO UPDATE SET
+         "userId" = COALESCE(EXCLUDED."userId", "PushDevice"."userId"),
+         "platform" = EXCLUDED."platform",
+         "p256dh" = COALESCE(EXCLUDED."p256dh", "PushDevice"."p256dh"),
+         "auth" = COALESCE(EXCLUDED."auth", "PushDevice"."auth"),
+         "country" = EXCLUDED."country",
+         "enabled" = true,
+         "updatedAt" = CURRENT_TIMESTAMP;`,
+      id,
+      userId,
+      cleanPlatform,
+      tokenOrEndpoint,
+      p256dh,
+      auth,
+      cleanCountry
+    );
+
+    res.json({ success: true, platform: cleanPlatform });
+  } catch (error) {
+    console.error('[API] POST /push/register error:', error);
+    res.status(500).json({ error: 'Failed to register push device' });
+  }
+});
+
+/**
+ * Unregister Mobile or Web Push Device
+ * POST /api/push/unregister
+ */
+apiRouter.post('/push/unregister', async (req: Request, res: Response) => {
+  try {
+    await ensurePushDeviceTable();
+    const { expoPushToken, endpoint } = req.body || {};
+    const target =
+      typeof expoPushToken === 'string' && expoPushToken.trim()
+        ? expoPushToken.trim()
+        : typeof endpoint === 'string' && endpoint.trim()
+        ? endpoint.trim()
+        : '';
+
+    if (target) {
+      await prisma.$executeRawUnsafe(
+        `UPDATE "PushDevice" SET "enabled" = false, "updatedAt" = CURRENT_TIMESTAMP WHERE "tokenOrEndpoint" = $1;`,
+        target
+      );
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error('[API] POST /push/unregister error:', error);
+    res.status(500).json({ error: 'Failed to unregister push device' });
+  }
+});

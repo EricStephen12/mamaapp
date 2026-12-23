@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { RootStackParamList } from './types';
 import { preferencesStore } from '../services/preferencesStore';
+import { notificationService } from '../services/notificationService';
 import { userPreferencesService } from '../services/api/userPreferencesService';
 import { wakeBackendServer } from '../services/api/client';
 
@@ -44,6 +45,7 @@ export const RootNavigator: React.FC = () => {
   // Hydrate preferencesStore from Neon DB on every app launch & pre-warm Render backend
   useEffect(() => {
     wakeBackendServer();
+    notificationService.syncScheduleIfEnabled().catch(() => {});
     userPreferencesService.fetchFromDb().then((saved) => {
       if (saved) {
         preferencesStore.updateKitchenPass(saved as any);

@@ -1,10 +1,12 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { preferencesStore, formatCurrency } from './preferencesStore';
+import { apiClient } from './api/client';
 import { pantryService } from './api/pantryService';
 import { tokenStore } from './api/tokenStore';
 
 const MAMA_CHANNEL_ID = 'mama-nudges';
+let cachedExpoPushToken: string | null = null;
 
 // Expo Go SDK 53+ warns loudly on top-level `expo-notifications` imports.
 // Only load the native module when running in a development build or standalone binary.
@@ -293,6 +295,7 @@ export const notificationService = {
 
       preferencesStore.setNotificationsEnabled(true);
       await this.syncSchedule();
+      this.registerRemotePushToken().catch(() => {});
       return 'granted';
     } catch (err) {
       if (__DEV__) console.warn('[notificationService] Enable error:', err);
@@ -300,9 +303,47 @@ export const notificationService = {
     }
   },
 
+  /** Register Expo remote push token with Mama backend so server-driven nudges can reach this device */
+  async registerRemotePushToken(): Promise<string | null> {
+    const N = getNotifications();
+    if (!N || !Constants.isDevice) return null;
+    try {
+      await ensureAndroidChannel();
+      const projectId =
+        Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
+      if (!projectId) return null;
+
+      const tokenResp = await N.getExpoPushTokenAsync({ projectId });
+      const expoPushToken = tokenResp?.data;
+      if (!expoPushToken) return null;
+
+      cachedExpoPushToken = expoPushToken;
+      const pass = preferencesStore.getKitchenPass();
+      await apiClient('/api/push/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          platform: Platform.OS === 'ios' ? 'ios' : 'android',
+          expoPushToken,
+          country: pass.country || 'NG',
+        }),
+      });
+      return expoPushToken;
+    } catch {
+      return null;
+    }
+  },
+
   /** Turn off all Mama nudges cleanly */
   async disableNotifications(): Promise<void> {
     preferencesStore.setNotificationsEnabled(false);
+    if (cachedExpoPushToken) {
+      const tok = cachedExpoPushToken;
+      cachedExpoPushToken = null;
+      apiClient('/api/push/unregister', {
+        method: 'POST',
+        body: JSON.stringify({ expoPushToken: tok }),
+      }).catch(() => {});
+    }
     const N = getNotifications();
     if (!N) return;
     try {
@@ -320,6 +361,7 @@ export const notificationService = {
     const permitted = await this.hasPermission();
     if (!permitted) return;
     await this.syncSchedule();
+    this.registerRemotePushToken().catch(() => {});
   },
 
   /**

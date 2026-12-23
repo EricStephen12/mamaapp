@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
+  Bell,
   Check,
   ChevronRight,
   Droplets,
@@ -13,14 +14,20 @@ import {
   Leaf,
   LogIn,
   LogOut,
+  PersonStanding,
   RefreshCw,
   RotateCcw,
-  Sparkles,
+  Smartphone,
   Trash2,
   Utensils,
   X,
 } from 'lucide-react';
-import { getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
+import { formatCurrencyAmount, getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
+import {
+  disableWebNotifications,
+  enableWebNotifications,
+  sendTestWebNudge,
+} from '@/lib/webNotifications';
 import type { GoalId, GoalOption, KitchenPassPrefs, SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
@@ -38,6 +45,7 @@ interface ProfileDrawerContentProps {
   onOpenPaywall: () => void;
   onReplayTour: () => void;
   onReplayWelcome: () => void;
+  onNotifyToast?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -50,10 +58,23 @@ const DIET_CHIPS = [
   { id: 'dairy_free', label: 'Dairy-Free' },
 ];
 
+const KEEP_AROUND_ITEMS = [
+  'Eggs',
+  'Chicken',
+  'Fish',
+  'Rice',
+  'Plantain',
+  'Oats',
+  'Beans',
+  'Greens',
+  'Sweet Potato',
+  'Avocado',
+];
+
 function GoalIcon({ id, active }: { id: GoalId; active: boolean }) {
   const color = active ? '#FFFFFF' : '#58673A';
   if (id === 'muscle_gym') return <Dumbbell size={15} color={color} />;
-  if (id === 'curves_glutes') return <Sparkles size={15} color={color} />;
+  if (id === 'curves_glutes') return <PersonStanding size={16} color={color} />;
   if (id === 'reduce_weight') return <Leaf size={15} color={color} />;
   if (id === 'clear_skin') return <Droplets size={15} color={color} />;
   if (id === 'add_weight') return <Utensils size={15} color={color} />;
@@ -78,13 +99,14 @@ export function ProfileDrawerContent({
   onOpenPaywall,
   onReplayTour,
   onReplayWelcome,
+  onNotifyToast,
   onClose,
 }: ProfileDrawerContentProps) {
   const [tab, setTab] = useState<'account' | 'budget' | 'taste'>('account');
   const [countryQuery, setCountryQuery] = useState('');
   const [customDietInput, setCustomDietInput] = useState('');
+  const [notifBusy, setNotifBusy] = useState(false);
 
-  // Local draft state committed cleanly on Save (or live synced)
   const [draftGoal, setDraftGoal] = useState<GoalId>(goal);
   const [draftPrefs, setDraftPrefs] = useState<KitchenPassPrefs>(prefs);
 
@@ -93,6 +115,11 @@ export function ProfileDrawerContent({
   const displayName = user
     ? user.name?.trim() || user.email?.split('@')[0] || "Mama's Child"
     : 'Guest';
+
+  const parsedBudget = Number(draftPrefs.weeklyBudget || country.defaultWeeklyBudget);
+  const spentThisWeek = Math.max(0, Number(draftPrefs.spentThisWeek || 0));
+  const remainingWeeklyBudget = Math.max(0, parsedBudget - spentThisWeek);
+  const notificationsOn = Boolean(draftPrefs.notificationsEnabled);
 
   const filteredCountries = SUPPORTED_COUNTRIES.filter(
     (c) =>
@@ -112,6 +139,14 @@ export function ProfileDrawerContent({
     });
   }
 
+  function toggleStaple(item: string) {
+    setDraftPrefs((p) => {
+      const cur = p.favoriteStaples || ['Eggs', 'Chicken', 'Fish'];
+      const next = cur.includes(item) ? cur.filter((x) => x !== item) : [...cur, item];
+      return { ...p, favoriteStaples: next };
+    });
+  }
+
   function addCustomExclusion() {
     const clean = customDietInput.trim();
     if (!clean) return;
@@ -119,8 +154,60 @@ export function ProfileDrawerContent({
     setCustomDietInput('');
   }
 
+  async function handleToggleNotifications() {
+    if (notifBusy) return;
+    setNotifBusy(true);
+    try {
+      if (notificationsOn) {
+        await disableWebNotifications(country.id);
+        setDraftPrefs((p) => ({ ...p, notificationsEnabled: false }));
+        onUpdatePrefs({ notificationsEnabled: false });
+        onNotifyToast?.('Mama Dinner Nudges turned off');
+      } else {
+        const res = await enableWebNotifications(country.id);
+        if (res === 'granted') {
+          setDraftPrefs((p) => ({ ...p, notificationsEnabled: true }));
+          onUpdatePrefs({ notificationsEnabled: true });
+          await sendTestWebNudge(
+            country.id,
+            remainingWeeklyBudget,
+            draftPrefs.favoriteStaples?.[0] || 'eggs'
+          );
+          onNotifyToast?.('Mama Dinner Nudges enabled!');
+        } else if (res === 'unsupported') {
+          onNotifyToast?.('Add Mama Dish to your Home Screen first to enable iOS notifications');
+        } else {
+          onNotifyToast?.('Allow notifications in your browser settings for Mama nudges');
+        }
+      }
+    } finally {
+      setNotifBusy(false);
+    }
+  }
+
+  async function handleTestNudge() {
+    const res = await sendTestWebNudge(
+      country.id,
+      remainingWeeklyBudget,
+      draftPrefs.favoriteStaples?.[0] || 'eggs'
+    );
+    if (res === 'sent') {
+      onNotifyToast?.('Sent a test Mama nudge!');
+    } else {
+      onNotifyToast?.('Check browser notification permissions');
+    }
+  }
+
   function handleSaveAll() {
-    onUpdatePrefs(draftPrefs);
+    const pendingClean = customDietInput.trim();
+    let nextPrefs = draftPrefs;
+    if (pendingClean) {
+      const base = (draftPrefs.dietaryRestrictions || []).filter((d) => d !== 'none');
+      if (!base.some((b) => b.toLowerCase() === pendingClean.toLowerCase())) {
+        nextPrefs = { ...draftPrefs, dietaryRestrictions: [...base, pendingClean] };
+      }
+    }
+    onUpdatePrefs(nextPrefs);
     if (draftGoal !== goal) {
       onSelectGoal(draftGoal);
     }
@@ -302,9 +389,9 @@ export function ProfileDrawerContent({
                     borderRadius: 10,
                     border: 'none',
                     background: isActive ? '#FFFFFF' : 'transparent',
-                    color: isActive ? '#242820' : '#666B5F',
-                    fontSize: 13,
-                    fontWeight: isActive ? 800 : 600,
+                    color: isActive ? '#58673A' : '#666B5F',
+                    fontSize: 13.5,
+                    fontWeight: 700,
                     boxShadow: isActive ? '0 2px 6px rgba(36, 40, 32, 0.08)' : 'none',
                     cursor: 'pointer',
                   }}
@@ -472,7 +559,7 @@ export function ProfileDrawerContent({
                 )}
               </div>
 
-              {/* Grouped iOS-style Controls & Account List Card */}
+              {/* Grouped iOS-style Controls & Account List Card matching mobile KitchenPassModal */}
               <div
                 style={{
                   background: '#FFFFFF',
@@ -481,6 +568,113 @@ export function ProfileDrawerContent({
                   overflow: 'hidden',
                 }}
               >
+                {/* Mama Dinner Nudges (Push Notifications Toggle + Test Nudge) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '12px 16px',
+                    gap: 10,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleNotifications()}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 11,
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      color: '#242820',
+                      fontSize: 14.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span style={iconCircleStyle}>
+                      <Bell size={16} />
+                    </span>
+                    <span>Mama Dinner Nudges</span>
+                  </button>
+
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {notificationsOn && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTestNudge()}
+                        style={{
+                          height: 26,
+                          padding: '0 10px',
+                          borderRadius: 13,
+                          border: '1px solid rgba(88, 103, 58, 0.25)',
+                          background: 'rgba(88, 103, 58, 0.09)',
+                          color: '#58673A',
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Test
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={notificationsOn}
+                      aria-label="Toggle Mama Dinner Nudges"
+                      onClick={() => void handleToggleNotifications()}
+                      style={{
+                        width: 46,
+                        height: 27,
+                        borderRadius: 14,
+                        border: 'none',
+                        padding: 2,
+                        background: notificationsOn ? '#58673A' : 'rgba(36, 40, 32, 0.16)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: notificationsOn ? 'flex-end' : 'flex-start',
+                        cursor: 'pointer',
+                        transition: 'background 0.18s ease',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 23,
+                          height: 23,
+                          borderRadius: 12,
+                          background: '#FFFFFF',
+                          boxShadow: '0 1px 4px rgba(0, 0, 0, 0.22)',
+                        }}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.07)', marginLeft: 59 }} />
+
+                <a
+                  href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ ...listRowStyle, textDecoration: 'none' }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
+                    <span style={iconCircleStyle}>
+                      <Smartphone size={16} />
+                    </span>
+                    <span>Get Mama Dish App</span>
+                  </span>
+                  <ChevronRight size={17} color="#9A9E93" />
+                </a>
+
+                <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.07)', marginLeft: 59 }} />
+
                 <button type="button" style={listRowStyle} onClick={onReplayTour}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
                     <span style={iconCircleStyle}>
@@ -540,7 +734,13 @@ export function ProfileDrawerContent({
                       }}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
-                        <span style={{ ...iconCircleStyle, color: '#666B5F', background: 'rgba(36,40,32,0.06)' }}>
+                        <span
+                          style={{
+                            ...iconCircleStyle,
+                            color: '#666B5F',
+                            background: 'rgba(36,40,32,0.06)',
+                          }}
+                        >
                           <LogOut size={16} />
                         </span>
                         <span>Log Out</span>
@@ -578,20 +778,61 @@ export function ProfileDrawerContent({
           {tab === 'budget' && (
             <>
               <div style={groupCard}>
-                <span style={cardLabel}>WEEKLY BUDGET</span>
-                <div style={{ marginBottom: 12 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 10,
+                  }}
+                >
+                  <span style={{ ...cardLabel, marginBottom: 0 }}>WEEKLY BUDGET</span>
+                  {spentThisWeek > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftPrefs((p) => ({ ...p, spentThisWeek: 0 }))}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '4px 9px',
+                        borderRadius: 10,
+                        border: 'none',
+                        background: 'rgba(88, 103, 58, 0.1)',
+                        color: '#58673A',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <RefreshCw size={11.5} />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    marginBottom: 12,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'baseline',
+                    gap: '4px 6px',
+                  }}
+                >
                   <strong
                     style={{
                       fontFamily: 'var(--font-serif), Georgia, serif',
-                      fontSize: 30,
+                      fontSize: 28,
+                      lineHeight: 1.15,
                       color: '#242820',
+                      overflowWrap: 'anywhere',
                     }}
                   >
-                    {country.currencySymbol}
-                    {Number(draftPrefs.weeklyBudget || country.defaultWeeklyBudget).toLocaleString()}
+                    {formatCurrencyAmount(remainingWeeklyBudget, country.id)}
                   </strong>
-                  <span style={{ fontSize: 13, color: '#666B5F', marginLeft: 6 }}>
-                    per week
+                  <span style={{ fontSize: 13, color: '#666B5F', whiteSpace: 'nowrap' }}>
+                    left of {formatCurrencyAmount(parsedBudget, country.id)}
                   </span>
                 </div>
 
@@ -600,14 +841,23 @@ export function ProfileDrawerContent({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
+                    width: '100%',
                     height: 46,
                     padding: '0 14px',
                     borderRadius: 14,
                     background: '#FAF7F2',
                     border: '1px solid rgba(36, 40, 32, 0.12)',
+                    overflow: 'hidden',
                   }}
                 >
-                  <strong style={{ fontSize: 16, color: '#58673A' }}>
+                  <strong
+                    style={{
+                      fontSize: 15.5,
+                      color: '#58673A',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {country.currencySymbol}
                   </strong>
                   <input
@@ -622,6 +872,8 @@ export function ProfileDrawerContent({
                     }
                     style={{
                       flex: 1,
+                      minWidth: 0,
+                      width: '100%',
                       border: 'none',
                       background: 'transparent',
                       color: '#242820',
@@ -630,7 +882,15 @@ export function ProfileDrawerContent({
                       outline: 'none',
                     }}
                   />
-                  <span style={{ fontSize: 12.5, color: '#666B5F', fontWeight: 600 }}>
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      color: '#666B5F',
+                      fontWeight: 600,
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     / week
                   </span>
                 </div>
@@ -692,6 +952,7 @@ export function ProfileDrawerContent({
                             currencyCode: c.currencyCode,
                             currencySymbol: c.currencySymbol,
                             weeklyBudget: c.defaultWeeklyBudget,
+                            spentThisWeek: 0,
                           }))
                         }
                         style={pillStyle(active)}
@@ -727,7 +988,13 @@ export function ProfileDrawerContent({
                         }}
                       >
                         <GoalIcon id={g.id} active={active} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
                           {g.label}
                         </span>
                       </button>
@@ -803,6 +1070,28 @@ export function ProfileDrawerContent({
                 </div>
               </div>
 
+              {/* Keep Around Staples Card matching mobile MakeItYours */}
+              <div style={groupCard}>
+                <span style={cardLabel}>KEEP AROUND</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                  {KEEP_AROUND_ITEMS.map((item) => {
+                    const active = (draftPrefs.favoriteStaples || ['Eggs', 'Chicken', 'Fish']).includes(
+                      item
+                    );
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => toggleStaple(item)}
+                        style={pillStyle(active)}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Diet & Exclusions Card */}
               <div style={groupCard}>
                 <span style={cardLabel}>DIET &amp; EXCLUSIONS</span>
@@ -812,7 +1101,9 @@ export function ProfileDrawerContent({
                       key={d.id}
                       type="button"
                       onClick={() => toggleDiet(d.id)}
-                      style={pillStyle((draftPrefs.dietaryRestrictions || ['none']).includes(d.id))}
+                      style={pillStyle(
+                        (draftPrefs.dietaryRestrictions || ['none']).includes(d.id)
+                      )}
                     >
                       {d.label}
                     </button>
@@ -846,6 +1137,7 @@ export function ProfileDrawerContent({
                     placeholder="Avoid ingredient (e.g. peanuts)"
                     style={{
                       flex: 1,
+                      minWidth: 0,
                       height: 40,
                       borderRadius: 12,
                       border: '1px solid rgba(36, 40, 32, 0.12)',
@@ -870,6 +1162,7 @@ export function ProfileDrawerContent({
                         fontSize: 13,
                         fontWeight: 800,
                         cursor: 'pointer',
+                        flexShrink: 0,
                       }}
                     >
                       Add

@@ -4,36 +4,47 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  Bookmark,
   BookOpen,
   Calendar,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  CloudSun,
   Dices,
+  Droplets,
+  Dumbbell,
   EyeOff,
+  Flame,
   Heart,
   Home,
+  Leaf,
   Lock,
   LogIn,
   LogOut,
+  Moon,
+  PersonStanding,
   Play,
-  RefreshCw,
   ScanLine,
   Send,
   Share2,
   Smartphone,
+  Sun,
   Timer,
   User,
+  Utensils,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import {
   buildPrefsForCountry,
+  convertMealCostNumeric,
   detectBrowserCountry,
   formatLocalMealCost,
   getCountryById,
@@ -43,6 +54,7 @@ import {
   pickOneRandomPlaceholder,
   VERIFIED_FOOD_PLACEHOLDERS,
 } from '@/lib/placeholders';
+import { checkAndFireScheduledWebNudge } from '@/lib/webNotifications';
 import type {
   GoalId,
   GoalOption,
@@ -60,6 +72,7 @@ import { FeedTourOverlay, type WebTourStepId } from './FeedTourOverlay';
 import { MamaMascot } from './MamaMascot';
 import { MamaPaywallModal } from './MamaPaywallModal';
 import { ProfileDrawerContent } from './ProfileDrawerContent';
+import { PwaInstallChip } from './PwaInstallChip';
 import { RollRevealModal } from './RollRevealModal';
 import { VisionScanModal } from './VisionScanModal';
 import styles from './FeedApp.module.css';
@@ -105,6 +118,39 @@ const PERIOD_OPTIONS: { id: MealPeriod; label: string }[] = [
   { id: 'dinner', label: 'Dinner' },
   { id: 'late_night', label: 'Late Night' },
 ];
+
+const MOBILE_PERIOD_OPTIONS: { id: Exclude<MealPeriod, 'all'>; label: string }[] = [
+  { id: 'morning', label: 'Breakfast' },
+  { id: 'lunch', label: 'Lunch' },
+  { id: 'dinner', label: 'Dinner' },
+  { id: 'late_night', label: 'Late Night' },
+];
+
+function getCurrentTimePeriod(): Exclude<MealPeriod, 'all'> {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 11) return 'morning';
+  if (h >= 11 && h < 16) return 'lunch';
+  if (h >= 16 && h < 22) return 'dinner';
+  return 'late_night';
+}
+
+function SmallGoalIcon({ goal }: { goal: GoalId }) {
+  const color = '#D9E5C3';
+  if (goal === 'muscle_gym') return <Dumbbell size={12.5} color={color} />;
+  if (goal === 'curves_glutes') return <PersonStanding size={13.5} color={color} />;
+  if (goal === 'reduce_weight') return <Leaf size={12.5} color={color} />;
+  if (goal === 'clear_skin') return <Droplets size={12.5} color={color} />;
+  if (goal === 'add_weight') return <Utensils size={12.5} color={color} />;
+  return <Activity size={12.5} color={color} />;
+}
+
+function SmallPeriodIcon({ id, active }: { id: Exclude<MealPeriod, 'all'>; active: boolean }) {
+  const color = active ? '#181B15' : '#F8F5EF';
+  if (id === 'morning') return <Sun size={14.5} color={color} />;
+  if (id === 'lunch') return <CloudSun size={14.5} color={color} />;
+  if (id === 'dinner') return <Flame size={14.5} color={color} />;
+  return <Moon size={14.5} color={color} />;
+}
 
 function todayKey() {
   const d = new Date();
@@ -216,8 +262,16 @@ export function FeedApp({
   });
 
   const [liveVideos, setLiveVideos] = useState<Record<string, LiveVideoData[]>>({});
-  const [videoChoiceIdx, setVideoChoiceIdx] = useState<Record<string, number>>({});
   const fetchedVideoKeysRef = useRef<Record<string, boolean>>({});
+  const pullStartRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
+  const [pullDistance, setPullDistance] = useState(0);
+  const [savedSearch, setSavedSearch] = useState('');
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const [switchingLabel, setSwitchingLabel] = useState<string | null>(null);
 
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState<
@@ -354,6 +408,9 @@ export function FeedApp({
           period: 'all',
           country: effectivePrefs.country,
           cuisine: effectivePrefs.cuisineAnchor,
+          gear: effectivePrefs.cookingGear,
+          time: String(effectivePrefs.timeLimitMinutes),
+          staples: (effectivePrefs.favoriteStaples || []).join(','),
           diet: (effectivePrefs.dietaryRestrictions || []).join(','),
           exclude: loadedSeen.slice(-24).join('|'),
         });
@@ -432,6 +489,7 @@ export function FeedApp({
               currencyCode?: string;
               currencySymbol?: string;
               weeklyBudget?: number;
+              spentThisWeek?: number;
               tasteProfile?: {
                 cookingGear?: string;
                 timeLimitMinutes?: number;
@@ -451,6 +509,9 @@ export function FeedApp({
             ...(u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
             ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0
               ? { weeklyBudget: u.weeklyBudget }
+              : {}),
+            ...(typeof u.spentThisWeek === 'number' && u.spentThisWeek >= 0
+              ? { spentThisWeek: u.spentThisWeek }
               : {}),
             ...(u.tasteProfile?.cuisineAnchor === 'african_caribbean' ||
             u.tasteProfile?.cuisineAnchor === 'weeknight_comfort' ||
@@ -655,21 +716,61 @@ export function FeedApp({
   const todayPct = getDatePct(todayKey());
   const streak = getStreak();
 
+  // Check meal-time scheduled Web Push / SW nudges while notifications are enabled
+  useEffect(() => {
+    if (!hydrated || !prefs.notificationsEnabled) return;
+    const remaining = Math.max(0, (prefs.weeklyBudget || 0) - (prefs.spentThisWeek || 0));
+    const check = () =>
+      checkAndFireScheduledWebNudge({
+        enabled: Boolean(prefs.notificationsEnabled),
+        countryId: prefs.country,
+        remainingBudget: remaining,
+        stapleItem: prefs.favoriteStaples?.[0] || 'eggs',
+        todayPct,
+      });
+    check();
+    const interval = setInterval(check, 60_000 * 5);
+    return () => clearInterval(interval);
+  }, [
+    hydrated,
+    prefs.notificationsEnabled,
+    prefs.country,
+    prefs.weeklyBudget,
+    prefs.spentThisWeek,
+    prefs.favoriteStaples,
+    todayPct,
+  ]);
+
   const loadFeed = useCallback(
     async (
       nextGoal: GoalId,
       nextPeriod: MealPeriod,
-      opts?: { prefsOverride?: KitchenPassPrefs; extraExclude?: string[]; silentEcho?: boolean }
+      opts?: {
+        prefsOverride?: KitchenPassPrefs;
+        extraExclude?: string[];
+        silentEcho?: boolean;
+        veilLabel?: string;
+      }
     ) => {
       const activePrefs = opts?.prefsOverride || prefs;
       const excludePool = Array.from(
         new Set([...(opts?.extraExclude || []), ...seenTitles])
       ).slice(-26);
+      const nextGoalLabel = goals.find((g) => g.id === nextGoal)?.label ?? 'Daily Energy';
+      const nextPeriodLabel =
+        PERIOD_OPTIONS.find((p) => p.id === nextPeriod)?.label ?? 'All';
       setGoal(nextGoal);
       setPeriod(nextPeriod);
       setPopoverOpen(false);
+      setPeriodMenuOpen(false);
       setPausedIdx(null);
       setFeedLoading(true);
+      setSwitchingLabel(
+        opts?.veilLabel ||
+          (nextPeriod !== period && nextPeriod !== 'all'
+            ? `Switching to ${nextPeriodLabel}...`
+            : `Tuning to ${nextGoalLabel}...`)
+      );
       advanceTourIf('goal');
       try {
         const qs = new URLSearchParams({
@@ -677,6 +778,9 @@ export function FeedApp({
           period: nextPeriod,
           country: activePrefs.country,
           cuisine: activePrefs.cuisineAnchor,
+          gear: activePrefs.cookingGear,
+          time: String(activePrefs.timeLimitMinutes),
+          staples: (activePrefs.favoriteStaples || []).join(','),
           diet: (activePrefs.dietaryRestrictions || []).join(','),
           exclude: excludePool.join('|'),
         });
@@ -688,12 +792,10 @@ export function FeedApp({
           setActiveIndex(0);
           if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
           if (!opts?.silentEcho) {
-            const nextLabel = goals.find((g) => g.id === nextGoal)?.label ?? '';
-            const periodLbl = PERIOD_OPTIONS.find((p) => p.id === nextPeriod)?.label ?? 'All';
             flashEcho(
               nextPeriod === 'all'
-                ? `Tuned to ${nextLabel}`
-                : `${nextLabel} · ${periodLbl}`
+                ? `Tuned to ${nextGoalLabel}`
+                : `${nextGoalLabel} · ${nextPeriodLabel}`
             );
           }
         }
@@ -701,9 +803,10 @@ export function FeedApp({
         showToast('Could not refresh feed');
       } finally {
         setFeedLoading(false);
+        setSwitchingLabel(null);
       }
     },
-    [prefs, seenTitles, goals, showToast, flashEcho, advanceTourIf]
+    [prefs, period, seenTitles, goals, showToast, flashEcho, advanceTourIf]
   );
 
   const updatePrefs = useCallback(
@@ -724,6 +827,7 @@ export function FeedApp({
               currencyCode: c.currencyCode,
               currencySymbol: c.currencySymbol,
               weeklyBudget: next.weeklyBudget,
+              spentThisWeek: next.spentThisWeek ?? 0,
               cookingGear: next.cookingGear,
               timeLimitMinutes: next.timeLimitMinutes,
               cuisineAnchor: next.cuisineAnchor,
@@ -733,7 +837,9 @@ export function FeedApp({
         }
         const shouldReloadFeed =
           (patch.country && patch.country !== prev.country) ||
-          (patch.cuisineAnchor && patch.cuisineAnchor !== prev.cuisineAnchor);
+          (patch.cuisineAnchor && patch.cuisineAnchor !== prev.cuisineAnchor) ||
+          (patch.cookingGear && patch.cookingGear !== prev.cookingGear) ||
+          (patch.timeLimitMinutes && patch.timeLimitMinutes !== prev.timeLimitMinutes);
         if (shouldReloadFeed) {
           setTimeout(() => {
             void loadFeed(goal, period, { prefsOverride: next });
@@ -757,6 +863,9 @@ export function FeedApp({
           period,
           country: prefs.country,
           cuisineAnchor: prefs.cuisineAnchor,
+          cookingGear: prefs.cookingGear,
+          timeLimitMinutes: prefs.timeLimitMinutes,
+          favoriteStaples: prefs.favoriteStaples,
           dietaryRestrictions: prefs.dietaryRestrictions,
           seenTitles: Array.from(
             new Set([...seenTitles, ...rawMeals.map((m) => m.title)])
@@ -824,6 +933,7 @@ export function FeedApp({
         setCelebration(null);
         setPaywallReason(null);
         setPopoverOpen(false);
+        setPeriodMenuOpen(false);
         return;
       }
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
@@ -917,9 +1027,21 @@ export function FeedApp({
     }
   }
 
-  function recordPlateAndCelebrate(dishName: string, verdictTag: string, delta: number, mealId?: string) {
+  function recordPlateAndCelebrate(
+    dishName: string,
+    verdictTag: string,
+    delta: number,
+    mealId?: string,
+    estCostUsd?: number
+  ) {
     const beforePct = getDatePct(todayKey());
     const afterPct = Math.min(100, beforePct + delta);
+    const matchedCostUsd =
+      typeof estCostUsd === 'number'
+        ? estCostUsd
+        : meals.find((m) => m.id === mealId || m.title === dishName)?.estCostUsd ?? 2.6;
+    const localCost = convertMealCostNumeric(matchedCostUsd, prefs.country);
+
     setPlateHistory((prev) => [
       ...prev,
       {
@@ -930,6 +1052,9 @@ export function FeedApp({
         dateKey: todayKey(),
       },
     ]);
+    updatePrefs({
+      spentThisWeek: Number(((prefs.spentThisWeek || 0) + localCost).toFixed(2)),
+    });
     setMamaHappy(true);
     setTimeout(() => setMamaHappy(false), 2400);
     setActiveSheet(null);
@@ -942,6 +1067,7 @@ export function FeedApp({
           dishId: mealId || `log-${Date.now()}`,
           dishTitle: dishName,
           action: 'cooked',
+          mealCost: localCost,
         }),
       }).catch(() => {});
     }
@@ -1113,9 +1239,20 @@ export function FeedApp({
 
   function buildShareUrl(meal: MealItem) {
     if (typeof window === 'undefined') return '';
-    return `${window.location.origin}/?goal=${encodeURIComponent(goal)}&dish=${encodeURIComponent(
-      meal.id
-    )}`;
+    const cacheKey = `${meal.id}::${goal}`;
+    const live = liveVideos[cacheKey]?.[0];
+    const poster = live?.coverUrl || meal.poster;
+    const video = live?.streamUrl || meal.video;
+    const qs = new URLSearchParams({
+      goal,
+      dish: meal.id,
+      t: meal.title,
+      m: String(meal.time),
+      tag: meal.tag,
+    });
+    if (poster) qs.set('img', poster);
+    if (video) qs.set('vid', video);
+    return `${window.location.origin}/?${qs.toString()}`;
   }
 
   async function handleSignOut() {
@@ -1198,7 +1335,15 @@ export function FeedApp({
         <button
           type="button"
           className={`${styles.sideNavBtn} ${!activeSheet ? styles.sideNavBtnActive : ''}`}
-          onClick={() => setActiveSheet(null)}
+          onClick={() => {
+            if (activeSheet) {
+              setActiveSheet(null);
+            } else if (!feedLoading) {
+              void loadFeed(goal, period, {
+                extraExclude: rawMeals.slice(0, 8).map((m) => m.title),
+              });
+            }
+          }}
         >
           <Home size={20} />
           <span className={styles.sideLabel}>For You</span>
@@ -1331,6 +1476,8 @@ export function FeedApp({
           </a>
 
           <div className={styles.sideLegal}>
+            <Link href="/explore">Explore</Link>
+            <span>·</span>
             <Link href="/about">About</Link>
             <span>·</span>
             <Link href="/privacy">Privacy</Link>
@@ -1344,41 +1491,107 @@ export function FeedApp({
 
       {/* ===== CENTER OPEN VIDEO STAGE ===== */}
       <main className={styles.stage}>
-        {/* Mobile top glass bar matching app: [Goal · %]   [Saved] [Profile] */}
+        {/* 1-for-1 Mobile Top Smoked-Glass Bar matching 01_YourDailyEdit.tsx */}
         <header className={styles.mobileTopBar}>
-          <button
-            type="button"
-            data-tour="goal-mobile"
-            className={styles.glassPill}
-            onClick={() => {
-              advanceTourIf('goal');
-              setPopoverOpen((v) => !v);
-            }}
-          >
-            <span className={styles.goalFill} style={{ width: `${todayPct}%` }} />
-            <span className={styles.glassPillText}>
-              {goalObj?.shortLabel || goalLabel}
-              {todayPct > 0 ? ` · ${todayPct}%` : ''}
-            </span>
-          </button>
+          <div className={styles.mobileTopLeft}>
+            {/* Pill 1: Meal Period Dropdown ([Breakfast/Lunch/Dinner ▾]) */}
+            <button
+              type="button"
+              className={`${styles.glassPill} ${periodMenuOpen ? styles.glassPillActive : ''}`}
+              onClick={() => {
+                setPopoverOpen(false);
+                setPeriodMenuOpen((v) => !v);
+              }}
+            >
+              <span className={styles.glassPillText}>
+                {
+                  MOBILE_PERIOD_OPTIONS.find(
+                    (p) => p.id === (period === 'all' ? getCurrentTimePeriod() : period)
+                  )?.label || 'Dinner'
+                }
+              </span>
+              {periodMenuOpen ? (
+                <ChevronUp size={12} style={{ position: 'relative', zIndex: 1, opacity: 0.85 }} />
+              ) : (
+                <ChevronDown size={12} style={{ position: 'relative', zIndex: 1, opacity: 0.85 }} />
+              )}
+            </button>
+
+            {/* Pill 2: Goal Meter Pill ([Icon ShortGoal · % ▾]) */}
+            <button
+              type="button"
+              data-tour="goal-mobile"
+              className={`${styles.glassPill} ${popoverOpen ? styles.glassPillActive : ''}`}
+              onClick={() => {
+                advanceTourIf('goal');
+                setPeriodMenuOpen(false);
+                setPopoverOpen((v) => !v);
+              }}
+            >
+              <span className={styles.goalFill} style={{ width: `${todayPct}%` }} />
+              <span
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                <SmallGoalIcon goal={goal} />
+              </span>
+              <span
+                className={styles.glassPillText}
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {goalObj?.shortLabel || goalLabel}
+                {todayPct > 0 ? ` · ${todayPct}%` : ''}
+              </span>
+              {popoverOpen ? (
+                <ChevronUp size={12} style={{ position: 'relative', zIndex: 1, opacity: 0.8 }} />
+              ) : (
+                <ChevronDown size={12} style={{ position: 'relative', zIndex: 1, opacity: 0.8 }} />
+              )}
+            </button>
+          </div>
 
           <div className={styles.mobileTopRight}>
+            {/* Get App icon visible right on mobile web view */}
+            <a
+              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.glassCircle}
+              aria-label="Get Mama Dish App"
+              title="Get Mama Dish App"
+            >
+              <Smartphone size={14} />
+            </a>
+
             <button
               type="button"
-              className={styles.glassCircle}
-              aria-label="Saved meals"
+              className={savedMeals.length > 0 ? styles.glassPill : styles.glassCircle}
+              aria-label="Saved plates"
+              style={
+                savedMeals.length > 0
+                  ? { padding: '0 9px', gap: 4, height: 34 }
+                  : undefined
+              }
               onClick={() => setActiveSheet((c) => (c === 'saved' ? null : 'saved'))}
             >
-              <Bookmark size={15} />
+              <Heart
+                size={14}
+                fill={savedMeals.length > 0 ? '#F87171' : 'none'}
+                color={savedMeals.length > 0 ? '#F87171' : '#FFFCF7'}
+              />
+              {savedMeals.length > 0 && (
+                <span style={{ fontSize: 12, fontWeight: 800 }}>{savedMeals.length}</span>
+              )}
             </button>
-            <button
-              type="button"
-              className={styles.glassCircle}
-              aria-label="Food Calendar"
-              onClick={() => setActiveSheet((c) => (c === 'calendar' ? null : 'calendar'))}
-            >
-              <Calendar size={15} />
-            </button>
+
             <button
               type="button"
               className={styles.glassCircle}
@@ -1396,31 +1609,66 @@ export function FeedApp({
           </div>
         </header>
 
-        {/* Mobile Goal & Weekly Progress Popover */}
+        {/* Small non-blocking PWA Install ("Install" on Android / "Add to Home Screen" on iOS), vanishes once installed */}
+        {!popoverOpen &&
+          !periodMenuOpen &&
+          !activeSheet &&
+          !authModalStep &&
+          !scanOpen &&
+          !pickCandidate &&
+          !celebration &&
+          !paywallReason && (
+            <div className={styles.installChipAnchor}>
+              <PwaInstallChip />
+            </div>
+          )}
+
+        {/* 1-for-1 Meal Period Dropdown matching mobile 01_YourDailyEdit.tsx */}
+        {periodMenuOpen && (
+          <div className={styles.periodDropdown}>
+            {MOBILE_PERIOD_OPTIONS.map((opt) => {
+              const effectiveActive =
+                period === 'all' ? opt.id === getCurrentTimePeriod() : period === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`${styles.periodOptionRow} ${
+                    effectiveActive ? styles.periodOptionRowActive : ''
+                  }`}
+                  onClick={() =>
+                    void loadFeed(goal, opt.id, {
+                      veilLabel: `Switching to ${opt.label}...`,
+                    })
+                  }
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                    <SmallPeriodIcon id={opt.id} active={effectiveActive} />
+                    <span>{opt.label}</span>
+                  </span>
+                  {effectiveActive && <Check size={14} />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 1-for-1 Mobile Goal Switcher & Weekly Plan Progress Popover */}
         {popoverOpen && (
           <div className={styles.popover}>
-            <div className={styles.mobilePeriods} style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
-              {PERIOD_OPTIONS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`${styles.popoverChip} ${period === p.id ? styles.popoverChipActive : ''}`}
-                  style={{ padding: '6px 4px', textAlign: 'center', fontSize: 10.5 }}
-                  onClick={() => void loadFeed(goal, p.id)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
             <div className={styles.popoverChips}>
               {goals.map((g) => (
                 <button
                   key={g.id}
                   type="button"
                   className={`${styles.popoverChip} ${goal === g.id ? styles.popoverChipActive : ''}`}
-                  onClick={() => void loadFeed(g.id, period)}
+                  onClick={() =>
+                    void loadFeed(g.id, period, {
+                      veilLabel: `Tuning to ${g.label}...`,
+                    })
+                  }
                 >
-                  {g.label}
+                  {g.shortLabel || g.label}
                 </button>
               ))}
             </div>
@@ -1473,15 +1721,37 @@ export function FeedApp({
                 </div>
                 {todayPlates.slice(0, 2).map((p) => (
                   <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 12 }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {p.dishName}
-                    </span>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                        {p.dishName}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'rgba(217, 229, 195, 0.8)' }}>
+                        +{p.goalDelta}% · {p.verdictTag}
+                      </div>
+                    </div>
                     <button
                       type="button"
                       className={styles.relogBtn}
                       onClick={() => recordPlateAndCelebrate(p.dishName, p.verdictTag, p.goalDelta)}
                     >
                       Had again
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${p.dishName}`}
+                      onClick={() =>
+                        setPlateHistory((prev) => prev.filter((item) => item.id !== p.id))
+                      }
+                      style={{
+                        border: 'none',
+                        background: 'none',
+                        color: 'rgba(248,245,239,0.65)',
+                        padding: 4,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                      }}
+                    >
+                      <X size={13} />
                     </button>
                   </div>
                 ))}
@@ -1492,19 +1762,76 @@ export function FeedApp({
 
         {isSpeed2x && <div className={styles.speedBadge}>2x speed</div>}
 
-        <div className={styles.scroller} ref={scrollerRef} onScroll={handleScroll}>
+        {pullDistance > 6 && !feedLoading && (
+          <div className={styles.feedLoaderOverlay}>
+            <MamaMascot size={22} pose={pullDistance >= 52 ? 'happy' : 'idle'} />
+            <span>
+              {pullDistance >= 52 ? 'Release for fresh plates...' : 'Pull down to refresh...'}
+            </span>
+          </div>
+        )}
+
+        <div
+          className={styles.scroller}
+          ref={scrollerRef}
+          onScroll={handleScroll}
+          style={
+            pullDistance > 0
+              ? {
+                  transform: `translateY(${Math.round(pullDistance * 0.45)}px)`,
+                  transition: 'none',
+                }
+              : { transition: 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)' }
+          }
+          onTouchStart={(e) => {
+            if (feedLoading || safeIndex !== 0) return;
+            if ((scrollerRef.current?.scrollTop ?? 0) > 4) return;
+            const t = e.touches[0];
+            if (!t) return;
+            pullStartRef.current = { x: t.clientX, y: t.clientY, active: true };
+          }}
+          onTouchMove={(e) => {
+            if (!pullStartRef.current.active) return;
+            const t = e.touches[0];
+            if (!t) return;
+            const dy = t.clientY - pullStartRef.current.y;
+            const dx = t.clientX - pullStartRef.current.x;
+            if ((scrollerRef.current?.scrollTop ?? 0) > 4 || dy <= 0) {
+              if (pullDistance > 0) setPullDistance(0);
+              if (dy < -8) pullStartRef.current.active = false;
+              return;
+            }
+            if (dy > 10 && dy > Math.abs(dx) * 1.2) {
+              setPullDistance(Math.min(82, Math.round((dy - 10) * 0.48)));
+            }
+          }}
+          onTouchEnd={() => {
+            if (!pullStartRef.current.active) return;
+            const shouldRefresh = pullDistance >= 52;
+            pullStartRef.current.active = false;
+            setPullDistance(0);
+            if (shouldRefresh && !feedLoading) {
+              void loadFeed(goal, period, {
+                extraExclude: rawMeals.slice(0, 8).map((m) => m.title),
+                veilLabel: 'Refreshing your feed...',
+              });
+            }
+          }}
+          onTouchCancel={() => {
+            pullStartRef.current.active = false;
+            setPullDistance(0);
+          }}
+        >
           {meals.map((meal, idx) => {
             const cacheKey = `${meal.id}::${goal}`;
             const liveList = liveVideos[cacheKey] || [];
-            const choice = videoChoiceIdx[cacheKey] || 0;
-            const live = liveList.length > 0 ? liveList[choice % liveList.length] : undefined;
+            const live = liveList[0];
             const videoSrc = live?.streamUrl || meal.video || '';
             const posterSrc = live?.coverUrl || meal.poster;
             const handle = live?.author || meal.author;
             const saveKey = `${meal.id}::${goal}`;
             const isSaved = savedMeals.some((s) => s.key === saveKey);
             const isPaused = pausedIdx === idx;
-            const hasAltClips = liveList.length > 1;
             const topIngs = meal.ingredients
               .slice(0, 3)
               .map((i) => i[0])
@@ -1718,8 +2045,8 @@ export function FeedApp({
                           </span>
                         </button>
 
-                        <div className={styles.creatorRow}>
-                          {handle && (
+                        {handle && (
+                          <div className={styles.creatorRow}>
                             <a
                               href={`https://www.tiktok.com/@${encodeURIComponent(handle)}`}
                               target="_blank"
@@ -1730,24 +2057,8 @@ export function FeedApp({
                               <span>@{handle}</span>
                               <ArrowUpRight size={12} />
                             </a>
-                          )}
-                          {hasAltClips && (
-                            <button
-                              type="button"
-                              className={styles.altBtn}
-                              onClick={() => {
-                                setVideoChoiceIdx((prev) => ({
-                                  ...prev,
-                                  [cacheKey]: (prev[cacheKey] || 0) + 1,
-                                }));
-                                showToast('Next clip');
-                              }}
-                            >
-                              <RefreshCw size={11} />
-                              <span>Next clip</span>
-                            </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2237,7 +2548,7 @@ export function FeedApp({
               <div>
                 <h2 className={styles.sheetTitle}>Saved plates</h2>
                 <p className={styles.sheetSub}>
-                  {savedMeals.length} saved{user ? ' · synced' : ' on this browser'}
+                  {savedMeals.length} saved{user ? ' · synced to account' : ' on this device'}
                 </p>
               </div>
               <button
@@ -2249,38 +2560,144 @@ export function FeedApp({
                 <X size={16} />
               </button>
             </div>
+
+            {savedMeals.length >= 3 && (
+              <input
+                type="text"
+                className={styles.chatInput}
+                placeholder="Search saved dishes..."
+                value={savedSearch}
+                onChange={(e) => setSavedSearch(e.target.value)}
+                style={{ width: '100%', flex: 'none' }}
+              />
+            )}
+
             <div className={styles.sheetScroll}>
               {savedMeals.length === 0 ? (
                 <div className={styles.cardBox}>
-                  Double-tap any video or tap the heart on the rail to save dishes here.
+                  Double-tap any video or tap the heart on the right rail to save your favorite dishes here.
                 </div>
               ) : (
                 savedMeals
                   .slice()
                   .reverse()
-                  .map((entry) => (
-                    <button
-                      key={entry.key}
-                      type="button"
-                      className={styles.cardBox}
-                      style={{
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                      }}
-                      onClick={() => openRecipeFor(entry.meal)}
-                    >
-                      <span>
-                        <strong>{entry.meal.title}</strong>
-                        <span className={styles.sheetSub} style={{ display: 'block' }}>
-                          {entry.goalLabel} · {entry.meal.time} min
-                        </span>
-                      </span>
-                      <ChevronRight size={16} />
-                    </button>
-                  ))
+                  .filter(
+                    (entry) =>
+                      !savedSearch.trim() ||
+                      entry.meal.title
+                        .toLowerCase()
+                        .includes(savedSearch.trim().toLowerCase()) ||
+                      entry.goalLabel
+                        .toLowerCase()
+                        .includes(savedSearch.trim().toLowerCase())
+                  )
+                  .map((entry, sIdx) => {
+                    const liveThumb = liveVideos[entry.key]?.[0]?.coverUrl;
+                    const thumbSrc = liveThumb || entry.meal.poster;
+                    return (
+                      <div
+                        key={entry.key}
+                        className={styles.cardBox}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: 10,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openRecipeFor(entry.meal)}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 11,
+                            background: 'none',
+                            border: 'none',
+                            color: 'inherit',
+                            textAlign: 'left',
+                            padding: 0,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img
+                            src={thumbSrc}
+                            alt={entry.meal.title}
+                            onError={(e) => {
+                              const fb =
+                                VERIFIED_FOOD_PLACEHOLDERS[
+                                  sIdx % VERIFIED_FOOD_PLACEHOLDERS.length
+                                ];
+                              if (e.currentTarget.src !== fb) {
+                                e.currentTarget.src = fb;
+                              }
+                            }}
+                            style={{
+                              width: 50,
+                              height: 62,
+                              borderRadius: 11,
+                              objectFit: 'cover',
+                              flexShrink: 0,
+                              background: '#1D2218',
+                            }}
+                          />
+                          <span style={{ minWidth: 0, flex: 1 }}>
+                            <strong
+                              style={{
+                                display: 'block',
+                                fontSize: 14.5,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {entry.meal.title}
+                            </strong>
+                            <span className={styles.sheetSub} style={{ display: 'block' }}>
+                              {entry.goalLabel} · {entry.meal.time}m ·{' '}
+                              {formatLocalMealCost(entry.meal.estCostUsd, prefs.country)}
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label={`Remove ${entry.meal.title} from Saved`}
+                          title="Unsave"
+                          onClick={() => {
+                            setSavedMeals((prev) =>
+                              prev.filter((s) => s.key !== entry.key)
+                            );
+                            showToast('Removed from Saved');
+                            if (user) {
+                              fetch(
+                                `/api/sync/saved-meals?id=${encodeURIComponent(entry.meal.id)}`,
+                                { method: 'DELETE' }
+                              ).catch(() => {});
+                            }
+                          }}
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 16,
+                            border: '1px solid rgba(248, 113, 113, 0.28)',
+                            background: 'rgba(248, 113, 113, 0.12)',
+                            color: '#F87171',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Heart size={14} fill="#F87171" />
+                        </button>
+                      </div>
+                    );
+                  })
               )}
             </div>
           </div>
@@ -2392,6 +2809,7 @@ export function FeedApp({
             setTourIdx(0);
           }}
           onReplayWelcome={() => setAuthModalStep('onboarding')}
+          onNotifyToast={showToast}
           onClose={() => setActiveSheet(null)}
         />
       )}
@@ -2415,7 +2833,15 @@ export function FeedApp({
               </button>
             </div>
             <div className={styles.sharePreview}>
-              <img src={shareMeal.poster} alt={shareMeal.title} className={styles.shareThumb} />
+              <img
+                src={shareMeal.poster}
+                alt={shareMeal.title}
+                className={styles.shareThumb}
+                onError={(e) => {
+                  const fb = VERIFIED_FOOD_PLACEHOLDERS[0];
+                  if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                }}
+              />
               <div>
                 <strong>{shareMeal.title}</strong>
                 <div className={styles.sheetSub}>
@@ -2454,8 +2880,10 @@ export function FeedApp({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <span className={styles.socialCircle} style={{ background: '#1F8E50' }}>
-                  WA
+                <span className={styles.socialCircle} style={{ background: '#25D366' }}>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+                    <path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.5 0 .16 5.33.16 11.9c0 2.1.55 4.15 1.6 5.95L0 24l6.33-1.66a11.9 11.9 0 0 0 5.73 1.46h.01c6.55 0 11.89-5.34 11.89-11.9 0-3.18-1.24-6.17-3.44-8.42Zm-8.46 18.3h-.01a9.87 9.87 0 0 1-5.03-1.38l-.36-.21-3.76.98 1-3.66-.24-.38a9.86 9.86 0 0 1-1.51-5.24c0-5.45 4.44-9.88 9.91-9.88 2.64 0 5.13 1.03 7 2.9a9.82 9.82 0 0 1 2.9 6.99c0 5.45-4.44 9.88-9.9 9.88Zm5.43-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.95 1.17-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.18.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.5h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.69.62.71.23 1.36.2 1.87.12.57-.08 1.76-.72 2.01-1.41.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35Z" />
+                  </svg>
                 </span>
                 <span>WhatsApp</span>
               </a>
@@ -2465,8 +2893,16 @@ export function FeedApp({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <span className={styles.socialCircle} style={{ background: '#1C1E1A' }}>
-                  X
+                <span
+                  className={styles.socialCircle}
+                  style={{
+                    background: '#14171A',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                  </svg>
                 </span>
                 <span>X</span>
               </a>
@@ -2476,8 +2912,10 @@ export function FeedApp({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <span className={styles.socialCircle} style={{ background: '#2481CC' }}>
-                  TG
+                <span className={styles.socialCircle} style={{ background: '#24A1DE' }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+                    <path d="M21.94 3.66a1.5 1.5 0 0 0-1.64-.26L2.46 10.64c-1.16.47-1.14 2.13.03 2.57l4.53 1.7 1.75 5.39c.34 1.05 1.7 1.32 2.42.49l2.58-2.96 4.78 3.53c.88.65 2.13.16 2.35-.92l2.52-15.27a1.5 1.5 0 0 0-.48-1.51ZM9.4 14.37l8.58-7.43-6.87 8.75-.27 3.01-1.44-4.33Z" />
+                  </svg>
                 </span>
                 <span>Telegram</span>
               </a>
@@ -2508,6 +2946,7 @@ export function FeedApp({
           initialStep={authModalStep}
           goals={goals}
           activeGoal={goal}
+          prefs={prefs}
           onClose={() => setAuthModalStep(null)}
           onAuthenticated={(nextUser, isNew) => {
             setUser(nextUser);
@@ -2523,13 +2962,13 @@ export function FeedApp({
                   currencyCode: c.currencyCode,
                   currencySymbol: c.currencySymbol,
                   weeklyBudget: prefs.weeklyBudget,
+                  spentThisWeek: prefs.spentThisWeek ?? 0,
                   cookingGear: prefs.cookingGear,
                   timeLimitMinutes: prefs.timeLimitMinutes,
                   cuisineAnchor: prefs.cuisineAnchor,
                   dietaryRestrictions: prefs.dietaryRestrictions,
                 }),
               }).catch(() => {});
-              // Pull a brand-new set of live OpenRouter AI meals for this new account so nothing repeats!
               void loadFeed(goal, period, {
                 extraExclude: rawMeals.slice(0, 8).map((m) => m.title),
                 silentEcho: true,
@@ -2540,6 +2979,30 @@ export function FeedApp({
           onSelectGoal={(nextGoal) => {
             void loadFeed(nextGoal, period, {
               extraExclude: rawMeals.slice(0, 6).map((m) => m.title),
+            });
+          }}
+          onCompleteTuning={({
+            goal: nextGoal,
+            countryId,
+            favoriteStaples,
+            dietaryRestrictions,
+          }) => {
+            const nextCountry = getCountryById(countryId);
+            const nextPrefs: KitchenPassPrefs = {
+              ...prefs,
+              country: nextCountry.id,
+              currencyCode: nextCountry.currencyCode,
+              currencySymbol: nextCountry.currencySymbol,
+              weeklyBudget:
+                countryId !== prefs.country ? nextCountry.defaultWeeklyBudget : prefs.weeklyBudget,
+              favoriteStaples,
+              dietaryRestrictions,
+            };
+            updatePrefs(nextPrefs);
+            void loadFeed(nextGoal, period, {
+              prefsOverride: nextPrefs,
+              extraExclude: rawMeals.slice(0, 6).map((m) => m.title),
+              veilLabel: 'Tuning your feed...',
             });
           }}
         />
@@ -2629,13 +3092,10 @@ export function FeedApp({
       {paywallReason !== null && (
         <MamaPaywallModal
           countryId={prefs.country}
+          user={user}
           reasonLabel={paywallReason || undefined}
           onClose={() => setPaywallReason(null)}
-          onUnlockPreview={() => {
-            updatePrefs({ isPro: true });
-            setPaywallReason(null);
-            showToast('Mama Dish Pro unlocked');
-          }}
+          onRequireAuth={() => setAuthModalStep('signup')}
         />
       )}
 
@@ -2649,10 +3109,17 @@ export function FeedApp({
         />
       )}
 
-      {(feedLoading || loadingMore) && (
+      {feedLoading && (
+        <div className={styles.switchVeilOverlay}>
+          <MamaMascot size={66} pose="thinking" />
+          <span>{switchingLabel || 'Tuning your feed...'}</span>
+        </div>
+      )}
+
+      {!feedLoading && loadingMore && (
         <div className={styles.feedLoaderOverlay}>
           <MamaMascot size={24} pose="thinking" />
-          <span>{feedLoading ? 'Tuning your feed...' : 'Finding another plate...'}</span>
+          <span>Finding another plate...</span>
         </div>
       )}
 

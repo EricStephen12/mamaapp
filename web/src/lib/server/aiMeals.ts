@@ -46,6 +46,9 @@ export async function generateLiveAiMeals(opts: {
   count?: number;
   excludeTitles?: string[];
   cuisineAnchor?: string;
+  cookingGear?: string;
+  timeLimitMinutes?: number;
+  favoriteStaples?: string[];
   dietaryRestrictions?: string[];
 }): Promise<MealItem[]> {
   const country = getCountryById(opts.countryId);
@@ -98,6 +101,17 @@ export async function generateLiveAiMeals(opts: {
     `Goal: ${goalLabel} — ${GOAL_RULES[opts.goal]}`,
     periodInstruction,
     cuisineInstruction,
+    opts.cookingGear === 'one_pan'
+      ? 'Kitchen gear constraint: 1-Pan / 1-Pot stovetop friendly (zero extra dishes).'
+      : opts.cookingGear === 'air_fryer'
+      ? 'Kitchen gear constraint: Air Fryer or simple stovetop friendly.'
+      : '',
+    typeof opts.timeLimitMinutes === 'number' && opts.timeLimitMinutes <= 25
+      ? `Cook time constraint: Keep cook time at or under ${opts.timeLimitMinutes} minutes.`
+      : '',
+    Array.isArray(opts.favoriteStaples) && opts.favoriteStaples.length > 0
+      ? `User loves keeping these staples around (weave naturally across the deck): ${opts.favoriteStaples.slice(0, 10).join(', ')}.`
+      : '',
     dietClean.length > 0
       ? `STRICT DIETARY RESTRICTIONS (never violate): ${dietClean.join(', ')}.`
       : '',

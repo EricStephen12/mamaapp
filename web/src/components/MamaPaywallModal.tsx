@@ -2,22 +2,25 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Check, X } from 'lucide-react';
+import { Check, Smartphone, UserPlus, X } from 'lucide-react';
 import { getCountryById } from '@/lib/countries';
+import type { SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
 interface MamaPaywallModalProps {
   countryId: string;
+  user: SessionUser | null;
   reasonLabel?: string;
   onClose: () => void;
-  onUnlockPreview: () => void;
+  onRequireAuth: () => void;
 }
 
 export function MamaPaywallModal({
   countryId,
+  user,
   reasonLabel,
   onClose,
-  onUnlockPreview,
+  onRequireAuth,
 }: MamaPaywallModalProps) {
   const [plan, setPlan] = useState<'yearly' | 'monthly'>('yearly');
   const country = getCountryById(countryId);
@@ -140,7 +143,16 @@ export function MamaPaywallModal({
           }}
         >
           {features.map((f) => (
-            <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 13.5, fontWeight: 600 }}>
+            <div
+              key={f}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 9,
+                fontSize: 13.5,
+                fontWeight: 600,
+              }}
+            >
               <span
                 style={{
                   width: 20,
@@ -175,10 +187,19 @@ export function MamaPaywallModal({
               color: '#242820',
             }}
           >
-            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#58673A', textTransform: 'uppercase' }}>
+            <div
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: '#58673A',
+                textTransform: 'uppercase',
+              }}
+            >
               Best Value
             </div>
-            <strong style={{ display: 'block', fontSize: 16, marginTop: 2 }}>{country.proYearly}</strong>
+            <strong style={{ display: 'block', fontSize: 16, marginTop: 2 }}>
+              {country.proYearly}
+            </strong>
             <span style={{ fontSize: 11.5, color: '#666B5F' }}>Billed yearly</span>
           </button>
 
@@ -195,58 +216,111 @@ export function MamaPaywallModal({
               color: '#242820',
             }}
           >
-            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#666B5F', textTransform: 'uppercase' }}>
+            <div
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: '#666B5F',
+                textTransform: 'uppercase',
+              }}
+            >
               Flexible
             </div>
-            <strong style={{ display: 'block', fontSize: 16, marginTop: 2 }}>{country.proMonthly}</strong>
+            <strong style={{ display: 'block', fontSize: 16, marginTop: 2 }}>
+              {country.proMonthly}
+            </strong>
             <span style={{ fontSize: 11.5, color: '#666B5F' }}>Cancel anytime</span>
           </button>
         </div>
 
-        <a
-          href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: 48,
-            borderRadius: 24,
-            background: '#58673A',
-            color: '#FFFFFF',
-            textDecoration: 'none',
-            fontSize: 14.5,
-            fontWeight: 800,
-            marginBottom: 8,
-          }}
-        >
-          Subscribe in Mama Dish App
-        </a>
+        {!user ? (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onRequireAuth();
+              }}
+              style={{
+                width: '100%',
+                height: 48,
+                borderRadius: 24,
+                border: 'none',
+                background: '#58673A',
+                color: '#FFFFFF',
+                fontSize: 14.5,
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                cursor: 'pointer',
+                marginBottom: 8,
+                boxShadow: '0 8px 20px rgba(88, 103, 58, 0.25)',
+              }}
+            >
+              <UserPlus size={17} />
+              <span>Sign up to Upgrade to Pro</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={onUnlockPreview}
-          style={{
-            width: '100%',
-            height: 38,
-            borderRadius: 19,
-            border: '1px solid rgba(88,103,58,0.28)',
-            background: 'transparent',
-            color: '#58673A',
-            fontSize: 12.5,
-            fontWeight: 700,
-            cursor: 'pointer',
-            marginBottom: 10,
-          }}
-        >
-          Enable Web Beta Pro Preview
-        </button>
+            <a
+              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 7,
+                height: 40,
+                borderRadius: 20,
+                border: '1px solid rgba(88,103,58,0.28)',
+                background: 'transparent',
+                color: '#58673A',
+                textDecoration: 'none',
+                fontSize: 13,
+                fontWeight: 700,
+                marginBottom: 10,
+              }}
+            >
+              <Smartphone size={15} />
+              <span>Or subscribe in Mama Dish App</span>
+            </a>
+          </>
+        ) : (
+          <a
+            href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              height: 48,
+              borderRadius: 24,
+              background: '#58673A',
+              color: '#FFFFFF',
+              textDecoration: 'none',
+              fontSize: 14.5,
+              fontWeight: 800,
+              marginBottom: 10,
+              boxShadow: '0 8px 20px rgba(88, 103, 58, 0.25)',
+            }}
+          >
+            <Smartphone size={17} />
+            <span>Subscribe with {user.email} in App</span>
+          </a>
+        )}
 
         <div style={{ textAlign: 'center', fontSize: 11.5, color: '#666B5F' }}>
-          <Link href="/terms" style={{ color: '#58673A', fontWeight: 700 }}>Terms</Link>
+          <Link href="/terms" style={{ color: '#58673A', fontWeight: 700 }}>
+            Terms
+          </Link>
           {' · '}
-          <Link href="/privacy" style={{ color: '#58673A', fontWeight: 700 }}>Privacy</Link>
+          <Link href="/privacy" style={{ color: '#58673A', fontWeight: 700 }}>
+            Privacy
+          </Link>
         </div>
       </div>
     </div>

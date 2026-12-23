@@ -32,6 +32,9 @@ export default function AboutPage() {
               <span>Open the feed</span>
               <ArrowRight size={15} />
             </Link>
+            <Link href="/explore" className="doc-btn-ghost">
+              Explore Recipes &amp; Meal Guides
+            </Link>
             <a
               href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
               target="_blank"

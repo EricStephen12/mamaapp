@@ -87,6 +87,9 @@ export async function GET(req: NextRequest) {
   const rawPeriod = sp.get('period');
   const rawCountry = sp.get('country');
   const rawCuisine = sp.get('cuisine') || undefined;
+  const rawGear = sp.get('gear') || undefined;
+  const rawTime = Number(sp.get('time')) || undefined;
+  const rawStaples = sp.get('staples') || '';
   const rawDiet = sp.get('diet') || '';
   const rawExclude = sp.get('exclude') || '';
 
@@ -104,6 +107,10 @@ export async function GET(req: NextRequest) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  const favoriteStaples = rawStaples
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   const photoPool = await getDynamicFoodPhotoPool();
   const catalogMeals = getMealsForGoal(goal, period, countryId, photoPool);
@@ -116,6 +123,9 @@ export async function GET(req: NextRequest) {
     count: 5,
     excludeTitles,
     cuisineAnchor: rawCuisine,
+    cookingGear: rawGear,
+    timeLimitMinutes: rawTime,
+    favoriteStaples,
     dietaryRestrictions,
   });
 

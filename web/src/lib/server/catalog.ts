@@ -809,13 +809,48 @@ export function findMealById(
   extraPlaceholders?: string[]
 ): { goal: GoalId; meal: MealItem } | null {
   for (const goal of Object.keys(GOAL_MEALS) as GoalId[]) {
-    const match = GOAL_MEALS[goal].find((m) => m.id === dishId);
-    if (match) {
+    const idx = GOAL_MEALS[goal].findIndex((m) => m.id === dishId);
+    if (idx >= 0) {
+      const match = GOAL_MEALS[goal][idx];
+      const pool =
+        extraPlaceholders && extraPlaceholders.length > 0
+          ? extraPlaceholders
+          : pickRandomPlaceholders(12);
+      // Deterministic vivid food photo per dish ID for consistent social previews & SEO indexing
+      let hash = 0;
+      for (let i = 0; i < match.id.length; i++) {
+        hash = (hash * 31 + match.id.charCodeAt(i)) >>> 0;
+      }
+      const poster = pool[hash % pool.length] || pickOneRandomPlaceholder(extraPlaceholders);
       return {
         goal,
-        meal: hydrateMeal(match, pickOneRandomPlaceholder(extraPlaceholders)),
+        meal: hydrateMeal(match, poster),
       };
     }
   }
   return null;
+}
+
+export function getAllCatalogMeals(
+  extraPlaceholders?: string[]
+): { goal: GoalId; goalLabel: string; meal: MealItem }[] {
+  const pool =
+    extraPlaceholders && extraPlaceholders.length > 0
+      ? extraPlaceholders
+      : pickRandomPlaceholders(24);
+  const out: { goal: GoalId; goalLabel: string; meal: MealItem }[] = [];
+  let cursor = 0;
+  for (const goal of Object.keys(GOAL_MEALS) as GoalId[]) {
+    const goalLabel = getGoalLabel(goal);
+    for (const raw of GOAL_MEALS[goal]) {
+      const poster = pool[cursor % pool.length];
+      cursor += 1;
+      out.push({
+        goal,
+        goalLabel,
+        meal: hydrateMeal(raw, poster),
+      });
+    }
+  }
+  return out;
 }

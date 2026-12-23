@@ -26,6 +26,7 @@ model User {
   pantryItems     PantryItem[]
   savedMeals      SavedMeal[]
   mealDecisions   MealDecision[]
+  pushDevices     PushDevice[]
 }
 
 model TasteProfile {
@@ -83,4 +84,18 @@ model MealDecision {
   mealCost   Float    @default(0)
   passReason String?
   createdAt  DateTime @default(now())
+}
+
+model PushDevice {
+  id            String   @id @default(cuid())
+  userId        String?
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform      String   // ios, android, web
+  tokenOrEndpoint String @unique
+  p256dh        String?
+  auth          String?
+  country       String   @default("US")
+  enabled       Boolean  @default(true)
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
 }
