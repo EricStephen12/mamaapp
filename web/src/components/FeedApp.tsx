@@ -430,11 +430,16 @@ export function FeedApp({
   // Track seen dish as user watches
   useEffect(() => {
     if (!hydrated || !activeMeal) return;
-    setSeenTitles((prev) => {
-      const lower = activeMeal.title.toLowerCase();
-      const filtered = prev.filter((t) => t.toLowerCase() !== lower);
-      return [...filtered, activeMeal.title].slice(-40);
+    const title = activeMeal.title;
+    const raf = requestAnimationFrame(() => {
+      setSeenTitles((prev) => {
+        const lower = title.toLowerCase();
+        if (prev[prev.length - 1]?.toLowerCase() === lower) return prev;
+        const filtered = prev.filter((t) => t.toLowerCase() !== lower);
+        return [...filtered, title].slice(-40);
+      });
     });
+    return () => cancelAnimationFrame(raf);
   }, [hydrated, activeMeal]);
 
   // Jump straight to deep-linked dish on first paint
@@ -657,7 +662,10 @@ export function FeedApp({
 
   useEffect(() => {
     if (meals.length > 0 && safeIndex >= meals.length - 1) {
-      void loadMoreMeal();
+      const raf = requestAnimationFrame(() => {
+        void loadMoreMeal();
+      });
+      return () => cancelAnimationFrame(raf);
     }
   }, [safeIndex, meals.length, loadMoreMeal]);
 
@@ -762,7 +770,7 @@ export function FeedApp({
     updatePrefs({
       neverShowDishes: Array.from(new Set([...prefs.neverShowDishes, meal.title])),
     });
-    setActiveSheet(null);
+    setActiveSheet((cur) => (cur === 'recipe' ? null : cur));
     flashEcho(`Hidden ${meal.title}`, meal.title);
     if (user) {
       fetch('/api/sync/decisions', {
@@ -840,30 +848,45 @@ export function FeedApp({
 
   const executeMamaActions = useCallback(
     (actions: MamaClientAction[]) => {
+      if (!Array.isArray(actions)) return;
       for (const act of actions) {
-        if (act.type === 'SWIPE_NEXT') stepSlide(1);
-        else if (act.type === 'SWIPE_PREV') stepSlide(-1);
-        else if (act.type === 'DROP_DISH' && activeMeal) hideDish(activeMeal);
-        else if (act.type === 'OPEN_RECIPE' && activeMeal) openRecipeFor(activeMeal);
-        else if (act.type === 'SAVE_DISH' && activeMeal) toggleSave(activeMeal);
-        else if (act.type === 'PICK_RANDOM') openPickDice();
-        else if (act.type === 'SET_GOAL') void loadFeed(act.goal, period);
-        else if (act.type === 'STEER_FEED' && act.query) {
-          const q = act.query.toLowerCase();
-          setRawMeals((prev) => {
-            const matching = prev.filter((m) =>
-              `${m.title} ${m.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase().includes(q)
-            );
-            const rest = prev.filter((m) => !matching.includes(m));
-            return matching.length ? [...matching, ...rest] : prev;
-          });
-          setActiveIndex(0);
-          if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+        if (!act || typeof act !== 'object') continue;
+        try {
+          if (act.type === 'SWIPE_NEXT') stepSlide(1);
+          else if (act.type === 'SWIPE_PREV') stepSlide(-1);
+          else if (act.type === 'DROP_DISH' && activeMeal) hideDish(activeMeal);
+          else if (act.type === 'OPEN_RECIPE' && activeMeal) openRecipeFor(activeMeal);
+          else if (act.type === 'SAVE_DISH' && activeMeal) toggleSave(activeMeal);
+          else if (act.type === 'PICK_RANDOM') openPickDice();
+          else if (
+            act.type === 'SET_GOAL' &&
+            typeof act.goal === 'string' &&
+            goals.some((g) => g.id === act.goal)
+          ) {
+            void loadFeed(act.goal, period);
+          } else if (
+            act.type === 'STEER_FEED' &&
+            typeof act.query === 'string' &&
+            act.query.trim()
+          ) {
+            const q = act.query.trim().toLowerCase();
+            setRawMeals((prev) => {
+              const matching = prev.filter((m) =>
+                `${m.title} ${m.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase().includes(q)
+              );
+              const rest = prev.filter((m) => !matching.includes(m));
+              return matching.length ? [...matching, ...rest] : prev;
+            });
+            setActiveIndex(0);
+            if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+          }
+        } catch {
+          // Ignore malformed single action from live LLM output
         }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeMeal, period, stepSlide, loadFeed]
+    [activeMeal, goals, period, stepSlide, loadFeed]
   );
 
   function openMama(meal: MealItem | null, autoPrompt?: string) {
@@ -895,6 +918,11 @@ export function FeedApp({
       return;
     }
 
+    const priorHistory = mamaThread
+      .filter((m) => m && typeof m.text === 'string' && m.text !== 'Thinking...')
+      .slice(-4)
+      .map((m) => ({ role: m.role, text: m.text }));
+
     isSendingRef.current = true;
     setMamaBusy(true);
     setMamaInput('');
@@ -913,17 +941,30 @@ export function FeedApp({
           dishTitle: targetMeal?.title,
           streak,
           todayPct,
+          history: priorHistory,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
-        reply?: string;
+        reply?: unknown;
         actions?: MamaClientAction[];
-        quickReplies?: string[];
+        quickReplies?: unknown[];
       };
-      const reply = json.reply || 'Keep oil light and stay steady on your plan.';
+      const reply =
+        typeof json.reply === 'string' && json.reply.trim()
+          ? json.reply.trim()
+          : 'Keep oil light and stay steady on your plan.';
       setMamaThread((prev) => [...prev.slice(0, -1), { role: 'mama', text: reply }]);
-      if (Array.isArray(json.quickReplies) && json.quickReplies.length) {
-        setMamaQuickReplies(json.quickReplies);
+      if (Array.isArray(json.quickReplies)) {
+        const safeChips = Array.from(
+          new Set(
+            json.quickReplies
+              .map((q) => (typeof q === 'string' ? q.trim() : ''))
+              .filter((q) => q.length > 0 && q.length <= 64)
+          )
+        ).slice(0, 4);
+        if (safeChips.length) {
+          setMamaQuickReplies(safeChips);
+        }
       }
       if (Array.isArray(json.actions) && json.actions.length) {
         executeMamaActions(json.actions);
@@ -1685,7 +1726,7 @@ export function FeedApp({
         {/* TikTok-style floating Up / Down arrows */}
         <div
           className={`${styles.floatingNav} ${
-            activeSheet ? styles.floatingNavShifted : ''
+            activeSheet && activeSheet !== 'profile' ? styles.floatingNavShifted : ''
           }`}
         >
           <button
@@ -2137,23 +2178,25 @@ export function FeedApp({
                     msg.role === 'mama' ? styles.bubbleMama : styles.bubbleUser
                   }`}
                 >
-                  {msg.text}
+                  {String(msg.text ?? '')}
                 </div>
               ))}
             </div>
 
             <div className={styles.quickChipsRow}>
-              {mamaQuickReplies.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className={styles.quickChipBtn}
-                  disabled={mamaBusy}
-                  onClick={() => void sendMama(q)}
-                >
-                  {q}
-                </button>
-              ))}
+              {mamaQuickReplies
+                .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+                .map((q, idx) => (
+                  <button
+                    key={`${q}-${idx}`}
+                    type="button"
+                    className={styles.quickChipBtn}
+                    disabled={mamaBusy}
+                    onClick={() => void sendMama(q)}
+                  >
+                    {String(q)}
+                  </button>
+                ))}
             </div>
 
             <form
@@ -2184,32 +2227,29 @@ export function FeedApp({
         </div>
       )}
 
-      {/* ===== DOCKED RIGHT DRAWER: PROFILE / KITCHEN PASS ===== */}
+      {/* ===== CENTERED WARM CREAM MODAL: PROFILE / KITCHEN PASS ===== */}
       {activeSheet === 'profile' && (
-        <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
-          <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
-            <ProfileDrawerContent
-              user={user}
-              goal={goal}
-              goals={goals}
-              todayPct={todayPct}
-              streak={streak}
-              prefs={prefs}
-              onUpdatePrefs={updatePrefs}
-              onSelectGoal={(g) => void loadFeed(g, period)}
-              onOpenAuth={(st) => setAuthModalStep(st)}
-              onSignOut={() => void handleSignOut()}
-              onOpenPaywall={() =>
-                setPaywallReason('Unlock unlimited scans, Mama swaps, and 90-day calendar history.')
-              }
-              onReplayTour={() => {
-                setActiveSheet(null);
-                setTourIdx(0);
-              }}
-              onClose={() => setActiveSheet(null)}
-            />
-          </div>
-        </div>
+        <ProfileDrawerContent
+          user={user}
+          goal={goal}
+          goals={goals}
+          todayPct={todayPct}
+          streak={streak}
+          prefs={prefs}
+          onUpdatePrefs={updatePrefs}
+          onSelectGoal={(g) => void loadFeed(g, period)}
+          onOpenAuth={(st) => setAuthModalStep(st)}
+          onSignOut={() => void handleSignOut()}
+          onOpenPaywall={() =>
+            setPaywallReason('Unlock unlimited scans, Mama swaps, and 90-day calendar history.')
+          }
+          onReplayTour={() => {
+            setActiveSheet(null);
+            setTourIdx(0);
+          }}
+          onReplayWelcome={() => setAuthModalStep('onboarding')}
+          onClose={() => setActiveSheet(null)}
+        />
       )}
 
       {/* ===== DOCKED RIGHT DRAWER: SHARE ===== */}
