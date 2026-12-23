@@ -18,6 +18,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://mamadish.app'),
   title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
   description:
     'One real meal from what is already in your kitchen and budget. Scroll food videos tuned to your goal, get recipes, ask Mama for swaps, and track your streak.',

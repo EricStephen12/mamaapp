@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/server/mamaBackend';
 import { findMealById, getGoalLabel, isGoalId } from '@/lib/server/catalog';
+import { callServerOpenRouterJson } from '@/lib/server/openrouter';
 import type { GoalId, MamaClientAction } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -178,7 +179,30 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch {
-      // Fallback below when live AI backend is unreachable
+      // Fallback below when live Render AI backend is unreachable
+    }
+
+    const directTurn = await callServerOpenRouterJson<{
+      spokenReply?: string;
+      actions?: MamaClientAction[];
+      quickReplies?: string[];
+    }>({
+      systemPrompt,
+      userPrompt: message,
+      maxTokens: 220,
+    });
+    if (typeof directTurn?.spokenReply === 'string' && directTurn.spokenReply.trim()) {
+      return NextResponse.json({
+        reply: directTurn.spokenReply.trim(),
+        actions:
+          Array.isArray(directTurn.actions) && directTurn.actions.length
+            ? directTurn.actions
+            : local.actions,
+        quickReplies:
+          Array.isArray(directTurn.quickReplies) && directTurn.quickReplies.length
+            ? directTurn.quickReplies.slice(0, 3)
+            : local.quickReplies,
+      });
     }
 
     return NextResponse.json(local);

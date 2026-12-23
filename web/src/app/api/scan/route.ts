@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL } from '@/lib/server/mamaBackend';
 import { getGoalLabel, isGoalId } from '@/lib/server/catalog';
+import { callServerOpenRouterJson } from '@/lib/server/openrouter';
 import type { VisionScanResult, VisionScanTarget } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -174,7 +175,64 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch {
-        // Vision AI upstream unreachable or out of credits — handled honestly below!
+        // Vision AI upstream unreachable or out of credits — try server-only OPENROUTER_API_KEY in web/.env.local!
+      }
+
+      const directDataUrl = rawImg.startsWith('data:')
+        ? rawImg
+        : `data:image/jpeg;base64,${rawImg}`;
+      const directVision = await callServerOpenRouterJson<Partial<VisionScanResult>>({
+        systemPrompt,
+        userPrompt: hint
+          ? `Analyze this ${target} photo (user note: ${hint}) for ${goalLabel}. Reject if no food is clearly visible.`
+          : `Analyze this ${target} photo for ${goalLabel}. Reject with isFood:false if dark, blank, or not food.`,
+        imageDataUrl: directDataUrl,
+        maxTokens: 360,
+      });
+
+      if (directVision) {
+        if (directVision.isFood === false) {
+          return NextResponse.json(
+            {
+              error:
+                directVision.mamaVerdict ||
+                'No clear food spotted in that photo — point your camera at a well-lit plate and try again.',
+              notFood: true,
+            },
+            { status: 422 }
+          );
+        }
+        if (typeof directVision.dishName === 'string' && directVision.dishName.trim()) {
+          return NextResponse.json({
+            success: true,
+            result: {
+              isFood: true,
+              scanTarget: target,
+              dishName: directVision.dishName,
+              detectedItems: Array.isArray(directVision.detectedItems)
+                ? directVision.detectedItems.map(String).slice(0, 10)
+                : [],
+              goalFitScore: Math.max(0, Math.min(100, Number(directVision.goalFitScore) || 80)),
+              goalDelta: Math.max(5, Math.min(50, Number(directVision.goalDelta) || 34)),
+              proteinEstimate:
+                typeof directVision.proteinEstimate === 'string'
+                  ? directVision.proteinEstimate
+                  : '~28g protein',
+              impactTag:
+                typeof directVision.impactTag === 'string'
+                  ? directVision.impactTag
+                  : `Fits ${goalLabel}`,
+              quickFixTip:
+                typeof directVision.quickFixTip === 'string'
+                  ? directVision.quickFixTip
+                  : 'Pair with water and greens.',
+              mamaVerdict:
+                typeof directVision.mamaVerdict === 'string'
+                  ? directVision.mamaVerdict
+                  : `${directVision.dishName} checked against ${goalLabel}.`,
+            } satisfies VisionScanResult,
+          });
+        }
       }
 
       // If user ALSO typed what the dish is alongside the photo, score their typed dish honestly
