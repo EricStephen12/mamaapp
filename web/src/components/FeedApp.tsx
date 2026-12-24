@@ -30,6 +30,7 @@ import {
   Moon,
   PersonStanding,
   Play,
+  RefreshCw,
   ScanLine,
   Send,
   Share2,
@@ -69,6 +70,7 @@ import type {
 import { AuthOnboardingModal, type AuthOverlayStep } from './AuthOnboardingModal';
 import { CelebrationModal } from './CelebrationModal';
 import { FeedTourOverlay, type WebTourStepId } from './FeedTourOverlay';
+import { GetAppModal } from './GetAppModal';
 import { MamaMascot } from './MamaMascot';
 import { MamaPaywallModal } from './MamaPaywallModal';
 import { ProfileDrawerContent } from './ProfileDrawerContent';
@@ -268,7 +270,13 @@ export function FeedApp({
   });
 
   const [liveVideos, setLiveVideos] = useState<Record<string, LiveVideoData[]>>({});
+  const [videoStatus, setVideoStatus] = useState<
+    Record<string, 'loading' | 'ready' | 'failed'>
+  >({});
+  const [videoErrorReason, setVideoErrorReason] = useState<Record<string, string>>({});
+  const [getAppOpen, setGetAppOpen] = useState(false);
   const fetchedVideoKeysRef = useRef<Record<string, boolean>>({});
+  const videoQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pullStartRef = useRef<{ x: number; y: number; active: boolean }>({
     x: 0,
     y: 0,
@@ -688,42 +696,72 @@ export function FeedApp({
     return () => clearInterval(id);
   }, [stepTimer?.running, stepTimer?.remaining, showToast]);
 
-  // Lazily fetch live TikTok clip + alternates via /api/video
-  useEffect(() => {
-    meals.forEach((meal, i) => {
+  // Sequentially fetch live TikTok clip + alternates (active card FIRST, then 1 ahead)
+  // Prevents RapidAPI 1 req/sec burst 429s and automatically retries transient failures
+  const requestLiveVideo = useCallback(
+    (meal: MealItem, forceRefresh = false) => {
       const cacheKey = `${meal.id}::${goal}`;
-      if (fetchedVideoKeysRef.current[cacheKey]) return;
-      if (meal.video && Math.abs(i - safeIndex) > 1) return;
+      if (!forceRefresh && fetchedVideoKeysRef.current[cacheKey]) return;
       fetchedVideoKeysRef.current[cacheKey] = true;
 
-      fetch('/api/video', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dish: meal.title, goal }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then(
-          (
-            json: {
-              success?: boolean;
-              video?: LiveVideoData;
-              alternates?: LiveVideoData[];
-            } | null
-          ) => {
-            if (json?.success && json.video?.streamUrl) {
-              setLiveVideos((prev) => ({
-                ...prev,
-                [cacheKey]: [
-                  json.video!,
-                  ...(Array.isArray(json.alternates) ? json.alternates : []),
-                ],
-              }));
+      setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'loading' }));
+      setVideoErrorReason((prev) => {
+        if (!(cacheKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[cacheKey];
+        return copy;
+      });
+
+      const run = async () => {
+        try {
+          const r = await fetch('/api/video', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dish: meal.title, goal, forceRefresh }),
+          });
+          const json = (r.ok ? await r.json() : null) as {
+            success?: boolean;
+            video?: LiveVideoData;
+            alternates?: LiveVideoData[];
+            reason?: string;
+          } | null;
+
+          if (json?.success && json.video?.streamUrl) {
+            setLiveVideos((prev) => ({
+              ...prev,
+              [cacheKey]: [
+                json.video!,
+                ...(Array.isArray(json.alternates) ? json.alternates : []),
+              ],
+            }));
+            setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'ready' }));
+          } else {
+            const reason = json?.reason || 'unavailable';
+            setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
+            setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: reason }));
+            // Allow transient failures (rate_limited / unavailable) to retry on revisit
+            if (reason !== 'quota_exceeded') {
+              delete fetchedVideoKeysRef.current[cacheKey];
             }
           }
-        )
-        .catch(() => {});
-    });
-  }, [meals, goal, safeIndex]);
+        } catch {
+          setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
+          setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: 'unavailable' }));
+          delete fetchedVideoKeysRef.current[cacheKey];
+        }
+      };
+
+      videoQueueRef.current = videoQueueRef.current.then(run, run);
+    },
+    [goal]
+  );
+
+  useEffect(() => {
+    const active = meals[safeIndex];
+    if (active) requestLiveVideo(active, false);
+    const next = meals[safeIndex + 1];
+    if (next) requestLiveVideo(next, false);
+  }, [meals, safeIndex, requestLiveVideo]);
 
   const getDatePct = useCallback(
     (dateKey: string) => {
@@ -1507,15 +1545,14 @@ export function FeedApp({
             </>
           )}
 
-          <a
-            href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
             className={styles.sideNavBtn}
+            onClick={() => setGetAppOpen(true)}
           >
             <Smartphone size={19} />
             <span className={styles.sideLabel}>Get App</span>
-          </a>
+          </button>
 
           <div className={styles.sideLegal}>
             <Link href="/explore">Explore</Link>
@@ -1602,16 +1639,15 @@ export function FeedApp({
 
           <div className={styles.mobileTopRight}>
             {/* Get App icon visible right on mobile web view */}
-            <a
-              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className={styles.glassCircle}
               aria-label="Get Mama Dish App"
               title="Get Mama Dish App"
+              onClick={() => setGetAppOpen(true)}
             >
               <Smartphone size={14} />
-            </a>
+            </button>
 
             <button
               type="button"
@@ -1992,6 +2028,20 @@ export function FeedApp({
                           onPlaying={() =>
                             setBufferingIdx((prev) => ({ ...prev, [idx]: false }))
                           }
+                          onError={() => {
+                            setBufferingIdx((prev) => ({ ...prev, [idx]: false }));
+                            setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
+                            setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: 'unavailable' }));
+                            setLiveVideos((prev) => {
+                              const list = prev[cacheKey];
+                              if (!list || list.length <= 1) {
+                                const copy = { ...prev };
+                                delete copy[cacheKey];
+                                return copy;
+                              }
+                              return { ...prev, [cacheKey]: list.slice(1) };
+                            });
+                          }}
                           onTimeUpdate={(e) => {
                             const v = e.currentTarget;
                             if (!v.duration || !Number.isFinite(v.duration)) return;
@@ -2002,7 +2052,55 @@ export function FeedApp({
                       )}
                       <div className={styles.videoGrad} />
 
-                      {videoSrc && bufferingIdx[idx] && <div className={styles.bufferLine} />}
+                      {/* Clear loading indicator while resolving /api/video OR buffering stream */}
+                      {(() => {
+                        const vState = videoStatus[cacheKey];
+                        const isFetchingVideo = !videoSrc && vState !== 'failed';
+                        const isBufferingStream = Boolean(videoSrc && bufferingIdx[idx]);
+                        const showLoading = idx === safeIndex && !isPaused && (isFetchingVideo || isBufferingStream);
+                        const failReason = videoErrorReason[cacheKey];
+                        const showRetry = idx === safeIndex && !videoSrc && vState === 'failed';
+
+                        if (showLoading) {
+                          return (
+                            <>
+                              <div className={styles.bufferLine} />
+                              <div className={styles.videoCenterStatus}>
+                                <div className={styles.videoLoadingPill}>
+                                  <span className={styles.videoSpinner} />
+                                  <span>
+                                    {isFetchingVideo ? 'Finding cooking video...' : 'Loading video...'}
+                                  </span>
+                                </div>
+                              </div>
+                            </>
+                          );
+                        }
+
+                        if (showRetry) {
+                          return (
+                            <div className={styles.videoCenterStatus}>
+                              <button
+                                type="button"
+                                className={styles.videoRetryBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  requestLiveVideo(meal, true);
+                                }}
+                              >
+                                <RefreshCw size={14} />
+                                <span>
+                                  {failReason === 'quota_exceeded'
+                                    ? 'Video limit reached · Retry'
+                                    : 'Video unavailable · Tap to retry'}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return null;
+                      })()}
 
                       {videoSrc && !bufferingIdx[idx] && (
                         <div
@@ -2851,6 +2949,7 @@ export function FeedApp({
             setTourIdx(0);
           }}
           onReplayWelcome={() => setAuthModalStep('onboarding')}
+          onOpenGetApp={() => setGetAppOpen(true)}
           onNotifyToast={showToast}
           onClose={() => setActiveSheet(null)}
         />
@@ -3138,6 +3237,14 @@ export function FeedApp({
           reasonLabel={paywallReason || undefined}
           onClose={() => setPaywallReason(null)}
           onRequireAuth={() => setAuthModalStep('signup')}
+          onOpenGetApp={() => setGetAppOpen(true)}
+        />
+      )}
+
+      {getAppOpen && (
+        <GetAppModal
+          onClose={() => setGetAppOpen(false)}
+          onNotifyToast={showToast}
         />
       )}
 

@@ -193,6 +193,7 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
       success: !!result,
       video: result,
       alternates: result?.alternates || [],
+      ...(result ? {} : { reason: VideoService.getLastFailureReason() || 'unavailable' }),
     });
   } catch (error) {
     console.error('[API public] /api/videos/search error:', error);

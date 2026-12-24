@@ -45,6 +45,7 @@ interface ProfileDrawerContentProps {
   onOpenPaywall: () => void;
   onReplayTour: () => void;
   onReplayWelcome: () => void;
+  onOpenGetApp?: () => void;
   onNotifyToast?: (msg: string) => void;
   onClose: () => void;
 }
@@ -99,6 +100,7 @@ export function ProfileDrawerContent({
   onOpenPaywall,
   onReplayTour,
   onReplayWelcome,
+  onOpenGetApp,
   onNotifyToast,
   onClose,
 }: ProfileDrawerContentProps) {
@@ -658,11 +660,13 @@ export function ProfileDrawerContent({
 
                 <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.07)', marginLeft: 59 }} />
 
-                <a
-                  href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ ...listRowStyle, textDecoration: 'none' }}
+                <button
+                  type="button"
+                  style={listRowStyle}
+                  onClick={() => {
+                    onClose();
+                    onOpenGetApp?.();
+                  }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
                     <span style={iconCircleStyle}>
@@ -671,7 +675,7 @@ export function ProfileDrawerContent({
                     <span>Get Mama Dish App</span>
                   </span>
                   <ChevronRight size={17} color="#9A9E93" />
-                </a>
+                </button>
 
                 <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.07)', marginLeft: 59 }} />
 

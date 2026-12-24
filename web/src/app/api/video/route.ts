@@ -53,18 +53,29 @@ export async function POST(req: NextRequest) {
     });
 
     if (!upstream.ok) {
-      return NextResponse.json({ success: false, video: null, alternates: [] });
+      return NextResponse.json({
+        success: false,
+        video: null,
+        alternates: [],
+        reason: upstream.status === 429 ? 'rate_limited' : 'unavailable',
+      });
     }
 
     const json = (await upstream.json()) as {
       success?: boolean;
       video?: RawBackendVideo | null;
       alternates?: RawBackendVideo[];
+      reason?: string;
     };
 
     const primary = json?.video ? toSafeVideo(json.video) : null;
     if (!json?.success || !primary) {
-      return NextResponse.json({ success: false, video: null, alternates: [] });
+      return NextResponse.json({
+        success: false,
+        video: null,
+        alternates: [],
+        reason: json?.reason || 'unavailable',
+      });
     }
 
     const alternates = Array.isArray(json.alternates)

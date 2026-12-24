@@ -571,37 +571,38 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     }
   }, [kitchenPass, mealPeriod, pantryItems, eatingMode, runHumanCategorySwitch]);
 
-  // Parallel pre-resolution of real videos for active + next 3 dishes in stream
+  // Sequential pre-resolution of real videos for active + next dish (prevents RapidAPI 1s burst 429s)
   useEffect(() => {
+    let cancelled = false;
     const windowMeals = streamMeals
-      .slice(safeIndex, safeIndex + 4)
+      .slice(safeIndex, safeIndex + 2)
       .filter((m): m is RolledMeal => Boolean(m && m.title));
 
     const videoOpts = { goal: kitchenPass.bodyGoal, mode: eatingMode };
-    windowMeals.forEach((meal) => {
-      const cached = VideoService.getCachedVideo(meal.title, videoOpts);
-      if (cached?.videoUrl && !deckVideos[meal.title]) {
-        Promise.resolve().then(() => {
+    (async () => {
+      for (const meal of windowMeals) {
+        if (cancelled) break;
+        const cached = VideoService.getCachedVideo(meal.title, videoOpts);
+        if (cached?.videoUrl && !deckVideos[meal.title]) {
           setDeckVideos((prev) =>
             prev[meal.title] ? prev : { ...prev, [meal.title]: cached }
           );
-        });
-        return;
-      }
-      if (
-        deckVideos[meal.title] ||
-        noVideoTitles[meal.title] ||
-        inFlightVideosRef.current.has(meal.title)
-      ) {
-        return;
-      }
-      inFlightVideosRef.current.add(meal.title);
-      VideoService.resolveCookingVideo(
-        meal.title,
-        meal.ingredients?.map((i) => i.name),
-        videoOpts
-      )
-        .then((video) => {
+          continue;
+        }
+        if (
+          deckVideos[meal.title] ||
+          noVideoTitles[meal.title] ||
+          inFlightVideosRef.current.has(meal.title)
+        ) {
+          continue;
+        }
+        inFlightVideosRef.current.add(meal.title);
+        try {
+          const video = await VideoService.resolveCookingVideo(
+            meal.title,
+            meal.ingredients?.map((i) => i.name),
+            videoOpts
+          );
           if (video?.videoUrl) {
             setDeckVideos((prev) => {
               const takenIds = new Set(
@@ -624,11 +625,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           } else {
             setNoVideoTitles((prev) => ({ ...prev, [meal.title]: true }));
           }
-        })
-        .finally(() => {
+        } catch {
+          // Transient error — let user revisit later without hiding dish
+        } finally {
           inFlightVideosRef.current.delete(meal.title);
-        });
-    });
+        }
+      }
+    })();
 
     if (eatingMode === 'home' && streamMeals.length > 0 && safeIndex >= streamMeals.length - 3) {
       rollService
@@ -644,6 +647,10 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         })
         .catch(() => { });
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [safeIndex, streamMeals, deckVideos, noVideoTitles, mealPeriod, activeMeal, eatingMode, kitchenPass.bodyGoal]);
 
   // Handle meals injected from Saved collection

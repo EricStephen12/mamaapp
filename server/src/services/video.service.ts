@@ -37,8 +37,28 @@ const inFlightRequests = new Map<string, Promise<VideoResult | null>>();
 // TikTok signed CDN links remain fresh for ~4-6h; 3.5h TTL prevents expired links while cutting API calls by 99%
 const CACHE_TTL_MS = 3.5 * 60 * 60 * 1000;
 
-// Circuit breaker if RapidAPI returns 429 rate-limit
+// Circuit breaker if RapidAPI returns 429 rate-limit / monthly quota exceeded
 let rateLimitedUntil = 0;
+let lastFailureReason: 'quota_exceeded' | 'rate_limited' | 'not_configured' | 'unavailable' | null = null;
+
+// Serialized outbound queue so burst requests never trip RapidAPI's 1 req/sec BASIC limit
+const MIN_RAPIDAPI_GAP_MS = 1150;
+let lastRapidApiCallAt = 0;
+let rapidApiQueue: Promise<unknown> = Promise.resolve();
+
+function scheduleRapidApiCall<T>(task: () => Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    const elapsed = Date.now() - lastRapidApiCallAt;
+    if (elapsed < MIN_RAPIDAPI_GAP_MS) {
+      await new Promise((r) => setTimeout(r, MIN_RAPIDAPI_GAP_MS - elapsed));
+    }
+    lastRapidApiCallAt = Date.now();
+    return task();
+  };
+  const next = rapidApiQueue.then(run, run);
+  rapidApiQueue = next.catch(() => {});
+  return next;
+}
 
 // Lazy DB table bootstrap for L2 Shared Postgres Cache
 let dbTableReady = false;
@@ -159,6 +179,10 @@ export class VideoService {
       .trim() || dishName.toLowerCase().trim();
   }
 
+  static getLastFailureReason() {
+    return lastFailureReason;
+  }
+
   /**
    * 3-Tier Big-Company Video Lookup:
    * L1 Memory -> L2 Shared Postgres Cache -> Single-Flight RapidAPI Fetch
@@ -173,6 +197,7 @@ export class VideoService {
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
 
     if (!rapidApiKey) {
+      lastFailureReason = 'not_configured';
       console.warn('[VideoService] RAPIDAPI_KEY is not configured in environment.');
       return null;
     }
@@ -210,10 +235,11 @@ export class VideoService {
 
       // 4. Circuit Breaker guard if RapidAPI recently returned 429
       if (Date.now() < rateLimitedUntil) {
+        if (!lastFailureReason) lastFailureReason = 'rate_limited';
         return null;
       }
 
-      // 5. Fresh RapidAPI Fetch (only runs ONCE per dish+goal every 3.5 hours globally!)
+      // 5. Fresh RapidAPI Fetch through serialized queue (only runs ONCE per dish+goal every 3.5 hours globally!)
       const query = this.buildSearchQuery(dishName, ingredients, options);
 
       try {
@@ -221,38 +247,68 @@ export class VideoService {
           process.env.RAPIDAPI_TIKTOK_SEARCH_PATH ||
           (rapidApiHost.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
         const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=12&cursor=0`;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
 
-        const response = await fetch(url, {
-          signal: controller.signal,
-          method: 'GET',
-          headers: {
-            'x-rapidapi-key': rapidApiKey,
-            'x-rapidapi-host': rapidApiHost,
-          },
-        });
+        const performFetch = async (): Promise<Response> => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 11000);
+          try {
+            return await fetch(url, {
+              signal: controller.signal,
+              method: 'GET',
+              headers: {
+                'x-rapidapi-key': rapidApiKey,
+                'x-rapidapi-host': rapidApiHost,
+              },
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        };
 
-        clearTimeout(timer);
+        let response = await scheduleRapidApiCall(performFetch);
 
         if (response.status === 429) {
-          console.warn('[VideoService] RapidAPI 429 rate-limited; cooling down 60s');
-          rateLimitedUntil = Date.now() + 60_000;
-          return null;
+          const errText = await response.text().catch(() => '');
+          const isMonthlyQuota = /monthly\s+quota|exceeded.*quota/i.test(errText);
+          if (isMonthlyQuota) {
+            lastFailureReason = 'quota_exceeded';
+            console.warn('[VideoService] RapidAPI MONTHLY quota exceeded (429); cooling down 5m');
+            rateLimitedUntil = Date.now() + 5 * 60_000;
+            return null;
+          }
+
+          // Transient per-second rate limit: wait briefly and retry ONCE through the queue
+          console.warn('[VideoService] RapidAPI 1s rate limit (429); retrying once after 1.6s...');
+          await new Promise((r) => setTimeout(r, 1600));
+          response = await scheduleRapidApiCall(performFetch);
+
+          if (response.status === 429) {
+            const retryErr = await response.text().catch(() => '');
+            const retryMonthly = /monthly\s+quota|exceeded.*quota/i.test(retryErr);
+            lastFailureReason = retryMonthly ? 'quota_exceeded' : 'rate_limited';
+            rateLimitedUntil = Date.now() + (retryMonthly ? 5 * 60_000 : 3500);
+            return null;
+          }
         }
 
         if (!response.ok) {
+          lastFailureReason = 'unavailable';
           console.error(`[VideoService] RapidAPI error: ${response.status} ${response.statusText}`);
           return null;
         }
 
         const json = await response.json();
         if (!json || json.code !== 0 || !json.data || !Array.isArray(json.data.videos)) {
+          lastFailureReason = 'unavailable';
           return null;
         }
 
         const ranked = this.rankTopCookingVideos(json.data.videos, 4);
-        if (ranked.length === 0) return null;
+        if (ranked.length === 0) {
+          lastFailureReason = 'unavailable';
+          return null;
+        }
+        lastFailureReason = null;
 
         const mapItem = (v: any): Omit<VideoResult, 'alternates'> => ({
           id: v.video_id || v.aweme_id || String(Date.now()),
@@ -332,7 +388,15 @@ export class VideoService {
    */
   private static rankTopCookingVideos(videos: any[], limit: number = 4): any[] {
     if (!videos.length) return [];
-    const valid = videos.filter((v) => !v.is_ad && (v.play || v.wmplay));
+    const valid = videos.filter((v) => {
+      if (v.is_ad) return false;
+      // Reject TikTok photo-carousel slideshows (they have images[] and audio-only mp3 in `play`)
+      if (Array.isArray(v.images) && v.images.length > 0) return false;
+      const playUrl = String(v.play || v.wmplay || '');
+      if (!playUrl || /\.mp3(\?|$)/i.test(playUrl)) return false;
+      if (typeof v.duration === 'number' && v.duration > 0 && v.duration < 4) return false;
+      return true;
+    });
     if (!valid.length) return [];
 
     const estimateBitrateScore = (v: any): number => {

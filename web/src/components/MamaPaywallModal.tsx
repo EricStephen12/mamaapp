@@ -14,6 +14,7 @@ interface MamaPaywallModalProps {
   reasonLabel?: string;
   onClose: () => void;
   onRequireAuth: () => void;
+  onOpenGetApp?: () => void;
 }
 
 /**
@@ -31,6 +32,7 @@ export function MamaPaywallModal({
   reasonLabel,
   onClose,
   onRequireAuth,
+  onOpenGetApp,
 }: MamaPaywallModalProps) {
   const [plan, setPlan] = useState<'monthly' | 'yearly'>('monthly');
   const country = getCountryById(countryId);
@@ -73,14 +75,16 @@ export function MamaPaywallModal({
               Sign in
             </button>
           ) : (
-            <a
-              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className={styles.glassPillBtn}
+              onClick={() => {
+                onClose();
+                onOpenGetApp?.();
+              }}
             >
               Restore
-            </a>
+            </button>
           )}
         </div>
 
@@ -234,14 +238,16 @@ export function MamaPaywallModal({
               {ctaLabel}
             </button>
           ) : (
-            <a
-              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className={styles.ctaButton}
+              onClick={() => {
+                onClose();
+                onOpenGetApp?.();
+              }}
             >
               {ctaLabel}
-            </a>
+            </button>
           )}
 
           <button type="button" className={styles.continueFreeBtn} onClick={onClose}>
