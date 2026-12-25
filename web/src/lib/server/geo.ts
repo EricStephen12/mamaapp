@@ -110,12 +110,12 @@ export async function getDynamicFoodPhotoPool(): Promise<string[]> {
     try {
       const categories = ['Chicken', 'Beef', 'Seafood', 'Pasta', 'Breakfast', 'Vegetarian'];
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2400);
+      const timer = setTimeout(() => controller.abort(), 4000);
       const responses = await Promise.allSettled(
         categories.map((cat) =>
           fetch(
             `https://www.themealdb.com/api/json/v1/1/filter.php?c=${encodeURIComponent(cat)}`,
-            { signal: controller.signal, next: { revalidate: 43200 } }
+            { signal: controller.signal, cache: 'no-store' }
           ).then((r) => (r.ok ? r.json() : null))
         )
       );

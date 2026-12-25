@@ -119,7 +119,7 @@ export const MamaKitchenSplash: React.FC<Props> = ({ navigation, route }) => {
               },
             ]}
           >
-            Eat for the body &amp; glow you want.
+            Decide what to eat for your goal in 10 seconds.
           </Animated.Text>
 
           {/* Signature 5 Cultural Mama Medallions Row */}

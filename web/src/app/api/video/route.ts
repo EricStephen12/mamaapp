@@ -4,6 +4,9 @@ import { isGoalId } from '@/lib/server/catalog';
 
 export const dynamic = 'force-dynamic';
 
+// Circuit breaker: skip waiting 5.5s on Render when it was just unreachable
+let backendCooldownUntil = 0;
+
 interface RawBackendVideo {
   id?: string;
   videoUrl?: string;
@@ -130,48 +133,54 @@ export async function POST(req: NextRequest) {
     let backendReason = 'unavailable';
 
     // 1. Primary: Mama backend (uses Postgres 16-clip cache + serialized RapidAPI queue)
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-    try {
-      const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dish,
-          goal,
-          mode,
-          forceRefresh: Boolean(body.forceRefresh),
-          excludeIds,
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
+    if (Date.now() >= backendCooldownUntil || !process.env.RAPIDAPI_KEY) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dish,
+            goal,
+            mode,
+            forceRefresh: Boolean(body.forceRefresh),
+            excludeIds,
+          }),
+          signal: controller.signal,
+          cache: 'no-store',
+        });
 
-      if (upstream.ok) {
-        const json = (await upstream.json()) as {
-          success?: boolean;
-          video?: RawBackendVideo | null;
-          alternates?: RawBackendVideo[];
-          reason?: string;
-        };
-        backendSuccess = Boolean(json?.success);
-        backendReason = json?.reason || 'unavailable';
-        candidates = [
-          ...(json?.video ? [json.video] : []),
-          ...(Array.isArray(json?.alternates) ? json.alternates : []),
-        ];
-      } else {
-        backendReason = upstream.status === 429 ? 'rate_limited' : 'unavailable';
-        console.warn(`[api/video] Backend ${BACKEND_URL} returned HTTP ${upstream.status}`);
+        if (upstream.ok) {
+          backendCooldownUntil = 0;
+          const json = (await upstream.json()) as {
+            success?: boolean;
+            video?: RawBackendVideo | null;
+            alternates?: RawBackendVideo[];
+            reason?: string;
+          };
+          backendSuccess = Boolean(json?.success);
+          backendReason = json?.reason || 'unavailable';
+          candidates = [
+            ...(json?.video ? [json.video] : []),
+            ...(Array.isArray(json?.alternates) ? json.alternates : []),
+          ];
+        } else {
+          backendReason = upstream.status === 429 ? 'rate_limited' : 'unavailable';
+          console.warn(`[api/video] Backend ${BACKEND_URL} returned HTTP ${upstream.status}`);
+        }
+      } catch (err) {
+        backendReason = 'backend_unreachable';
+        backendCooldownUntil = Date.now() + 90_000;
+        console.warn(
+          `[api/video] Backend unreachable (skipping for 90s):`,
+          (err as Error)?.message || err
+        );
+      } finally {
+        clearTimeout(timer);
       }
-    } catch (err) {
+    } else {
       backendReason = 'backend_unreachable';
-      console.warn(
-        `[api/video] Backend ${BACKEND_URL} unreachable:`,
-        (err as Error)?.message || err
-      );
-    } finally {
-      clearTimeout(timer);
     }
 
     // 2. Fallback: server-only RAPIDAPI_KEY direct search when Render backend is down/unreachable

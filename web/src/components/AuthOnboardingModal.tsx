@@ -478,8 +478,8 @@ export function AuthOnboardingModal({
                 </h2>
                 <p style={{ margin: 0, fontSize: 13.5, color: '#666B5F' }}>
                   {tuneStep === 1
-                    ? 'Tap one — your feed tunes immediately.'
-                    : 'Optional. Helps Mama keep your feed spot-on.'}
+                    ? 'Pick one — cook or order out for your goal in 10s.'
+                    : 'Optional. Keeps every pick spot-on.'}
                 </p>
               </div>
               <div

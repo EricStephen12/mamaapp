@@ -324,8 +324,8 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
               </Text>
               <Text style={styles.subhead}>
                 {step === 1
-                  ? 'Tap one — your feed tunes immediately.'
-                  : 'Optional. Helps Mama keep your feed spot-on.'}
+                  ? 'Pick one — cook or order out for your goal in 10s.'
+                  : 'Optional. Keeps every pick spot-on.'}
               </Text>
             </View>
             <View style={styles.mamaAnchor}>

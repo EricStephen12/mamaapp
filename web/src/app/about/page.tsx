@@ -5,7 +5,8 @@ import { SiteFooter } from '@/components/SiteFooter';
 
 export const metadata = {
   title: 'About — Mama Dish',
-  description: 'Breakfast, Lunch, Dinner decided in ten seconds.',
+  description:
+    'Decide what to eat for your goal in 10 seconds — your local food, whether you cook or order out.',
 };
 
 export default function AboutPage() {
@@ -22,10 +23,10 @@ export default function AboutPage() {
             height={56}
             className="doc-mascot"
           />
-          <p className="doc-eyebrow">Good food &middot; Your taste &middot; Your budget</p>
-          <h1 className="doc-h1">Breakfast, Lunch, Dinner decided in ten seconds.</h1>
+          <p className="doc-eyebrow">Your goal &middot; Your local food &middot; Cook or order out</p>
+          <h1 className="doc-h1">Decide what to eat for your goal in 10 seconds.</h1>
           <p className="doc-lead">
-            Mama Dish is a food video feed built around your goal. Scroll real clips, open the recipe on one screen, ask Mama for a swap when something is missing, and log what you ate to keep your streak alive.
+            Mama knows your local food, whether you cook in 15 minutes or order out. Scroll real clips, tap Pick when you can&rsquo;t decide, and snap or log your plate to keep your streak alive.
           </p>
           <div className="doc-actions">
             <Link href="/" className="doc-btn-primary" style={{ gap: 6 }}>
@@ -35,14 +36,6 @@ export default function AboutPage() {
             <Link href="/explore" className="doc-btn-ghost">
               Explore Recipes &amp; Meal Guides
             </Link>
-            <a
-              href="https://play.google.com/store/apps/details?id=com.mamakitchen.app"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="doc-btn-ghost"
-            >
-              Google Play Beta
-            </a>
           </div>
         </div>
 
@@ -50,20 +43,20 @@ export default function AboutPage() {
 
         <div className="doc-list-grid">
           <div>
-            <h2>Goal-tuned feed</h2>
-            <p>Clear Skin, Slim &amp; Debloat, Gym Muscle, Curves &amp; Hips, Clean Bulk, or Daily Energy.</p>
+            <h2>Before you eat</h2>
+            <p>Short food videos tuned to your goal, country, and budget — or tap Pick to decide in seconds.</p>
           </div>
           <div>
-            <h2>Ask Mama</h2>
-            <p>Missing an ingredient? Ask inside any dish for a swap that fits your plan.</p>
+            <h2>Cook or order out</h2>
+            <p>Open any dish for a 15-minute recipe or quiet Order out notes that still fit your goal.</p>
           </div>
           <div>
-            <h2>Calendar &amp; streaks</h2>
-            <p>Tap &ldquo;Ate This&rdquo; on any plate to track your day and weekly streak.</p>
+            <h2>After you eat</h2>
+            <p>Snap your plate in 3 seconds or tap &ldquo;Ate This&rdquo; to move your daily ring and streak.</p>
           </div>
           <div>
             <h2>One account everywhere</h2>
-            <p>Your account syncs across the web feed and the Mama Dish mobile app.</p>
+            <p>Your account, saved dishes, and streak sync across the web and mobile app.</p>
           </div>
         </div>
       </main>
