@@ -32,13 +32,22 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       dish?: string;
       goal?: string;
+      mode?: string;
       forceRefresh?: boolean;
+      excludeIds?: string[];
     };
     const dish = typeof body.dish === 'string' ? body.dish.trim().slice(0, 80) : '';
     if (!dish) {
       return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
     }
     const goal = isGoalId(body.goal) ? body.goal : 'balanced';
+    const mode = body.mode === 'outside' ? 'outside' : 'home';
+    const excludeIds = Array.isArray(body.excludeIds)
+      ? body.excludeIds
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+          .slice(-60)
+      : undefined;
 
     const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
       method: 'POST',
@@ -46,8 +55,9 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         dish,
         goal,
-        mode: 'home',
+        mode,
         forceRefresh: Boolean(body.forceRefresh),
+        excludeIds,
       }),
       cache: 'no-store',
     });
@@ -82,7 +92,7 @@ export async function POST(req: NextRequest) {
       ? json.alternates
           .map(toSafeVideo)
           .filter((item): item is NonNullable<typeof item> => Boolean(item && item.streamUrl !== primary.streamUrl))
-          .slice(0, 3)
+          .slice(0, 8)
       : [];
 
     return NextResponse.json({

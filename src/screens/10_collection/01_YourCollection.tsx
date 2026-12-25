@@ -26,6 +26,9 @@ import {
   convertMealCost,
 } from '../../services/preferencesStore';
 import { savedMealsService } from '../../services/api/savedMealsService';
+import { pantryService } from '../../services/api/pantryService';
+import { livingMamaService } from '../../services/livingMamaService';
+import { SmartMarketListModal } from '../../components/common/SmartMarketListModal';
 import { MealImageService } from '../../services/mealImageService';
 import { SavedMealCard, SavedMealItem } from './components/SavedMealCard';
 import { MamaCharacter } from '../../components/common/MamaCharacter';
@@ -56,6 +59,7 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
   );
   const [countryModalVisible, setCountryModalVisible] = useState(false);
   const [passModalVisible, setPassModalVisible] = useState(false);
+  const [marketListVisible, setMarketListVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Real data from Neon DB
@@ -274,6 +278,24 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
             <CollectionGridSkeleton />
           ) : (
             <>
+              {activeEntries.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setMarketListVisible(true);
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={{ fontSize: 13.5, color: colors.text.secondary }}>
+                    {activeEntries.length} saved
+                  </Text>
+                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.primary }}>
+                    Market list
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
       {/* Saved Meals 2-Column Grid */}
               <View style={styles.savedMealsContainer}>
                 {mealPairs.length > 0 ? (
@@ -334,6 +356,23 @@ export const YourCollection: React.FC<Props> = ({ navigation }) => {
       <KitchenPassModal
         visible={passModalVisible}
         onClose={() => setPassModalVisible(false)}
+      />
+
+      {/* Auto-Merged Smart Market List Modal */}
+      <SmartMarketListModal
+        visible={marketListVisible}
+        meals={[
+          ...activeEntries
+            .filter((e) => Array.isArray(e.ingredients) && e.ingredients.length > 0)
+            .map((e) => ({ title: e.title, ingredients: e.ingredients! })),
+          ...livingMamaService
+            .getUpcomingPlannedMeals()
+            .filter((p) => p.mode === 'home' && p.ingredients.length > 0)
+            .map((p) => ({ title: p.title, ingredients: p.ingredients })),
+        ]}
+        homeStaples={pantryService.getCachedPantry().map((i) => i.name)}
+        sourceLabel="Saved & Planned Meals"
+        onClose={() => setMarketListVisible(false)}
       />
 
       {/* Tactile Toast */}

@@ -72,7 +72,7 @@ function getLocalDeliveryApp(countryId: string): string {
   }
 }
 
-function getCountryRoastNudge(
+function getCountryCoachNudge(
   countryId: string,
   item1: string,
   budgetLeft: string,
@@ -83,42 +83,42 @@ function getCountryRoastNudge(
       return {
         title: 'Mama',
         body: hasBudgetLeft
-          ? `You want to spend ₦12,000 on Chowdeck when ${item1} is at home? Close that app right now.`
-          : `Abeg come and see what I picked with your ${item1} before you waste money tonight.`,
+          ? `Cooking with your ${item1} in 12 mins or ordering out tonight? Tap here so we keep your goal & ${budgetLeft} on track.`
+          : `Abeg come see the 12-minute plate I picked with your ${item1} — or snap whatever you order tonight.`,
       };
     case 'GB':
     case 'UK':
       return {
         title: 'Mama',
-        body: `£22 on Deliveroo for cold chips? Your ${item1} is literally right there. Come look.`,
+        body: `Cooking with your ${item1} in 14 mins or ordering in tonight? Either way, come keep your streak alive.`,
       };
     case 'US':
     case 'CA':
       return {
         title: 'Mama',
-        body: `$34 on DoorDash after fees?? Your ${item1} is sitting right there looking at you.`,
+        body: `Cooking with your ${item1} in 12 mins or ordering out tonight? Come see tonight's smart pick for your goal.`,
       };
     case 'GH':
       return {
         title: 'Mama',
-        body: `Chale, put Bolt Food down. Your ${item1} is waiting — come see what I picked.`,
+        body: `Chale, cooking with your ${item1} or grabbing food outside tonight? Come see what keeps your streak moving.`,
       };
     case 'KE':
       return {
         title: 'Mama',
-        body: `Glovo again?? Come see what I picked with your ${item1} before your wallet cries.`,
+        body: `Cooking with your ${item1} or ordering tonight? Tap in for 10 seconds to lock in your goal.`,
       };
     case 'ZA':
       return {
         title: 'Mama',
-        body: `Mr D is robbing you in broad daylight. Your ${item1} is at home — come look.`,
+        body: `Cooking with your ${item1} in 15 mins or ordering out tonight? Come check tonight's smart pick.`,
       };
     default:
       return {
         title: 'Mama',
         body: hasBudgetLeft
-          ? `You told me you were saving ${budgetLeft} this week. Close Uber Eats right now.`
-          : `Don't pay delivery fees for lukewarm food when ${item1} is sitting right there.`,
+          ? `Cooking with your ${item1} or ordering out tonight? You've got ${budgetLeft} left this week — come pick smart.`
+          : `Cooking fast with ${item1} or ordering delivery tonight? Both count — come log your streak.`,
       };
   }
 }
@@ -162,48 +162,47 @@ function buildEveningNudges(): NudgeMessage[] {
   return [
     {
       title: 'Mama',
-      body: `I already picked what you're eating tonight. Just come look.`,
+      body: `I already picked what you're eating tonight — whether you cook or order. Just come look.`,
     },
-    getCountryRoastNudge(ctx.countryId, ctx.item1, ctx.budgetLeft, ctx.hasBudgetLeft),
+    getCountryCoachNudge(ctx.countryId, ctx.item1, ctx.budgetLeft, ctx.hasBudgetLeft),
     {
       title: 'Mama',
       body: `Closing the fridge and reopening it won't spawn new food. Tap here.`,
     },
     {
       title: 'Mama',
-      body: `Wait... you can actually make something crazy with that ${ctx.item1} right now.`,
+      body: `Wait... you can actually make something crazy with that ${ctx.item1} in 12 mins right now.`,
     },
     {
-      title: 'Your bank account',
+      title: 'Mama',
       body: ctx.hasBudgetLeft
-        ? `${who}we still have ${ctx.budgetLeft} left. Please don't open ${ctx.deliveryApp} tonight.`
-        : `Please. Let Mama pick dinner tonight. I am tired.`,
+        ? `${who}you've got ${ctx.budgetLeft} left this week — let's pick a quick home plate or a smart order tonight.`
+        : `Cooking fast or ordering out tonight? Snap your plate in 3 seconds to keep your streak.`,
     },
     {
       title: 'Mama',
-      body: `Your stomach is making noises and you're still scrolling. Come see tonight's plate.`,
+      body: `Your stomach is making noises and you're still deciding. Come see tonight's plate.`,
     },
     {
       title: 'Mama',
-      body: `Are you really about to eat bread and water again when ${ctx.item1} & ${ctx.item2} are right there?`,
+      body: `${ctx.item1} & ${ctx.item2} at home, or ordering out? Come lock in tonight's goal ring.`,
     },
   ];
 }
 
 function buildLunchNudges(): NudgeMessage[] {
-  const ctx = getPersonalizedContext();
   return [
     {
       title: 'Mama',
       body: `It's 12:37. Coffee is not lunch.`,
     },
     {
-      title: 'Your bank account',
-      body: `Please. Let Mama pick lunch today. I'm begging you.`,
+      title: 'Mama',
+      body: `Buying lunch outside or cooking quick? Snap your plate in 3 seconds so today's goal ring moves.`,
     },
     {
       title: 'Mama',
-      body: `Before you spend ${ctx.deliveryApp} money on lunch... just come look at one thing.`,
+      body: `Undecided on lunch? Roll the dice in Mama Dish and decide in 5 seconds.`,
     },
   ];
 }
@@ -219,21 +218,21 @@ function buildComebackArc(): { hoursFromNow: number; msg: NudgeMessage }[] {
       hoursFromNow: 48,
       msg: {
         title: 'Mama',
-        body: `Oh so we don't talk anymore? Just eating biscuits for dinner?`,
+        body: `Your weekly Streak Shield is holding the line — come log one home meal or smart order today!`,
       },
     },
     {
       hoursFromNow: 96,
       msg: {
         title: 'Your fridge',
-        body: `Day 4. The ${ctx.item1} asked if you're ever coming back.`,
+        body: `Day 4. The ${ctx.item1} asked if we're cooking tonight or snapping takeout.`,
       },
     },
     {
       hoursFromNow: 168,
       msg: {
         title: 'Mama',
-        body: `Fine. Order your expensive food. Don't call me when your account hits zero.`,
+        body: `New week, fresh scorecard. Come pick 1 quick plate or smart order for your goal today.`,
       },
     },
   ];

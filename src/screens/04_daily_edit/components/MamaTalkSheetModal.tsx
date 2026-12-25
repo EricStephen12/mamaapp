@@ -22,6 +22,7 @@ import {
   EatingMode,
   MamaCommandAction,
 } from '../../../services/livingMamaService';
+import { BODY_GOAL_CONFIG, preferencesStore } from '../../../services/preferencesStore';
 import { useModalBottomInset } from '../../../hooks/useBottomNavInset';
 
 interface MamaTalkSheetModalProps {
@@ -89,13 +90,17 @@ export const MamaTalkSheetModal: React.FC<MamaTalkSheetModalProps> = ({
     }
   }, [visible, slideAnim, fadeAnim]);
 
+  const pass = preferencesStore.getKitchenPass();
+  const goalShort = (BODY_GOAL_CONFIG[pass.bodyGoal] || BODY_GOAL_CONFIG.balanced).shortLabel;
+  const progress = livingMamaService.getTodayGoalProgress();
+
   const defaultOpening = activeMeal
-    ? `Looking at ${activeMeal.title} — ask me anything about it, how it fits your goal, or what to swap.`
-    : "Hey — what are you craving or working with today?";
+    ? `Looking at ${activeMeal.title} — want a swap, or ordering out today?`
+    : `You're at ${progress.percent}% for ${goalShort} today. What are we eating?`;
 
   const defaultChips = activeMeal
-    ? ['Does this fit my goal?', 'Swap an ingredient', 'Something quicker', 'My streak']
-    : ['Something quick', 'My streak', 'Next dish'];
+    ? ['Order out tip', 'Swap an item', 'Something faster', 'My streak']
+    : ['Something quick', 'Order out tip', 'My streak'];
 
   const current =
     dialogState.key === sessionKey

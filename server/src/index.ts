@@ -179,6 +179,12 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
     const forceRefresh = Boolean(req.body?.forceRefresh || req.query.forceRefresh === 'true');
     const goal = (req.body?.goal || req.query.goal) as string | undefined;
     const mode = (req.body?.mode || req.query.mode) as string | undefined;
+    const rawExclude = req.body?.excludeIds ?? req.query.excludeIds;
+    const excludeIds = Array.isArray(rawExclude)
+      ? rawExclude.map((x) => String(x)).slice(0, 80)
+      : typeof rawExclude === 'string' && rawExclude.trim()
+      ? rawExclude.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 80)
+      : undefined;
 
     if (!dish && (!ingredients || ingredients.length === 0)) {
       res.status(400).json({ error: 'dish name or ingredients required' });
@@ -188,6 +194,7 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
     const result = await VideoService.searchCookingVideo(dish, ingredients, forceRefresh, {
       goal,
       mode,
+      excludeIds,
     });
     res.json({
       success: !!result,

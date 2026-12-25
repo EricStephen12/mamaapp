@@ -16,7 +16,12 @@ import { colors } from '../../../theme/colors';
 import { RolledMeal } from '../../../services/api/rollService';
 import { BodyGoal } from '../../../services/preferencesStore';
 import { MamaPose } from '../../../components/common/MamaCharacter';
-import { EatingMode } from '../../../services/livingMamaService';
+import {
+  EatingMode,
+  getDateKeyForOffset,
+  getSmartOrderGuide,
+  livingMamaService,
+} from '../../../services/livingMamaService';
 import { useModalBottomInset } from '../../../hooks/useBottomNavInset';
 
 interface RecipeHalfSheetProps {
@@ -32,7 +37,9 @@ interface RecipeHalfSheetProps {
   onAskMama: () => void;
   onAskSwap?: () => void;
   onHideDish?: () => void;
-  onMarkEaten: () => void;
+  onOpenScanner?: () => void;
+  onPlannedMeal?: (label: string) => void;
+  onMarkEaten: (modeOverride?: EatingMode) => void;
 }
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -68,6 +75,7 @@ function formatCountdown(totalSec: number): string {
 export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
   visible,
   meal,
+  bodyGoal,
   eatingMode,
   isSaved,
   onClose,
@@ -75,6 +83,8 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
   onAskMama,
   onAskSwap,
   onHideDish,
+  onOpenScanner,
+  onPlannedMeal,
   onMarkEaten,
 }) => {
   const bottomInset = useModalBottomInset(16);
@@ -87,6 +97,8 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
     portions: 1 | 2;
     checkedIngredients: string[];
     doneSteps: number[];
+    viewMode?: EatingMode;
+    plannedTomorrow?: boolean;
   }>({
     key: mealKey,
     portions: 1,
@@ -196,6 +208,14 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
         doneSteps: [],
       };
   const { portions, checkedIngredients, doneSteps } = activeState;
+  const viewMode: EatingMode = activeState.viewMode || eatingMode;
+  const smartOrder = getSmartOrderGuide(meal, bodyGoal);
+  const tomorrowKey = getDateKeyForOffset(1);
+  const isPlannedTomorrow =
+    Boolean(activeState.plannedTomorrow) ||
+    livingMamaService
+      .getPlannedMealsForDate(tomorrowKey)
+      .some((p) => p.title.toLowerCase() === meal.title.toLowerCase());
 
   const ingredients = Array.isArray(meal.ingredients) ? meal.ingredients : [];
   const steps = Array.isArray(meal.steps) ? meal.steps : [];
@@ -306,36 +326,102 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
                 {meal.title}
               </Text>
               <Text style={styles.subtitleMeta}>
-                {eatingMode === 'outside'
-                  ? 'Smart outside order'
+                {viewMode === 'outside'
+                  ? 'Smart order notes'
                   : `${meal.cookTimeMinutes} min · ${ingredients.length} ingredients`}
               </Text>
             </View>
           </View>
 
-          {/* Clean Action Utility Row (Portions · Ask Swap · Save · Share) */}
-          <View style={styles.utilityBar}>
+          {/* Subtle underline mode switch */}
+          <View style={styles.modeTabRow}>
             <TouchableOpacity
-              style={styles.utilityChip}
+              style={[styles.modeTabBtn, viewMode === 'home' && styles.modeTabBtnActive]}
               onPress={() => {
-                Haptics.selectionAsync().catch(() => { });
-                setSheetState((prev) => {
-                  const base =
-                    prev.key === mealKey
-                      ? prev
-                      : {
-                        key: mealKey,
-                        portions: 1 as const,
-                        checkedIngredients: [],
-                        doneSteps: [],
-                      };
-                  return { ...base, portions: base.portions === 1 ? 2 : 1 };
-                });
+                Haptics.selectionAsync().catch(() => {});
+                setSheetState((prev) => ({
+                  ...(prev.key === mealKey
+                    ? prev
+                    : { key: mealKey, portions: 1 as const, checkedIngredients: [], doneSteps: [] }),
+                  viewMode: 'home',
+                }));
               }}
             >
-              <Ionicons name="people-outline" size={14} color={colors.primary} />
+              <Text style={[styles.modeTabText, viewMode === 'home' && styles.modeTabTextActive]}>
+                Cook
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.modeTabBtn, viewMode === 'outside' && styles.modeTabBtnActive]}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setSheetState((prev) => ({
+                  ...(prev.key === mealKey
+                    ? prev
+                    : { key: mealKey, portions: 1 as const, checkedIngredients: [], doneSteps: [] }),
+                  viewMode: 'outside',
+                }));
+              }}
+            >
+              <Text style={[styles.modeTabText, viewMode === 'outside' && styles.modeTabTextActive]}>
+                Order out
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Clean Action Utility Row (Portions/Plan · Swap · Save · Share) */}
+          <View style={styles.utilityBar}>
+            {viewMode === 'home' ? (
+              <TouchableOpacity
+                style={styles.utilityChip}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => { });
+                  setSheetState((prev) => {
+                    const base =
+                      prev.key === mealKey
+                        ? prev
+                        : {
+                          key: mealKey,
+                          portions: 1 as const,
+                          checkedIngredients: [],
+                          doneSteps: [],
+                        };
+                    return { ...base, portions: base.portions === 1 ? 2 : 1 };
+                  });
+                }}
+              >
+                <Ionicons name="people-outline" size={14} color={colors.primary} />
+                <Text style={styles.utilityChipText}>
+                  {portions === 1 ? '1x' : '2x'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity
+              style={[
+                styles.utilityChip,
+                isPlannedTomorrow && { backgroundColor: 'rgba(88, 103, 58, 0.14)', borderColor: colors.primary },
+              ]}
+              onPress={() => {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                livingMamaService.planMealForDate(meal, tomorrowKey, viewMode);
+                setSheetState((prev) => ({
+                  ...(prev.key === mealKey
+                    ? prev
+                    : { key: mealKey, portions: 1 as const, checkedIngredients: [], doneSteps: [] }),
+                  plannedTomorrow: true,
+                }));
+                onPlannedMeal?.('Planned for Tomorrow · see Week');
+              }}
+            >
+              <Ionicons
+                name={isPlannedTomorrow ? 'checkmark-circle' : 'calendar-outline'}
+                size={14}
+                color={colors.primary}
+              />
               <Text style={styles.utilityChipText}>
-                {portions === 1 ? '1 Portion' : '2 Portions'}
+                {isPlannedTomorrow ? 'Tomorrow ✓' : '+ Tomorrow'}
               </Text>
             </TouchableOpacity>
 
@@ -348,7 +434,7 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
                 size={14}
                 color={colors.primary}
               />
-              <Text style={styles.utilityChipText}>Swap item</Text>
+              <Text style={styles.utilityChipText}>Swap</Text>
             </TouchableOpacity>
 
             <View style={{ flex: 1 }} />
@@ -395,13 +481,25 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Scrollable Ingredients & Steps */}
+          {/* Scrollable Ingredients & Steps OR Smart Order Guide */}
           <ScrollView
             style={styles.scrollBody}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {ingredients.length > 0 ? (
+            {viewMode === 'outside' ? (
+              <View style={styles.smartOrderWrap}>
+                <Text style={styles.smartOrderHead}>{smartOrder.headline}</Text>
+                <View style={styles.smartOrderRow}>
+                  <Text style={styles.smartOrderTipText}>{smartOrder.orderAsk}</Text>
+                </View>
+                <View style={styles.smartOrderRow}>
+                  <Text style={styles.smartOrderTipText}>{smartOrder.pairingTip}</Text>
+                </View>
+              </View>
+            ) : null}
+
+            {viewMode === 'home' && ingredients.length > 0 ? (
               <View style={styles.cardGroup}>
                 <Text style={styles.sectionTitle}>Ingredients</Text>
                 <View style={styles.ingredientsCard}>
@@ -455,11 +553,9 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
               </View>
             ) : null}
 
-            {steps.length > 0 ? (
+            {viewMode === 'home' && steps.length > 0 ? (
               <View style={styles.cardGroup}>
-                <Text style={styles.sectionTitle}>
-                  {eatingMode === 'outside' ? 'How to Order Smart' : 'How to Make It'}
-                </Text>
+                <Text style={styles.sectionTitle}>How to Make It</Text>
                 <View style={styles.stepsStack}>
                   {steps.map((stepText, idx) => {
                     const done = doneSteps.includes(idx);
@@ -586,29 +682,44 @@ export const RecipeHalfSheet: React.FC<RecipeHalfSheetProps> = ({
             </View>
           ) : null}
 
-          {/* Clean Bottom Bar: Talk to Mama about this meal + Log Plate */}
+          {/* Clean Bottom Bar: Talk to Mama / Snap Plate + Log Plate */}
           <View style={styles.footerRow}>
-            <TouchableOpacity
-              style={styles.ateSecondaryBtn}
-              onPress={() => animateClose(onAskMama)}
-              activeOpacity={0.85}
-            >
-              <Ionicons
-                name="chatbubble-ellipses-outline"
-                size={17}
-                color={colors.primary}
-              />
-              <Text style={styles.ateSecondaryText}>Ask Mama</Text>
-            </TouchableOpacity>
+            {viewMode === 'outside' && onOpenScanner ? (
+              <TouchableOpacity
+                style={styles.ateSecondaryBtn}
+                onPress={() => animateClose(onOpenScanner)}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="scan-outline"
+                  size={17}
+                  color={colors.primary}
+                />
+                <Text style={styles.ateSecondaryText}>Snap Plate</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.ateSecondaryBtn}
+                onPress={() => animateClose(onAskMama)}
+                activeOpacity={0.85}
+              >
+                <Ionicons
+                  name="chatbubble-ellipses-outline"
+                  size={17}
+                  color={colors.primary}
+                />
+                <Text style={styles.ateSecondaryText}>Ask Mama</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={styles.startCookPrimaryBtn}
-              onPress={onMarkEaten}
+              onPress={() => onMarkEaten(viewMode)}
               activeOpacity={0.88}
             >
               <Ionicons name="checkmark" size={18} color="#FFFFFF" />
               <Text style={styles.startCookPrimaryText}>
-                {eatingMode === 'outside' ? 'Log This Plate' : 'Ate This'}
+                {viewMode === 'outside' ? 'Log Smart Order' : 'Ate This'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -683,10 +794,54 @@ const styles = StyleSheet.create({
   utilityBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 12,
+    gap: 7,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(36, 40, 32, 0.07)',
+  },
+  modeTabRow: {
+    flexDirection: 'row',
+    gap: 20,
+    marginTop: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  modeTabBtn: {
+    paddingBottom: 9,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  modeTabBtnActive: {
+    borderBottomColor: colors.text.primary,
+  },
+  modeTabText: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: colors.text.secondary,
+  },
+  modeTabTextActive: {
+    fontWeight: '700',
+    color: colors.text.primary,
+  },
+  smartOrderWrap: {
+    gap: 0,
+  },
+  smartOrderHead: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text.primary,
+    lineHeight: 20,
+    marginBottom: 8,
+  },
+  smartOrderRow: {
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  smartOrderTipText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.text.muted,
   },
   utilityChip: {
     flexDirection: 'row',

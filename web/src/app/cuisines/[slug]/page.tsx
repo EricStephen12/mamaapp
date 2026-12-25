@@ -25,8 +25,8 @@ export async function generateMetadata({ params }: CountryPageProps): Promise<Me
   if (!hub) return { title: 'Country Meal Planner Not Found' };
 
   const c = hub.country;
-  const title = `${c.name} Budget Meal Planner & Quick Home Recipes (${c.currencySymbol} ${c.currencyCode})`;
-  const description = `Decide breakfast, lunch, and dinner in ${c.name} in 10 seconds. Cook 15-minute local & viral dishes for ~${hub.homeMealAvgCost}/plate instead of spending ${hub.typicalDeliveryCost} on ${hub.deliveryApp}.`;
+  const title = `${c.name} Meal Planner, 15-Minute Recipes & Smart Order Guide (${c.currencySymbol} ${c.currencyCode})`;
+  const description = `Decide breakfast, lunch, and dinner in ${c.name} in 10 seconds. Cook 15-minute local & viral dishes for ~${hub.homeMealAvgCost}/plate or use Mama Smart Order guides when ordering on ${hub.deliveryApp}.`;
 
   return {
     metadataBase: new URL(origin),
@@ -88,8 +88,8 @@ export default async function CountryCuisineDetailPage({ params }: CountryPagePr
         .join(', ')}) and prices every recipe in ${c.currencyCode} (${c.currencySymbol}).`,
     },
     {
-      q: `How much can I save cooking at home vs ${hub.deliveryApp} in ${c.name}?`,
-      a: `A typical single order on ${hub.deliveryApp} often runs around ${hub.typicalDeliveryCost} after fees, whereas 15-minute Mama Dish plates average ~${hub.homeMealAvgCost} — keeping your weekly food budget around ${weeklyFmt}.`,
+      q: `Can I use Mama Dish whether I cook at home or order on ${hub.deliveryApp} in ${c.name}?`,
+      a: `Yes! Cook 15-minute home plates averaging ~${hub.homeMealAvgCost}, or flip any dish to "Order / Eat Out" for Mama's Smart Order tweaks and 3-second Plate Snap when ordering on ${hub.deliveryApp} — keeping your ${c.name} goal and ${weeklyFmt} weekly budget on track.`,
     },
   ];
 
@@ -139,10 +139,10 @@ export default async function CountryCuisineDetailPage({ params }: CountryPagePr
             {c.name} &middot; Priced in {c.currencySymbol} {c.currencyCode} &middot; Weekly Target {weeklyFmt}
           </p>
           <h1 className="doc-h1">
-            Eat better in {c.name} for ~{hub.homeMealAvgCost} a plate.
+            Eat better in {c.name} — cook in 15 mins or order smart.
           </h1>
           <p className="doc-lead">
-            Skip {hub.typicalDeliveryCost} {hub.deliveryApp} bills. Swipe 15-minute cooking videos built around real {c.name} grocery staples, your body goal, and your {c.currencyCode} weekly budget.
+            Swipe 15-minute cooking videos (~{hub.homeMealAvgCost}/plate) built around real {c.name} grocery staples, or use Mama&apos;s Smart Order guide &amp; 3-second Plate Snap when ordering on {hub.deliveryApp}.
           </p>
           <div className="doc-actions">
             <Link

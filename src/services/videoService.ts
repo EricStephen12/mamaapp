@@ -24,12 +24,70 @@ interface CachedVideoEntry {
 
 const CLIENT_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (within TikTok signed URL TTL)
 const VIDEO_STORAGE_KEY = 'mama_video_cache_v2';
+const SEEN_VIDEOS_STORAGE_KEY = 'mama_seen_videos_v1';
 const MAX_PERSISTED_VIDEOS = 28;
+const MAX_SEEN_VIDEO_IDS = 80;
 
 const videoResolutionCache = new Map<string, CachedVideoEntry>();
 const negativeLookupCache = new Map<string, number>();
 const pendingFetches = new Map<string, Promise<MealVideoData | null>>();
+let seenVideoIds: string[] = [];
 let hydratedFromDisk = false;
+
+function flattenPool(data: MealVideoData): MealVideoData[] {
+  const rest = Array.isArray(data.alternates) ? data.alternates : [];
+  const base: MealVideoData = { ...data, alternates: undefined };
+  const map = new Map<string, MealVideoData>();
+  for (const item of [base, ...rest]) {
+    if (item?.videoUrl) {
+      const k = item.id || item.videoUrl;
+      if (!map.has(k)) map.set(k, { ...item, alternates: undefined });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function pickFromClientPool(
+  data: MealVideoData,
+  extraExcludeIds?: string[]
+): { picked: MealVideoData; hasUnseen: boolean } {
+  const pool = flattenPool(data);
+  const exclude = new Set([...seenVideoIds, ...(extraExcludeIds || [])]);
+  const unseen = pool.filter((v) => !exclude.has(v.id));
+  const seen = pool.filter((v) => exclude.has(v.id));
+
+  if (unseen.length > 0) {
+    const [lead, ...restUnseen] = unseen;
+    return {
+      picked: { ...lead, alternates: [...restUnseen, ...seen] },
+      hasUnseen: true,
+    };
+  }
+  const [lead, ...rest] = pool;
+  return {
+    picked: { ...lead, alternates: rest },
+    hasUnseen: false,
+  };
+}
+
+async function persistSeenVideosToDisk(): Promise<void> {
+  try {
+    const json = JSON.stringify(seenVideoIds.slice(-MAX_SEEN_VIDEO_IDS));
+    if (Platform.OS === 'web') {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SEEN_VIDEOS_STORAGE_KEY, json);
+      }
+      return;
+    }
+    const options =
+      Platform.OS === 'ios'
+        ? { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }
+        : undefined;
+    await SecureStore.setItemAsync(SEEN_VIDEOS_STORAGE_KEY, json, options);
+  } catch {
+    // Best-effort
+  }
+}
 
 function normalizeDishKey(dishTitle: string): string {
   return (
@@ -91,6 +149,26 @@ export const VideoService = {
     if (hydratedFromDisk) return;
     hydratedFromDisk = true;
     try {
+      const seenRaw =
+        Platform.OS === 'web'
+          ? typeof localStorage !== 'undefined'
+            ? localStorage.getItem(SEEN_VIDEOS_STORAGE_KEY)
+            : null
+          : await SecureStore.getItemAsync(SEEN_VIDEOS_STORAGE_KEY);
+      if (seenRaw) {
+        const parsedSeen = JSON.parse(seenRaw);
+        if (Array.isArray(parsedSeen)) {
+          seenVideoIds = parsedSeen
+            .map((x) => String(x || '').trim())
+            .filter(Boolean)
+            .slice(-MAX_SEEN_VIDEO_IDS);
+        }
+      }
+    } catch {
+      // Ignore corrupt seen list
+    }
+
+    try {
       const raw =
         Platform.OS === 'web'
           ? typeof localStorage !== 'undefined'
@@ -115,43 +193,62 @@ export const VideoService = {
     }
   },
 
+  markVideoSeen(videoId?: string | null): void {
+    const clean = (videoId || '').trim();
+    if (!clean) return;
+    if (seenVideoIds[seenVideoIds.length - 1] === clean) return;
+    seenVideoIds = [
+      ...seenVideoIds.filter((id) => id !== clean),
+      clean,
+    ].slice(-MAX_SEEN_VIDEO_IDS);
+    persistSeenVideosToDisk().catch(() => {});
+  },
+
+  getSeenVideoIds(): string[] {
+    return seenVideoIds.slice(-60);
+  },
+
   /**
    * Resolves a real cooking video with L1 memory + L2 persisted disk cache + single-flight dedupe.
+   * Always prefers unseen clips per user and passes `excludeIds` to rotate through the server's 10-clip pool.
    */
   async resolveCookingVideo(
     dishTitle: string,
     ingredients?: string[],
-    options?: { forceFresh?: boolean; goal?: string; mode?: string }
+    options?: { forceFresh?: boolean; goal?: string; mode?: string; excludeIds?: string[] }
   ): Promise<MealVideoData | null> {
     await this.hydrateCache();
     const key = makeClientCacheKey(dishTitle, options);
     if (!key) return null;
 
     const forceFresh = Boolean(options?.forceFresh);
+    const existingEntry = videoResolutionCache.get(key);
+    const isFreshCache =
+      Boolean(existingEntry) && Date.now() - (existingEntry?.fetchedAt || 0) < CLIENT_CACHE_TTL_MS;
 
-    // 1. Fresh positive hit (0ms)
-    if (!forceFresh) {
-      const cached = videoResolutionCache.get(key);
-      if (cached && Date.now() - cached.fetchedAt < CLIENT_CACHE_TTL_MS) {
-        return cached.data;
+    // 1. Check local multi-clip pool for an unseen video first (0ms, zero API cost)
+    if (existingEntry && isFreshCache) {
+      const { picked, hasUnseen } = pickFromClientPool(
+        existingEntry.data,
+        options?.excludeIds
+      );
+      if (!forceFresh && hasUnseen) {
+        return picked;
       }
-
+      if (forceFresh && hasUnseen && picked.id !== existingEntry.data.id) {
+        videoResolutionCache.set(key, { data: picked, fetchedAt: existingEntry.fetchedAt });
+        persistVideoCacheToDisk().catch(() => {});
+        return picked;
+      }
+    } else if (!forceFresh) {
       // Short 3-min negative cache so unmatched titles don't re-hammer RapidAPI
       const negAt = negativeLookupCache.get(key);
       if (negAt && Date.now() - negAt < 3 * 60 * 1000) {
         return null;
       }
-    } else {
-      // If we already cached alternate creators for this dish, promote the next one instantaneously!
-      const existing = videoResolutionCache.get(key)?.data;
-      if (existing?.alternates && existing.alternates.length > 0) {
-        const [nextAlt, ...remaining] = existing.alternates;
-        const promoted: MealVideoData = { ...nextAlt, alternates: remaining };
-        videoResolutionCache.set(key, { data: promoted, fetchedAt: Date.now() });
-        persistVideoCacheToDisk().catch(() => {});
-        return promoted;
-      }
-      videoResolutionCache.delete(key);
+    }
+
+    if (forceFresh) {
       negativeLookupCache.delete(key);
     }
 
@@ -159,6 +256,14 @@ export const VideoService = {
     if (!forceFresh && pendingFetches.has(key)) {
       return pendingFetches.get(key)!;
     }
+
+    const excludePayload = Array.from(
+      new Set([
+        ...this.getSeenVideoIds(),
+        ...(options?.excludeIds || []),
+        ...(forceFresh && existingEntry?.data?.id ? [existingEntry.data.id] : []),
+      ])
+    ).slice(-60);
 
     const fetchPromise = (async () => {
       try {
@@ -176,6 +281,7 @@ export const VideoService = {
             forceRefresh: forceFresh || undefined,
             goal: options?.goal,
             mode: options?.mode,
+            excludeIds: excludePayload.length > 0 ? excludePayload : undefined,
           }),
           timeoutMs: 20000,
         });
@@ -192,14 +298,16 @@ export const VideoService = {
             }
           : null;
         if (videoData) {
-          videoResolutionCache.set(key, { data: videoData, fetchedAt: Date.now() });
+          const { picked } = pickFromClientPool(videoData, options?.excludeIds);
+          videoResolutionCache.set(key, { data: picked, fetchedAt: Date.now() });
           persistVideoCacheToDisk().catch(() => {});
+          return picked;
         } else {
           negativeLookupCache.set(key, Date.now());
+          return existingEntry && isFreshCache ? existingEntry.data : null;
         }
-        return videoData;
       } catch {
-        return null;
+        return existingEntry && isFreshCache ? existingEntry.data : null;
       } finally {
         pendingFetches.delete(key);
       }
@@ -210,7 +318,7 @@ export const VideoService = {
   },
 
   /**
-   * Evicts a broken/timed-out video URL; if an alternate creator clip is cached, keeps it ready.
+   * Evicts a broken/timed-out video URL; if an alternate creator clip is cached, rotates to it.
    */
   invalidateCachedVideo(
     dishTitle: string,
@@ -219,8 +327,17 @@ export const VideoService = {
     const key = makeClientCacheKey(dishTitle, options);
     if (!key) return;
     const existing = videoResolutionCache.get(key)?.data;
+    if (existing?.id) {
+      this.markVideoSeen(existing.id);
+    }
     if (existing?.alternates && existing.alternates.length > 0) {
-      return; // resolveCookingVideo({ forceFresh: true }) will immediately promote the next clip
+      const [nextAlt, ...rest] = existing.alternates;
+      videoResolutionCache.set(key, {
+        data: { ...nextAlt, alternates: rest },
+        fetchedAt: Date.now(),
+      });
+      persistVideoCacheToDisk().catch(() => {});
+      return;
     }
     if (videoResolutionCache.delete(key)) {
       persistVideoCacheToDisk().catch(() => {});
@@ -230,6 +347,8 @@ export const VideoService = {
 
   /**
    * Synchronous cache check for instant 0ms rendering across screens.
+   * Returns `null` if every clip in the local entry has already been seen so the caller
+   * can ask the backend 10-clip pool for an unseen video!
    */
   getCachedVideo(
     dishTitle: string,
@@ -242,6 +361,7 @@ export const VideoService = {
       videoResolutionCache.delete(key);
       return null;
     }
-    return cached.data;
+    const { picked, hasUnseen } = pickFromClientPool(cached.data);
+    return hasUnseen ? picked : null;
   },
 };

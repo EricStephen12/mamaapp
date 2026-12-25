@@ -24,18 +24,22 @@ export interface VideoResult {
   alternates?: Omit<VideoResult, 'alternates'>[];
 }
 
-// L1 In-Memory Cache (0ms, per instance)
+export type VideoPoolItem = Omit<VideoResult, 'alternates'>;
+
+// L1 In-Memory Cache (0ms, per instance) — stores up to 16 ranked real clips per dish+goal
 interface CacheEntry {
-  data: VideoResult;
+  pool: VideoPoolItem[];
   timestamp: number;
+  nextCursor: number;
 }
 
 const videoCache = new Map<string, CacheEntry>();
-// Single-flight map: deduplicates concurrent requests for the same dish across all users
-const inFlightRequests = new Map<string, Promise<VideoResult | null>>();
+// Single-flight map: deduplicates concurrent requests for the same dish+cursor across all users
+const inFlightRequests = new Map<string, Promise<CacheEntry | null>>();
 
 // TikTok signed CDN links remain fresh for ~4-6h; 3.5h TTL prevents expired links while cutting API calls by 99%
 const CACHE_TTL_MS = 3.5 * 60 * 60 * 1000;
+const MAX_POOL_SIZE = 16;
 
 // Circuit breaker if RapidAPI returns 429 rate-limit / monthly quota exceeded
 let rateLimitedUntil = 0;
@@ -60,7 +64,45 @@ function scheduleRapidApiCall<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-// Lazy DB table bootstrap for L2 Shared Postgres Cache
+function selectUnseenFromPool(
+  pool: VideoPoolItem[],
+  excludeIds?: string[],
+  sourceOverride?: 'tiktok' | 'cache',
+): { result: VideoResult; allSeen: boolean } {
+  const excludeSet = new Set(
+    (excludeIds || []).map((id) => String(id || '').trim()).filter(Boolean),
+  );
+  const unseen = pool.filter((v) => !excludeSet.has(v.id));
+  const seen = pool.filter((v) => excludeSet.has(v.id));
+
+  if (unseen.length > 0) {
+    const [primary, ...restUnseen] = unseen;
+    const alternates = [...restUnseen, ...seen].slice(0, 9);
+    return {
+      allSeen: false,
+      result: {
+        ...primary,
+        ...(sourceOverride ? { source: sourceOverride, cached: sourceOverride === 'cache' } : {}),
+        alternates: alternates.length > 0 ? alternates : undefined,
+      },
+    };
+  }
+
+  // All clips in pool were seen: rotate offset so fallback never locks onto clip 0
+  const offset = pool.length > 1 ? Math.floor(Math.random() * pool.length) : 0;
+  const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
+  const [primary, ...rest] = rotated;
+  return {
+    allSeen: true,
+    result: {
+      ...primary,
+      ...(sourceOverride ? { source: sourceOverride, cached: sourceOverride === 'cache' } : {}),
+      alternates: rest.length > 0 ? rest.slice(0, 9) : undefined,
+    },
+  };
+}
+
+// Lazy DB table bootstrap for L2 Shared Postgres Multi-Clip Pool Cache
 let dbTableReady = false;
 async function ensureVideoCacheTable(): Promise<boolean> {
   if (dbTableReady) return true;
@@ -77,9 +119,17 @@ async function ensureVideoCacheTable(): Promise<boolean> {
         author_nickname TEXT NOT NULL,
         author_unique_id TEXT NOT NULL,
         author_avatar TEXT,
-        cached_at BIGINT NOT NULL
+        cached_at BIGINT NOT NULL,
+        pool_json TEXT,
+        next_cursor INTEGER NOT NULL DEFAULT 12
       );
     `);
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE video_cache ADD COLUMN IF NOT EXISTS pool_json TEXT;`,
+    );
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE video_cache ADD COLUMN IF NOT EXISTS next_cursor INTEGER NOT NULL DEFAULT 12;`,
+    );
     dbTableReady = true;
     return true;
   } catch (err) {
@@ -88,7 +138,7 @@ async function ensureVideoCacheTable(): Promise<boolean> {
   }
 }
 
-async function readFromDbCache(cacheKey: string): Promise<VideoResult | null> {
+async function readFromDbCache(cacheKey: string): Promise<CacheEntry | null> {
   if (!(await ensureVideoCacheTable())) return null;
   try {
     const rows = await prisma.$queryRawUnsafe<
@@ -102,43 +152,89 @@ async function readFromDbCache(cacheKey: string): Promise<VideoResult | null> {
         author_unique_id: string;
         author_avatar: string | null;
         cached_at: string | bigint | number;
+        pool_json: string | null;
+        next_cursor: number | null;
       }>
     >(
-      `SELECT video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at
+      `SELECT video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at, pool_json, next_cursor
        FROM video_cache WHERE cache_key = $1 LIMIT 1`,
       cacheKey,
     );
     const row = rows?.[0];
     if (!row) return null;
 
-    const ageMs = Date.now() - Number(row.cached_at);
+    const timestamp = Number(row.cached_at);
+    const ageMs = Date.now() - timestamp;
     if (ageMs >= CACHE_TTL_MS) return null;
 
+    let pool: VideoPoolItem[] = [];
+    if (row.pool_json) {
+      try {
+        const parsed = JSON.parse(row.pool_json);
+        if (Array.isArray(parsed)) {
+          pool = parsed
+            .filter((item) => item && typeof item.videoUrl === 'string' && item.videoUrl)
+            .map((item) => ({
+              id: String(item.id || row.video_id),
+              videoUrl: String(item.videoUrl),
+              coverUrl: String(item.coverUrl || ''),
+              title: String(item.title || row.title),
+              duration: Number(item.duration) || 0,
+              author: {
+                nickname: String(item.author?.nickname || 'Food Creator'),
+                unique_id: String(item.author?.unique_id || 'chef'),
+                avatar: item.author?.avatar || undefined,
+              },
+              source: 'cache' as const,
+              cached: true,
+            }));
+        }
+      } catch {
+        pool = [];
+      }
+    }
+
+    if (pool.length === 0) {
+      pool = [
+        {
+          id: row.video_id,
+          videoUrl: row.video_url,
+          coverUrl: row.cover_url,
+          title: row.title,
+          duration: Number(row.duration) || 0,
+          author: {
+            nickname: row.author_nickname,
+            unique_id: row.author_unique_id,
+            avatar: row.author_avatar || undefined,
+          },
+          source: 'cache',
+          cached: true,
+        },
+      ];
+    }
+
     return {
-      id: row.video_id,
-      videoUrl: row.video_url,
-      coverUrl: row.cover_url,
-      title: row.title,
-      duration: Number(row.duration) || 0,
-      author: {
-        nickname: row.author_nickname,
-        unique_id: row.author_unique_id,
-        avatar: row.author_avatar || undefined,
-      },
-      source: 'cache',
-      cached: true,
+      pool,
+      timestamp,
+      nextCursor: typeof row.next_cursor === 'number' ? row.next_cursor : 12,
     };
   } catch {
     return null;
   }
 }
 
-async function writeToDbCache(cacheKey: string, video: VideoResult): Promise<void> {
-  if (!(await ensureVideoCacheTable())) return;
+async function writeToDbCache(
+  cacheKey: string,
+  pool: VideoPoolItem[],
+  nextCursor: number,
+  timestamp: number,
+): Promise<void> {
+  if (!pool.length || !(await ensureVideoCacheTable())) return;
+  const lead = pool[0];
   try {
     await prisma.$executeRawUnsafe(
-      `INSERT INTO video_cache (cache_key, video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO video_cache (cache_key, video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at, pool_json, next_cursor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        ON CONFLICT (cache_key) DO UPDATE SET
          video_id = EXCLUDED.video_id,
          video_url = EXCLUDED.video_url,
@@ -148,17 +244,21 @@ async function writeToDbCache(cacheKey: string, video: VideoResult): Promise<voi
          author_nickname = EXCLUDED.author_nickname,
          author_unique_id = EXCLUDED.author_unique_id,
          author_avatar = EXCLUDED.author_avatar,
-         cached_at = EXCLUDED.cached_at`,
+         cached_at = EXCLUDED.cached_at,
+         pool_json = EXCLUDED.pool_json,
+         next_cursor = EXCLUDED.next_cursor`,
       cacheKey,
-      video.id,
-      video.videoUrl,
-      video.coverUrl,
-      video.title,
-      Math.round(video.duration || 0),
-      video.author.nickname,
-      video.author.unique_id,
-      video.author.avatar || null,
-      Date.now(),
+      lead.id,
+      lead.videoUrl,
+      lead.coverUrl,
+      lead.title,
+      Math.round(lead.duration || 0),
+      lead.author.nickname,
+      lead.author.unique_id,
+      lead.author.avatar || null,
+      timestamp,
+      JSON.stringify(pool),
+      nextCursor,
     );
   } catch {
     // Non-fatal: L1 memory cache still holds the entry
@@ -184,14 +284,15 @@ export class VideoService {
   }
 
   /**
-   * 3-Tier Big-Company Video Lookup:
-   * L1 Memory -> L2 Shared Postgres Cache -> Single-Flight RapidAPI Fetch
+   * 3-Tier Multi-Clip Pool Video Lookup:
+   * L1 Memory Pool -> L2 Shared Postgres Pool -> Single-Flight RapidAPI Fetch (with cursor rotation)
+   * Automatically serves unseen videos per user (`excludeIds`) and advances `cursor` when exhausted.
    */
   static async searchCookingVideo(
     dishName: string,
     ingredients?: string[],
     forceRefresh: boolean = false,
-    options?: { goal?: string; mode?: string },
+    options?: { goal?: string; mode?: string; excludeIds?: string[] },
   ): Promise<VideoResult | null> {
     const rapidApiKey = process.env.RAPIDAPI_KEY;
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
@@ -206,47 +307,57 @@ export class VideoService {
     const modeTag = options?.mode === 'outside' ? 'out' : 'home';
     const goalTag = options?.goal && options.goal !== 'balanced' ? options.goal : 'gen';
     const cacheKey = `${baseKey}__${modeTag}_${goalTag}`;
+    const excludeIds = options?.excludeIds;
 
-    // 1. L1 In-Memory Cache (instant 0ms)
-    if (!forceRefresh) {
-      const memEntry = videoCache.get(cacheKey);
-      if (memEntry && Date.now() - memEntry.timestamp < CACHE_TTL_MS) {
-        return { ...memEntry.data, source: 'cache', cached: true };
+    // 1. L1 In-Memory Pool Check (instant 0ms)
+    let existingEntry: CacheEntry | null = null;
+    const memEntry = videoCache.get(cacheKey);
+    if (memEntry && Date.now() - memEntry.timestamp < CACHE_TTL_MS && memEntry.pool.length > 0) {
+      existingEntry = memEntry;
+      const sel = selectUnseenFromPool(memEntry.pool, excludeIds, 'cache');
+      if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
+        return sel.result;
       }
-    } else {
-      videoCache.delete(cacheKey);
     }
 
-    // 2. Single-Flight Coalescing (if another user is already fetching this dish, wait for it)
-    const inFlight = !forceRefresh ? inFlightRequests.get(cacheKey) : undefined;
+    // 2. Single-Flight Coalescing (if another request is already fetching this dish pool, wait for it)
+    const inFlightKey = `${cacheKey}::${forceRefresh ? 'fresh' : 'std'}`;
+    const inFlight = inFlightRequests.get(inFlightKey);
     if (inFlight) {
-      return inFlight;
+      const entry = await inFlight;
+      if (!entry || entry.pool.length === 0) return null;
+      return selectUnseenFromPool(entry.pool, excludeIds, 'cache').result;
     }
 
-    const job = (async (): Promise<VideoResult | null> => {
-      // 3. L2 Shared Postgres Cache (survives Render sleep/restarts & shared across all users)
-      if (!forceRefresh) {
+    const job = (async (): Promise<CacheEntry | null> => {
+      // 3. L2 Shared Postgres Pool Check (survives Render restarts & preserves up to 16 clips per dish)
+      if (!existingEntry) {
         const dbHit = await readFromDbCache(cacheKey);
-        if (dbHit) {
-          videoCache.set(cacheKey, { data: dbHit, timestamp: Date.now() });
-          return dbHit;
+        if (dbHit && dbHit.pool.length > 0) {
+          existingEntry = dbHit;
+          videoCache.set(cacheKey, dbHit);
+          const sel = selectUnseenFromPool(dbHit.pool, excludeIds, 'cache');
+          if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
+            return dbHit;
+          }
         }
       }
 
       // 4. Circuit Breaker guard if RapidAPI recently returned 429
       if (Date.now() < rateLimitedUntil) {
         if (!lastFailureReason) lastFailureReason = 'rate_limited';
-        return null;
+        return existingEntry;
       }
 
-      // 5. Fresh RapidAPI Fetch through serialized queue (only runs ONCE per dish+goal every 3.5 hours globally!)
+      // 5. Fresh RapidAPI Fetch (uses nextCursor when rotating past an exhausted pool!)
       const query = this.buildSearchQuery(dishName, ingredients, options);
+      const cursor = existingEntry ? existingEntry.nextCursor : 0;
 
       try {
         const searchPath =
           process.env.RAPIDAPI_TIKTOK_SEARCH_PATH ||
           (rapidApiHost.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
-        const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=12&cursor=0`;
+        const url = `https://${rapidApiHost}${searchPath}?keywords=${encodeURIComponent(query)}&count=12&cursor=${cursor}`;
 
         const performFetch = async (): Promise<Response> => {
           const controller = new AbortController();
@@ -274,7 +385,7 @@ export class VideoService {
             lastFailureReason = 'quota_exceeded';
             console.warn('[VideoService] RapidAPI MONTHLY quota exceeded (429); cooling down 5m');
             rateLimitedUntil = Date.now() + 5 * 60_000;
-            return null;
+            return existingEntry;
           }
 
           // Transient per-second rate limit: wait briefly and retry ONCE through the queue
@@ -287,30 +398,30 @@ export class VideoService {
             const retryMonthly = /monthly\s+quota|exceeded.*quota/i.test(retryErr);
             lastFailureReason = retryMonthly ? 'quota_exceeded' : 'rate_limited';
             rateLimitedUntil = Date.now() + (retryMonthly ? 5 * 60_000 : 3500);
-            return null;
+            return existingEntry;
           }
         }
 
         if (!response.ok) {
           lastFailureReason = 'unavailable';
           console.error(`[VideoService] RapidAPI error: ${response.status} ${response.statusText}`);
-          return null;
+          return existingEntry;
         }
 
         const json = await response.json();
         if (!json || json.code !== 0 || !json.data || !Array.isArray(json.data.videos)) {
           lastFailureReason = 'unavailable';
-          return null;
+          return existingEntry;
         }
 
-        const ranked = this.rankTopCookingVideos(json.data.videos, 4);
+        const ranked = this.rankTopCookingVideos(json.data.videos, 10);
         if (ranked.length === 0) {
           lastFailureReason = 'unavailable';
-          return null;
+          return existingEntry;
         }
         lastFailureReason = null;
 
-        const mapItem = (v: any): Omit<VideoResult, 'alternates'> => ({
+        const mapItem = (v: any): VideoPoolItem => ({
           id: v.video_id || v.aweme_id || String(Date.now()),
           videoUrl: v.play || v.wmplay,
           coverUrl: v.cover || v.origin_cover || '',
@@ -324,26 +435,44 @@ export class VideoService {
           source: 'tiktok',
         });
 
-        const [primary, ...rest] = ranked.map(mapItem);
-        const result: VideoResult = {
-          ...primary,
-          alternates: rest.length > 0 ? rest : undefined,
+        const freshClips = ranked.map(mapItem);
+        const mergedMap = new Map<string, VideoPoolItem>();
+        for (const item of freshClips) {
+          if (item.videoUrl) mergedMap.set(item.id, item);
+        }
+        if (existingEntry) {
+          for (const prev of existingEntry.pool) {
+            if (prev.videoUrl && !mergedMap.has(prev.id) && mergedMap.size < MAX_POOL_SIZE) {
+              mergedMap.set(prev.id, prev);
+            }
+          }
+        }
+
+        const mergedPool = Array.from(mergedMap.values()).slice(0, MAX_POOL_SIZE);
+        const nextCursor = (cursor + 12) % 48;
+        const now = Date.now();
+        const nextEntry: CacheEntry = {
+          pool: mergedPool,
+          timestamp: now,
+          nextCursor,
         };
 
-        // Write to both L1 (Memory) and L2 (Shared Neon Postgres)
-        videoCache.set(cacheKey, { data: result, timestamp: Date.now() });
-        await writeToDbCache(cacheKey, result);
-        return result;
+        // Write full multi-clip pool to both L1 (Memory) and L2 (Shared Neon Postgres)
+        videoCache.set(cacheKey, nextEntry);
+        await writeToDbCache(cacheKey, mergedPool, nextCursor, now);
+        return nextEntry;
       } catch (error) {
         console.error('[VideoService] Failed to search cooking video:', error);
-        return null;
+        return existingEntry;
       }
     })().finally(() => {
-      inFlightRequests.delete(cacheKey);
+      inFlightRequests.delete(inFlightKey);
     });
 
-    inFlightRequests.set(cacheKey, job);
-    return job;
+    inFlightRequests.set(inFlightKey, job);
+    const resolvedEntry = await job;
+    if (!resolvedEntry || resolvedEntry.pool.length === 0) return null;
+    return selectUnseenFromPool(resolvedEntry.pool, excludeIds).result;
   }
 
   /**

@@ -37,70 +37,49 @@ export function buildMamaNudgePool(
   stapleItem = 'eggs'
 ): NudgeMessage[] {
   const country = getCountryById(countryId);
-  const delivery = getLocalDeliveryApp(country.id);
   const item1 = stapleItem.toLowerCase();
   const budgetLeft = formatCurrencyAmount(remainingBudget, country.id);
   const hasBudget = remainingBudget > 0;
 
-  const countryRoast: NudgeMessage =
+  const countryCoach: NudgeMessage =
     country.id === 'NG'
       ? {
           title: 'Mama',
           body: hasBudget
-            ? `You want to spend ₦12,000 on Chowdeck when ${item1} is at home? Close that app right now.`
-            : `Abeg come and see what I picked with your ${item1} before you waste money tonight.`,
-        }
-      : country.id === 'GB'
-      ? {
-          title: 'Mama',
-          body: `£22 on Deliveroo for cold chips? Your ${item1} is literally right there. Come look.`,
-        }
-      : country.id === 'US' || country.id === 'CA'
-      ? {
-          title: 'Mama',
-          body: `$34 on DoorDash after fees?? Your ${item1} is sitting right there looking at you.`,
+            ? `Cooking with your ${item1} in 12 mins or ordering out tonight? Tap in to keep your goal & ${budgetLeft} on track.`
+            : `Abeg come see the 12-minute plate I picked with your ${item1} — or snap whatever you order tonight.`,
         }
       : country.id === 'GH'
       ? {
           title: 'Mama',
-          body: `Chale, put Bolt Food down. Your ${item1} is waiting — come see what I picked.`,
-        }
-      : country.id === 'KE'
-      ? {
-          title: 'Mama',
-          body: `Glovo again?? Come see what I picked with your ${item1} before your wallet cries.`,
-        }
-      : country.id === 'ZA'
-      ? {
-          title: 'Mama',
-          body: `Mr D is robbing you in broad daylight. Your ${item1} is at home — come look.`,
+          body: `Chale, cooking with your ${item1} or grabbing food outside tonight? Come keep your streak moving.`,
         }
       : {
           title: 'Mama',
           body: hasBudget
-            ? `You told me we were keeping ${budgetLeft} safe this week. Don't open ${delivery} tonight.`
-            : `Don't pay delivery fees for lukewarm food when ${item1} is sitting right there.`,
+            ? `Cooking with your ${item1} in 14 mins or ordering out tonight? Both count — you've got ${budgetLeft} left this week.`
+            : `Cooking fast with your ${item1} or ordering delivery tonight? Snap your plate in 3 seconds to keep your streak.`,
         };
 
   return [
     {
       title: 'Mama',
-      body: "I already picked what you're eating tonight. Just come look.",
+      body: "I already picked what you're eating tonight — cook fast or order smart. Come look.",
     },
-    countryRoast,
+    countryCoach,
     {
       title: 'Mama',
-      body: "It's lunch time. Coffee is not lunch — come grab a 12-minute plate.",
+      body: "It's lunch time. Coffee is not lunch — grab a 12-minute plate or snap what you bought.",
     },
     {
       title: 'Mama',
       body: "Closing the fridge and reopening it won't spawn new food. Tap here.",
     },
     {
-      title: 'Your bank account',
+      title: 'Mama',
       body: hasBudget
-        ? `We still have ${budgetLeft} left this week. Let Mama pick dinner tonight.`
-        : 'Please. Let Mama pick dinner tonight. I am tired.',
+        ? `You still have ${budgetLeft} left in your week — let Mama pick tonight's dinner in 5 seconds.`
+        : 'Busy evening? Open Mama Dish for a 1-tap Smart Order guide or a 12-minute skillet meal.',
     },
   ];
 }

@@ -30,6 +30,34 @@ export interface LoggedPlateItem {
   dateKey: string;
 }
 
+export interface PlannedMealItem {
+  id: string;
+  dateKey: string;
+  mealId: string;
+  title: string;
+  mode: EatingMode;
+  cookTimeMinutes: number;
+  ingredients: { name: string; amount: string }[];
+  addedAt: number;
+}
+
+export interface WeeklyScorecardSummary {
+  score: number;
+  activeDays: number;
+  homeCount: number;
+  outsideCount: number;
+  topDish: string | null;
+  shieldAvailable: boolean;
+  shieldUsedDate: string | null;
+}
+
+export interface SmartOrderGuide {
+  headline: string;
+  orderAsk: string;
+  pairingTip: string;
+  goalBoost: string;
+}
+
 export interface MamaChatTurn {
   role: 'user' | 'mama';
   text: string;
@@ -126,6 +154,7 @@ interface PersistedMamaBrain {
   memories: MamaMemoryItem[];
   todayPlates: LoggedPlateItem[];
   plateHistory: LoggedPlateItem[];
+  plannedMeals: PlannedMealItem[];
   recentTurns: MamaChatTurn[];
   lingeredDishes: string[];
   fastSkippedDishes: string[];
@@ -141,6 +170,7 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   memories: [],
   todayPlates: [],
   plateHistory: [],
+  plannedMeals: [],
   recentTurns: [],
   lingeredDishes: [],
   fastSkippedDishes: [],
@@ -150,6 +180,12 @@ const DEFAULT_BRAIN: PersistedMamaBrain = {
   hasCompletedFeedTour: false,
   dailyUsage: { dateKey: '', scansUsed: 0, chatsUsed: 0 },
 };
+
+export function getDateKeyForOffset(daysOffset: number = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  return formatDateKey(d);
+}
 
 function formatDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
@@ -514,6 +550,66 @@ export function getDishSpecificSignal(
   }
 }
 
+export function getSmartOrderGuide(
+  meal: Pick<RolledMeal, 'title' | 'ingredients' | 'cookTimeMinutes'>,
+  goal: BodyGoal
+): SmartOrderGuide {
+  const text = `${meal.title} ${(meal.ingredients || []).map((i) => i.name).join(' ')}`.toLowerCase();
+  const hasChickenOrMeat = /chicken|turkey|beef|steak|suya|meat/.test(text);
+  const hasFish = /fish|salmon|croaker|catfish|tuna|shrimp|prawns/.test(text);
+  const proteinWord = hasFish
+    ? 'grilled or peppered fish'
+    : hasChickenOrMeat
+    ? 'grilled or roasted protein'
+    : 'an extra egg or grilled protein side';
+
+  switch (goal) {
+    case 'muscle_gym':
+      return {
+        headline: 'Ordering delivery or eating out? Lock in maximum muscle recovery:',
+        orderAsk: `Ask for double ${proteinWord} and sauces lightly dressed so protein stays high.`,
+        pairingTip: 'Pair with rice, yam, or plantain + water for clean post-workout glycogen.',
+        goalBoost: '+34% toward Gym Muscle · zero kitchen cleanup',
+      };
+    case 'curves_glutes':
+      return {
+        headline: 'Ordering out tonight? Keep your curves & glute fuel clean:',
+        orderAsk: `Order ${proteinWord} with a full slow-carb side (rice, plantain, sweet potato, or beans).`,
+        pairingTip: 'Skip empty sugary drinks so every calorie goes toward real shape and recovery.',
+        goalBoost: '+34% toward Curves & Hips · delivery friendly',
+      };
+    case 'reduce_weight':
+      return {
+        headline: 'Ordering this out? Easy tweaks to stay lean & debloated:',
+        orderAsk: `Ask for ${proteinWord} with sauce or heavy oil on the side, plus extra greens or slaw.`,
+        pairingTip: 'Drink cold water first and save half the heavy starch if the portion is huge.',
+        goalBoost: '+34% toward Slim & Debloat · zero guilt',
+      };
+    case 'clear_skin':
+      return {
+        headline: 'Ordering delivery? Keep it glow-friendly and low-grease:',
+        orderAsk: `Choose ${proteinWord} (not deep-fried) and ask for light oil + fresh veggies or avocado.`,
+        pairingTip: 'Swap sugary soda for water or unsweetened tea to avoid sugar breakout spikes.',
+        goalBoost: '+34% toward Clear Skin · skin-calm order',
+      };
+    case 'add_weight':
+      return {
+        headline: 'Ordering out? Easy way to stack clean, dense calories:',
+        orderAsk: `Add ${proteinWord} plus an extra carb or avocado side to push calories cleanly.`,
+        pairingTip: 'Eat the protein and carbs steadily without filling up on fizzy drinks first.',
+        goalBoost: '+34% toward Clean Bulk · hearty full portion',
+      };
+    case 'balanced':
+    default:
+      return {
+        headline: 'Ordering delivery or grabbing this outside? Order smart in 5 seconds:',
+        orderAsk: `Go for ${proteinWord} with balanced greens and carbs so you don't crash later.`,
+        pairingTip: 'Add water on the side and snap your plate when it arrives to log your streak.',
+        goalBoost: '+34% toward Clean Energy · cook or order, both count',
+      };
+  }
+}
+
 export const livingMamaService = {
   async init(): Promise<void> {
     const scope = tokenStore.getActiveScope();
@@ -527,12 +623,19 @@ export const livingMamaService = {
         const legacyToday = Array.isArray(parsed.todayPlates) ? parsed.todayPlates : [];
         const savedHistory = Array.isArray(parsed.plateHistory) ? parsed.plateHistory : [];
         const mergedHistory = mergePlatesById(savedHistory, legacyToday);
+        const cutoffDate = getDateKeyForOffset(-14);
+        const loadedPlans = Array.isArray(parsed.plannedMeals)
+          ? parsed.plannedMeals
+              .filter((pm) => pm && pm.title && pm.dateKey && pm.dateKey >= cutoffDate)
+              .slice(-40)
+          : [];
         brainState = {
           ...DEFAULT_BRAIN,
           ...parsed,
           memories: Array.isArray(parsed.memories) ? parsed.memories.slice(-40) : [],
           plateHistory: mergedHistory,
           todayPlates: mergedHistory.filter((p) => p.dateKey === today),
+          plannedMeals: loadedPlans,
           recentTurns: Array.isArray(parsed.recentTurns) ? parsed.recentTurns.slice(-12) : [],
           seenDishes: Array.isArray(parsed.seenDishes) ? parsed.seenDishes.slice(-36) : [],
           preferredMuted: typeof parsed.preferredMuted === 'boolean' ? parsed.preferredMuted : true,
@@ -649,21 +752,213 @@ export const livingMamaService = {
     return out;
   },
 
-  getPlanStreak(): number {
+  /**
+   * Streak calculation with Duolingo-style Weekly Streak Shield (1 automatic grace day every 7 days)
+   * so missing a single hectic day never resets a loyal user's progress to 0.
+   */
+  getStreakStatus(): {
+    streak: number;
+    shieldAvailable: boolean;
+    shieldUsedDate: string | null;
+  } {
     const loggedDates = new Set(brainState.plateHistory.map((p) => p.dateKey));
-    if (loggedDates.size === 0) return 0;
+    if (loggedDates.size === 0) {
+      return { streak: 0, shieldAvailable: true, shieldUsedDate: null };
+    }
     const cursor = new Date();
-    const todayKey = formatDateKey(cursor);
-    if (!loggedDates.has(todayKey)) {
+    const today = formatDateKey(cursor);
+    const sevenDaysAgo = getDateKeyForOffset(-7);
+    let shieldUsedDate: string | null = null;
+
+    if (!loggedDates.has(today)) {
       cursor.setDate(cursor.getDate() - 1);
-      if (!loggedDates.has(formatDateKey(cursor))) return 0;
+      const yKey = formatDateKey(cursor);
+      if (!loggedDates.has(yKey)) {
+        // Check if day-before-yesterday was logged -> Weekly Streak Shield bridges yesterday!
+        const twoAgo = new Date(cursor);
+        twoAgo.setDate(twoAgo.getDate() - 1);
+        const twoAgoKey = formatDateKey(twoAgo);
+        if (loggedDates.has(twoAgoKey) && yKey >= sevenDaysAgo) {
+          shieldUsedDate = yKey;
+          cursor.setDate(cursor.getDate() - 1);
+        } else {
+          return { streak: 0, shieldAvailable: true, shieldUsedDate: null };
+        }
+      }
     }
+
     let streak = 0;
-    while (loggedDates.has(formatDateKey(cursor))) {
-      streak += 1;
-      cursor.setDate(cursor.getDate() - 1);
+    while (true) {
+      const k = formatDateKey(cursor);
+      if (loggedDates.has(k)) {
+        streak += 1;
+        cursor.setDate(cursor.getDate() - 1);
+        continue;
+      }
+      // Allow 1 weekly Streak Shield bridge across a single missed day in the past 7 days
+      if (!shieldUsedDate && k >= sevenDaysAgo) {
+        const prevDay = new Date(cursor);
+        prevDay.setDate(prevDay.getDate() - 1);
+        if (loggedDates.has(formatDateKey(prevDay))) {
+          shieldUsedDate = k;
+          cursor.setDate(cursor.getDate() - 1);
+          continue;
+        }
+      }
+      break;
     }
-    return streak;
+
+    return {
+      streak,
+      shieldAvailable: shieldUsedDate === null,
+      shieldUsedDate,
+    };
+  },
+
+  getPlanStreak(): number {
+    return this.getStreakStatus().streak;
+  },
+
+  getWeeklyScorecard(): WeeklyScorecardSummary {
+    const status = this.getStreakStatus();
+    const startKey = getDateKeyForOffset(-6);
+    const weekPlates = brainState.plateHistory.filter((p) => p.dateKey >= startKey);
+    const activeDaySet = new Set(weekPlates.map((p) => p.dateKey));
+    let homeCount = 0;
+    let outsideCount = 0;
+    const dishCounts = new Map<string, number>();
+
+    for (const p of weekPlates) {
+      if (p.source === 'outside') outsideCount += 1;
+      else homeCount += 1;
+      dishCounts.set(p.dishName, (dishCounts.get(p.dishName) || 0) + 1);
+    }
+
+    let topDish: string | null = null;
+    let topCount = 0;
+    dishCounts.forEach((cnt, name) => {
+      if (cnt > topCount) {
+        topCount = cnt;
+        topDish = name;
+      }
+    });
+
+    let sumDailyPct = 0;
+    activeDaySet.forEach((dk) => {
+      sumDailyPct += getDateKeyPercent(dk);
+    });
+    const avgActivePct = activeDaySet.size > 0 ? sumDailyPct / activeDaySet.size : 0;
+    const consistencyPts = Math.min(55, activeDaySet.size * 10);
+    const qualityPts = Math.round((avgActivePct / 100) * 45);
+    const score =
+      weekPlates.length === 0 ? 0 : Math.min(100, Math.max(24, consistencyPts + qualityPts));
+
+    return {
+      score,
+      activeDays: activeDaySet.size,
+      homeCount,
+      outsideCount,
+      topDish,
+      shieldAvailable: status.shieldAvailable,
+      shieldUsedDate: status.shieldUsedDate,
+    };
+  },
+
+  getPlannedMealsForDate(dateKey: string): PlannedMealItem[] {
+    return (brainState.plannedMeals || []).filter((m) => m.dateKey === dateKey);
+  },
+
+  getUpcomingPlannedMeals(): PlannedMealItem[] {
+    const today = getTodayKey();
+    return (brainState.plannedMeals || [])
+      .filter((m) => m.dateKey >= today)
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.addedAt - b.addedAt);
+  },
+
+  planMealForDate(
+    meal: {
+      id?: string;
+      title: string;
+      cookTimeMinutes?: number;
+      ingredients?: { name: string; amount: string }[];
+    },
+    dateKey: string,
+    mode: EatingMode = 'home'
+  ): PlannedMealItem {
+    const existingList = brainState.plannedMeals || [];
+    const dup = existingList.find(
+      (p) => p.dateKey === dateKey && p.title.toLowerCase() === meal.title.toLowerCase()
+    );
+    if (dup) {
+      const updated: PlannedMealItem = { ...dup, mode };
+      brainState = {
+        ...brainState,
+        plannedMeals: existingList.map((p) => (p.id === dup.id ? updated : p)),
+      };
+      notifyBrainListeners();
+      return updated;
+    }
+
+    const entry: PlannedMealItem = {
+      id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dateKey,
+      mealId: meal.id || `meal-${Date.now()}`,
+      title: meal.title,
+      mode,
+      cookTimeMinutes: meal.cookTimeMinutes || 15,
+      ingredients: Array.isArray(meal.ingredients) ? meal.ingredients : [],
+      addedAt: Date.now(),
+    };
+
+    brainState = {
+      ...brainState,
+      plannedMeals: [...existingList, entry].slice(-40),
+    };
+    notifyBrainListeners();
+    return entry;
+  },
+
+  togglePlannedMealMode(planId: string): PlannedMealItem | null {
+    const list = brainState.plannedMeals || [];
+    const target = list.find((p) => p.id === planId);
+    if (!target) return null;
+    const updated: PlannedMealItem = {
+      ...target,
+      mode: target.mode === 'outside' ? 'home' : 'outside',
+    };
+    brainState = {
+      ...brainState,
+      plannedMeals: list.map((p) => (p.id === planId ? updated : p)),
+    };
+    notifyBrainListeners();
+    return updated;
+  },
+
+  removePlannedMeal(planId: string): void {
+    const list = brainState.plannedMeals || [];
+    const next = list.filter((p) => p.id !== planId);
+    if (next.length === list.length) return;
+    brainState = {
+      ...brainState,
+      plannedMeals: next,
+    };
+    notifyBrainListeners();
+  },
+
+  completePlannedMeal(planId: string, verdictTag: string): LoggedPlateItem | null {
+    const list = brainState.plannedMeals || [];
+    const target = list.find((p) => p.id === planId);
+    if (!target) return null;
+    brainState = {
+      ...brainState,
+      plannedMeals: list.filter((p) => p.id !== planId),
+    };
+    return this.logPlateCheck({
+      dishName: target.title,
+      verdictTag: target.mode === 'outside' ? `Smart Order · ${verdictTag}` : verdictTag,
+      goalDelta: 34,
+      source: target.mode,
+    });
   },
 
   getCalendarMonthSummary(year: number, monthIndex: number): Record<string, { percent: number; count: number }> {

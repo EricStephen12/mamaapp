@@ -76,6 +76,7 @@ import { MamaTalkSheetModal } from './components/MamaTalkSheetModal';
 import { RollRevealModal } from './components/RollRevealModal';
 import { FoodCalendarModal } from './components/FoodCalendarModal';
 import { FeedTourOverlay, FeedTourStepId } from './components/FeedTourOverlay';
+import { SmartMarketListModal } from '../../components/common/SmartMarketListModal';
 
 const TOUR_STEPS: FeedTourStepId[] = ['swipe', 'goal', 'scan', 'pick', 'recipe'];
 
@@ -274,6 +275,7 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
   const [periodMenuOpen, setPeriodMenuOpen] = useState<boolean>(false);
   const [goalPickerOpen, setGoalPickerOpen] = useState<boolean>(false);
   const [calendarVisible, setCalendarVisible] = useState<boolean>(false);
+  const [marketListVisible, setMarketListVisible] = useState<boolean>(false);
   const [scannerVisible, setScannerVisible] = useState<boolean>(false);
   const [talkSheetVisible, setTalkSheetVisible] = useState<boolean>(false);
   const [talkInitialPrompt, setTalkInitialPrompt] = useState<string | null>(null);
@@ -520,12 +522,16 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     }).start();
   }, [safeIndex, cardSettleAnim]);
 
-  // Record every meal the user actually settles on so future launches open fresh
+  // Record every meal & real video ID the user actually settles on so future launches & refreshes never repeat clips
+  const activeVideoId = activeMeal?.title ? deckVideos[activeMeal.title]?.id : undefined;
   useEffect(() => {
     if (activeMeal?.title) {
       livingMamaService.recordSeenDish(activeMeal.title);
     }
-  }, [activeMeal?.title]);
+    if (activeVideoId) {
+      VideoService.markVideoSeen(activeVideoId);
+    }
+  }, [activeMeal?.title, activeVideoId]);
   useEffect(() => {
     slideDwellStartRef.current = Date.now();
     const reqId = ++switchReqIdRef.current;
@@ -1159,16 +1165,17 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     [steerStreamByFocus]
   );
 
-  const handleMarkActiveMealEaten = () => {
+  const handleMarkActiveMealEaten = (modeOverride?: EatingMode) => {
     if (!activeMeal) return;
+    const effectiveMode = modeOverride || eatingMode;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
-    const benefit = getDishGoalBenefit(activeMeal, kitchenPass.bodyGoal, eatingMode);
+    const benefit = getDishGoalBenefit(activeMeal, kitchenPass.bodyGoal, effectiveMode);
     const delta = 34;
     livingMamaService.logPlateCheck({
       dishName: activeMeal.title,
       verdictTag: benefit.badge,
       goalDelta: delta,
-      source: eatingMode,
+      source: effectiveMode,
     });
     const updatedProgress = livingMamaService.getTodayGoalProgress();
     preferencesStore.recordMealDecision(activeMeal.title, 'cooked', activeMeal.estCost);
@@ -1186,7 +1193,14 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     if (isRefreshingFeed) return;
     setIsRefreshingFeed(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const currentTitles = streamMeals.slice(0, 3).map((m) => m.title);
+    if (activeVideoId) {
+      VideoService.markVideoSeen(activeVideoId);
+    }
+    // Clear active deck video bindings so getCachedVideo/resolveCookingVideo rotates to the next unseen clip!
+    setDeckVideos({});
+    setNoVideoTitles({});
+    inFlightVideosRef.current.clear();
+    const currentTitles = streamMeals.slice(0, 4).map((m) => m.title);
     const freshSeed =
       eatingMode === 'outside'
         ? livingMamaService.rotateMealsForFreshLaunch(
@@ -1207,7 +1221,16 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     } finally {
       setIsRefreshingFeed(false);
     }
-  }, [isRefreshingFeed, streamMeals, eatingMode, mealPeriod, kitchenPass, pantryItems, runHumanCategorySwitch]);
+  }, [
+    isRefreshingFeed,
+    activeVideoId,
+    streamMeals,
+    eatingMode,
+    mealPeriod,
+    kitchenPass,
+    pantryItems,
+    runHumanCategorySwitch,
+  ]);
 
   const toggleStreamAudio = () => {
     Haptics.selectionAsync().catch(() => { });
@@ -1376,12 +1399,6 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     const validCoverUrl = MealImageService.isValidImageUrl(rawCover)
       ? rawCover.trim()
       : undefined;
-
-    const cleanIngredientSummary = (item.ingredients || [])
-      .map((i) => i.name)
-      .filter(Boolean)
-      .slice(0, 3)
-      .join(', ');
 
     const slideTransform = isCurrent
       ? {
@@ -1588,9 +1605,8 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                 {dishSignal.metricPill}
                 {'  ·  '}
                 {eatingMode === 'outside'
-                  ? 'Outside pick'
+                  ? 'Order out'
                   : `${item.cookTimeMinutes} min`}
-                {cleanIngredientSummary ? `  ·  ${cleanIngredientSummary}` : ''}
               </Text>
             </View>
 
@@ -1694,17 +1710,6 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           />
           <Text style={styles.centerSoundText}>
             {isStreamMuted ? 'Muted' : 'Sound on'}
-          </Text>
-        </View>
-      ) : null}
-
-      {!isTourActive && !hasSwipedOnce && !switchingLabel && !goalPickerOpen && !periodMenuOpen ? (
-        <View
-          style={[styles.topGestureHintPill, { top: Math.max(insets.top + 56, 64) }]}
-          pointerEvents="none"
-        >
-          <Text style={styles.topGestureHintText}>
-            Swipe up · Hold for 2x{isStreamMuted && !hasUnmutedOnce ? ' · Tap sound' : ''}
           </Text>
         </View>
       ) : null}
@@ -2060,22 +2065,6 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           <Text style={styles.railLabel}>{isActiveSaved ? 'Saved' : 'Save'}</Text>
         </TouchableOpacity>
 
-        {/* Recipe Sheet */}
-        <TouchableOpacity
-          style={styles.railActionBtn}
-          activeOpacity={0.84}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
-            advanceTourIfStep('recipe');
-            setRecipeSheetOpen(true);
-          }}
-        >
-          <View style={styles.railGlassCircle}>
-            <Ionicons name="book-outline" size={20} color="#FFFFFF" />
-          </View>
-          <Text style={styles.railLabel}>Recipe</Text>
-        </TouchableOpacity>
-
         {/* Sound Mute / Unmute */}
         <TouchableOpacity
           style={styles.railActionBtn}
@@ -2151,6 +2140,16 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           setTalkSheetVisible(true);
         }}
         onHideDish={executeDropActiveDish}
+        onOpenScanner={() => {
+          if (!livingMamaService.canUseScan()) {
+            openPaywall(
+              "You've used today's 2 free scans. Go Pro for unlimited plate & fridge scans."
+            );
+            return;
+          }
+          setScannerVisible(true);
+        }}
+        onPlannedMeal={(msg) => flashActionEcho(msg)}
         onMarkEaten={handleMarkActiveMealEaten}
       />
 
@@ -2182,8 +2181,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         goalLabel={activeGoalCfg.shortLabel}
         streakCount={planStreak}
         isPro={preferencesStore.isMamaPlus()}
+        activeMeal={activeMeal}
         onClose={() => setCalendarVisible(false)}
         onRequirePro={openPaywall}
+        onOpenMarketList={() => setMarketListVisible(true)}
+        onCompletedPlan={(plate) => {
+          flashActionEcho(`+${plate.goalDelta}% · ${plate.dishName}`);
+        }}
         onRelogPlate={(plate: LoggedPlateItem) => {
           livingMamaService.logPlateCheck({
             dishName: plate.dishName,
@@ -2196,6 +2200,26 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
         onRemovePlate={(plateId: string) => {
           livingMamaService.removeLoggedPlate(plateId);
         }}
+      />
+
+      <SmartMarketListModal
+        visible={marketListVisible}
+        meals={[
+          ...savedMealsService
+            .getCachedMeals()
+            .filter((m) => Array.isArray(m.ingredients) && m.ingredients.length > 0)
+            .map((m) => ({
+              title: m.title,
+              ingredients: m.ingredients as { name: string; amount: string }[],
+            })),
+          ...livingMamaService
+            .getUpcomingPlannedMeals()
+            .filter((p) => p.mode === 'home' && p.ingredients.length > 0)
+            .map((p) => ({ title: p.title, ingredients: p.ingredients })),
+        ]}
+        homeStaples={pantryItems}
+        sourceLabel="Saved & Planned Meals"
+        onClose={() => setMarketListVisible(false)}
       />
 
       <KitchenPassModal

@@ -8,7 +8,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  BookOpen,
   Calendar,
   Check,
   ChevronDown,
@@ -55,6 +54,10 @@ import {
   pickOneRandomPlaceholder,
   VERIFIED_FOOD_PLACEHOLDERS,
 } from '@/lib/placeholders';
+import {
+  buildWebSmartMarketList,
+  formatWebMarketListShareText,
+} from '@/lib/smartMarketList';
 import { checkAndFireScheduledWebNudge } from '@/lib/webNotifications';
 import type {
   GoalId,
@@ -63,6 +66,7 @@ import type {
   MamaClientAction,
   MealItem,
   MealPeriod,
+  PlannedMeal,
   PlateLog,
   SessionUser,
   VisionScanResult,
@@ -97,8 +101,11 @@ interface StoredState {
   prefs: KitchenPassPrefs;
   countryCustomized?: boolean;
   seenTitles: string[];
+  seenVideoIds?: string[];
   hasCompletedTour: boolean;
   savedMeals: { key: string; meal: MealItem; goalLabel: string }[];
+  plannedMeals?: PlannedMeal[];
+  checkedMarketKeys?: string[];
   plateHistory: PlateLog[];
   dailyUsage: { dateKey: string; chats: number; scans: number };
 }
@@ -164,6 +171,76 @@ function todayKey() {
   ).padStart(2, '0')}`;
 }
 
+function dateKeyForOffset(offsetDays: number) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function readableWebDate(dk: string) {
+  if (dk === todayKey()) return 'Tonight';
+  if (dk === dateKeyForOffset(1)) return 'Tomorrow';
+  const [y, m, d] = dk.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d) return dk;
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function getWebSmartOrderGuide(meal: MealItem, goal: GoalId, goalLabel: string) {
+  const text = `${meal.title} ${meal.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase();
+  const hasFish = /fish|salmon|croaker|catfish|tuna|shrimp|prawn/.test(text);
+  const hasMeat = /chicken|turkey|beef|steak|suya|meat/.test(text);
+  const proteinAsk = hasFish
+    ? 'grilled or peppered fish'
+    : hasMeat
+    ? 'grilled or roasted protein'
+    : 'an extra egg or grilled protein side';
+
+  if (goal === 'muscle_gym') {
+    return {
+      boost: `+34% toward ${goalLabel} · zero kitchen cleanup`,
+      headline: 'Ordering delivery or eating out? Lock in clean muscle recovery:',
+      ask: `Ask for double ${proteinAsk} and keep heavy sauces lightly dressed on the side.`,
+      pair: 'Pair with rice, yam, or plantain + water for clean post-workout energy.',
+    };
+  }
+  if (goal === 'clear_skin') {
+    return {
+      boost: `+34% toward ${goalLabel} · skin-calm order`,
+      headline: 'Ordering delivery tonight? Keep it glow-friendly and low-grease:',
+      ask: `Choose ${proteinAsk} (not deep-fried) with light oil and extra greens or avocado.`,
+      pair: 'Swap sugary soda for water or unsweetened tea to avoid sugar breakout spikes.',
+    };
+  }
+  if (goal === 'reduce_weight') {
+    return {
+      boost: `+34% toward ${goalLabel} · zero guilt`,
+      headline: 'Ordering out? Simple tweaks to stay lean & debloated:',
+      ask: `Ask for ${proteinAsk} with sauce/oil on the side and extra veggies or slaw.`,
+      pair: 'Drink water first and save half the heavy starch if the portion is oversized.',
+    };
+  }
+  if (goal === 'curves_glutes') {
+    return {
+      boost: `+34% toward ${goalLabel} · delivery friendly`,
+      headline: 'Ordering out tonight? Keep your curves & glute fuel clean:',
+      ask: `Order ${proteinAsk} with a full slow-carb side (rice, plantain, sweet potato, or beans).`,
+      pair: 'Skip empty sugary drinks so every calorie feeds real shape and recovery.',
+    };
+  }
+  return {
+    boost: `+34% toward ${goalLabel} · cook or order, both count`,
+    headline: 'Ordering delivery or grabbing this outside? Order smart in 5 seconds:',
+    ask: `Go for ${proteinAsk} with balanced greens and carbs so your energy stays steady.`,
+    pair: 'Pair with water and snap your plate when it arrives to log your streak.',
+  };
+}
+
 function scaleAmount(amount: string, portions: 1 | 2): string {
   if (portions === 1 || !amount) return amount;
   if (/^1\/2\b/.test(amount.trim())) return amount.replace(/^1\/2/, '1');
@@ -216,6 +293,8 @@ export function FeedApp({
   );
   const [countryCustomized, setCountryCustomized] = useState(false);
   const [seenTitles, setSeenTitles] = useState<string[]>([]);
+  const [seenVideoIds, setSeenVideoIds] = useState<string[]>([]);
+  const seenVideoIdsRef = useRef<string[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [rawMeals, setRawMeals] = useState<MealItem[]>(initialMeals);
@@ -262,6 +341,10 @@ export function FeedApp({
   } | null>(null);
 
   const [savedMeals, setSavedMeals] = useState<StoredState['savedMeals']>([]);
+  const [plannedMeals, setPlannedMeals] = useState<PlannedMeal[]>([]);
+  const [checkedMarketKeys, setCheckedMarketKeys] = useState<string[]>([]);
+  const [savedSubTab, setSavedSubTab] = useState<'plates' | 'market'>('plates');
+  const [recipeViewMode, setRecipeViewMode] = useState<'home' | 'outside'>('home');
   const [plateHistory, setPlateHistory] = useState<PlateLog[]>([]);
   const [dailyUsage, setDailyUsage] = useState<{ dateKey: string; chats: number; scans: number }>({
     dateKey: todayKey(),
@@ -411,7 +494,26 @@ export function FeedApp({
             loadedSeen = parsed.seenTitles.slice(-40);
             setSeenTitles(loadedSeen);
           }
+          if (Array.isArray(parsed.seenVideoIds)) {
+            const loadedVids = parsed.seenVideoIds
+              .map((v) => String(v || '').trim())
+              .filter(Boolean)
+              .slice(-80);
+            seenVideoIdsRef.current = loadedVids;
+            setSeenVideoIds(loadedVids);
+          }
           if (Array.isArray(parsed.savedMeals)) setSavedMeals(parsed.savedMeals.slice(-80));
+          if (Array.isArray(parsed.plannedMeals)) {
+            const minDate = dateKeyForOffset(-14);
+            setPlannedMeals(
+              parsed.plannedMeals
+                .filter((pm) => pm && pm.title && pm.dateKey >= minDate)
+                .slice(-40)
+            );
+          }
+          if (Array.isArray(parsed.checkedMarketKeys)) {
+            setCheckedMarketKeys(parsed.checkedMarketKeys.slice(-80));
+          }
           if (Array.isArray(parsed.plateHistory)) setPlateHistory(parsed.plateHistory.slice(-260));
           if (parsed.dailyUsage && parsed.dailyUsage.dateKey === todayKey()) {
             setDailyUsage(parsed.dailyUsage);
@@ -503,8 +605,11 @@ export function FeedApp({
         prefs,
         countryCustomized,
         seenTitles,
+        seenVideoIds,
         hasCompletedTour: tourIdx === -1,
         savedMeals,
+        plannedMeals,
+        checkedMarketKeys,
         plateHistory,
         dailyUsage,
       };
@@ -519,8 +624,11 @@ export function FeedApp({
     prefs,
     countryCustomized,
     seenTitles,
+    seenVideoIds,
     tourIdx,
     savedMeals,
+    plannedMeals,
+    checkedMarketKeys,
     plateHistory,
     dailyUsage,
   ]);
@@ -628,7 +736,10 @@ export function FeedApp({
       .catch(() => {});
   }, [user]);
 
-  // Track seen dish as user watches
+  // Track seen dish & active video ID as user watches so refreshes rotate to unseen videos
+  const activeWebVideoId = activeMeal
+    ? liveVideos[`${activeMeal.id}::${goal}`]?.[0]?.id
+    : undefined;
   useEffect(() => {
     if (!hydrated || !activeMeal) return;
     const title = activeMeal.title;
@@ -639,9 +750,19 @@ export function FeedApp({
         const filtered = prev.filter((t) => t.toLowerCase() !== lower);
         return [...filtered, title].slice(-40);
       });
+      if (activeWebVideoId) {
+        setSeenVideoIds((prev) => {
+          if (prev[prev.length - 1] === activeWebVideoId) return prev;
+          const next = [...prev.filter((id) => id !== activeWebVideoId), activeWebVideoId].slice(
+            -80
+          );
+          seenVideoIdsRef.current = next;
+          return next;
+        });
+      }
     });
     return () => cancelAnimationFrame(raf);
-  }, [hydrated, activeMeal]);
+  }, [hydrated, activeMeal, activeWebVideoId]);
 
   // Jump straight to deep-linked dish on first paint
   useEffect(() => {
@@ -717,7 +838,12 @@ export function FeedApp({
           const r = await fetch('/api/video', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dish: meal.title, goal, forceRefresh }),
+            body: JSON.stringify({
+              dish: meal.title,
+              goal,
+              forceRefresh,
+              excludeIds: seenVideoIdsRef.current.slice(-60),
+            }),
           });
           const json = (r.ok ? await r.json() : null) as {
             success?: boolean;
@@ -774,27 +900,104 @@ export function FeedApp({
     [plateHistory]
   );
 
-  const getStreak = useCallback(() => {
+  const getStreakStatus = useCallback(() => {
     const logged = new Set(plateHistory.map((p) => p.dateKey));
-    const cur = new Date();
+    if (logged.size === 0) {
+      return { streak: 0, shieldUsedDate: null as string | null };
+    }
     const fmt = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
         d.getDate()
       ).padStart(2, '0')}`;
+    const cur = new Date();
+    const sevenAgo = dateKeyForOffset(-7);
+    let shieldUsedDate: string | null = null;
+
     if (!logged.has(fmt(cur))) {
       cur.setDate(cur.getDate() - 1);
-      if (!logged.has(fmt(cur))) return 0;
+      const yKey = fmt(cur);
+      if (!logged.has(yKey)) {
+        const twoAgo = new Date(cur);
+        twoAgo.setDate(twoAgo.getDate() - 1);
+        if (logged.has(fmt(twoAgo)) && yKey >= sevenAgo) {
+          shieldUsedDate = yKey;
+          cur.setDate(cur.getDate() - 1);
+        } else {
+          return { streak: 0, shieldUsedDate: null as string | null };
+        }
+      }
     }
+
     let s = 0;
-    while (logged.has(fmt(cur))) {
-      s += 1;
-      cur.setDate(cur.getDate() - 1);
+    while (true) {
+      const k = fmt(cur);
+      if (logged.has(k)) {
+        s += 1;
+        cur.setDate(cur.getDate() - 1);
+        continue;
+      }
+      if (!shieldUsedDate && k >= sevenAgo) {
+        const prev = new Date(cur);
+        prev.setDate(prev.getDate() - 1);
+        if (logged.has(fmt(prev))) {
+          shieldUsedDate = k;
+          cur.setDate(cur.getDate() - 1);
+          continue;
+        }
+      }
+      break;
     }
-    return s;
+    return { streak: s, shieldUsedDate };
   }, [plateHistory]);
 
   const todayPct = getDatePct(todayKey());
-  const streak = getStreak();
+  const streakInfo = getStreakStatus();
+  const streak = streakInfo.streak;
+
+  const weeklyScorecard = useMemo(() => {
+    const startKey = dateKeyForOffset(-6);
+    const weekPlates = plateHistory.filter((p) => p.dateKey >= startKey);
+    const activeDays = new Set(weekPlates.map((p) => p.dateKey));
+    let homeCount = 0;
+    let outsideCount = 0;
+    for (const p of weekPlates) {
+      if (p.source === 'outside') outsideCount += 1;
+      else homeCount += 1;
+    }
+    let sumPct = 0;
+    activeDays.forEach((dk) => {
+      sumPct += getDatePct(dk);
+    });
+    const avgPct = activeDays.size > 0 ? sumPct / activeDays.size : 0;
+    const score =
+      weekPlates.length === 0
+        ? 0
+        : Math.min(100, Math.max(24, Math.min(55, activeDays.size * 10) + Math.round(avgPct * 0.45)));
+    return {
+      score,
+      activeDays: activeDays.size,
+      homeCount,
+      outsideCount,
+      shieldUsedDate: streakInfo.shieldUsedDate,
+    };
+  }, [plateHistory, getDatePct, streakInfo.shieldUsedDate]);
+
+  const upcomingPlans = useMemo(() => {
+    const tk = todayKey();
+    return plannedMeals
+      .filter((p) => p.dateKey >= tk)
+      .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.addedAt - b.addedAt);
+  }, [plannedMeals]);
+
+  const marketListItems = useMemo(() => {
+    const inputs = [
+      ...savedMeals.map((s) => ({ title: s.meal.title, ingredients: s.meal.ingredients })),
+      ...upcomingPlans
+        .filter((p) => p.mode === 'home')
+        .map((p) => ({ title: p.title, ingredients: p.ingredients })),
+    ];
+    return buildWebSmartMarketList(inputs, prefs.favoriteStaples || ['Eggs', 'Chicken', 'Fish']);
+  }, [savedMeals, upcomingPlans, prefs.favoriteStaples]);
 
   // Check meal-time scheduled Web Push / SW nudges while notifications are enabled
   useEffect(() => {
@@ -868,6 +1071,22 @@ export function FeedApp({
         if (!res.ok) return;
         const json = (await res.json()) as { meals?: MealItem[]; liveCount?: number };
         if (Array.isArray(json.meals) && json.meals.length > 0) {
+          // Rotate cached multi-clip pools past already-seen video IDs so revisiting a dish shows a fresh video!
+          const seenSet = new Set(seenVideoIdsRef.current);
+          setLiveVideos((prev) => {
+            const nextMap: Record<string, LiveVideoData[]> = {};
+            for (const [k, list] of Object.entries(prev)) {
+              const unseen = list.filter((v) => !v.id || !seenSet.has(v.id));
+              if (unseen.length > 0) {
+                const seenPart = list.filter((v) => v.id && seenSet.has(v.id));
+                nextMap[k] = [...unseen, ...seenPart];
+              } else {
+                // Exhausted local pool for this dish: clear fetched flag so requestLiveVideo asks server for unseen/next-page clips
+                delete fetchedVideoKeysRef.current[k];
+              }
+            }
+            return nextMap;
+          });
           setRawMeals(json.meals);
           setActiveIndex(0);
           if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
@@ -1112,7 +1331,8 @@ export function FeedApp({
     verdictTag: string,
     delta: number,
     mealId?: string,
-    estCostUsd?: number
+    estCostUsd?: number,
+    source: 'home' | 'outside' = 'home'
   ) {
     const beforePct = getDatePct(todayKey());
     const afterPct = Math.min(100, beforePct + delta);
@@ -1127,9 +1347,10 @@ export function FeedApp({
       {
         id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         dishName,
-        verdictTag,
+        verdictTag: source === 'outside' ? `Smart Order · ${verdictTag}` : verdictTag,
         goalDelta: delta,
         dateKey: todayKey(),
+        source,
       },
     ]);
     updatePrefs({
@@ -1174,10 +1395,40 @@ export function FeedApp({
     setScanOpen(true);
   }
 
+  function planMealOnWeb(
+    meal: MealItem,
+    targetDateKey: string,
+    mode: 'home' | 'outside' = 'home'
+  ) {
+    setPlannedMeals((prev) => {
+      const existing = prev.find(
+        (p) => p.dateKey === targetDateKey && p.title.toLowerCase() === meal.title.toLowerCase()
+      );
+      if (existing) {
+        return prev.map((p) => (p.id === existing.id ? { ...p, mode } : p));
+      }
+      return [
+        ...prev,
+        {
+          id: `wplan-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          dateKey: targetDateKey,
+          mealId: meal.id,
+          title: meal.title,
+          mode,
+          timeMinutes: meal.time,
+          ingredients: meal.ingredients,
+          addedAt: Date.now(),
+        },
+      ].slice(-40);
+    });
+    showToast(`Planned for ${readableWebDate(targetDateKey)}`);
+  }
+
   function openRecipeFor(meal: MealItem) {
     advanceTourIf('recipe');
     setSheetMeal(meal);
     setPortions(1);
+    setRecipeViewMode('home');
     setCheckedIngs([]);
     setStepTimer(null);
     setActiveSheet('recipe');
@@ -1229,12 +1480,22 @@ export function FeedApp({
   function openMama(meal: MealItem | null, autoPrompt?: string) {
     const target = meal || activeMeal;
     setSheetMeal(target);
+    const staples = (prefs.favoriteStaples || []).slice(0, 2);
+    const staplesNote = staples.length ? ` using your ${staples.join(' & ')}` : '';
+    setMamaQuickReplies([
+      'Order this smart',
+      'Swap missing item',
+      '12-min meal with my staples',
+      'My weekly score',
+    ]);
     setMamaThread([
       {
         role: 'mama',
         text: target
-          ? `Looking at ${target.title} — ask for a swap, say "pick for me", or ask how it fits ${goalLabel}.`
-          : `How can I help with ${goalLabel} today?`,
+          ? todayPct > 0
+            ? `You're at ${todayPct}% for ${goalLabel} today (${streak}d streak). Cooking ${target.title}${staplesNote} or ordering out smart tonight?`
+            : `Watching ${target.title} for ${goalLabel}${streak > 0 ? ` · ${streak}d streak` : ''}. Want a quick home swap${staplesNote} or how to order this smart?`
+          : `You're at ${todayPct}% toward ${goalLabel} today — cooking fast${staplesNote} or ordering delivery smart?`,
       },
     ]);
     setActiveSheet('mama');
@@ -1910,10 +2171,6 @@ export function FeedApp({
             const saveKey = `${meal.id}::${goal}`;
             const isSaved = savedMeals.some((s) => s.key === saveKey);
             const isPaused = pausedIdx === idx;
-            const topIngs = meal.ingredients
-              .slice(0, 3)
-              .map((i) => i[0])
-              .join(', ');
             const costStr = formatLocalMealCost(meal.estCostUsd, prefs.country);
 
             return (
@@ -2030,11 +2287,11 @@ export function FeedApp({
                           }
                           onError={() => {
                             setBufferingIdx((prev) => ({ ...prev, [idx]: false }));
-                            setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
-                            setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: 'unavailable' }));
                             setLiveVideos((prev) => {
                               const list = prev[cacheKey];
                               if (!list || list.length <= 1) {
+                                setVideoStatus((s) => ({ ...s, [cacheKey]: 'failed' }));
+                                setVideoErrorReason((r) => ({ ...r, [cacheKey]: 'unavailable' }));
                                 const copy = { ...prev };
                                 delete copy[cacheKey];
                                 return copy;
@@ -2161,8 +2418,7 @@ export function FeedApp({
                                 textOverflow: 'ellipsis',
                               }}
                             >
-                              {meal.tag} · {meal.time}m · {costStr}
-                              {topIngs ? ` · ${topIngs}` : ''}
+                              {meal.time} min · {costStr}
                             </p>
                           </div>
                           <span className={styles.capsuleActions}>
@@ -2288,17 +2544,6 @@ export function FeedApp({
                     <button
                       type="button"
                       className={styles.railBtn}
-                      onClick={() => openRecipeFor(meal)}
-                    >
-                      <span className={styles.railCircle}>
-                        <BookOpen size={19} />
-                      </span>
-                      <span>Recipe</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={styles.railBtn}
                       onClick={() => {
                         setMuted((m) => {
                           showToast(!m ? 'Muted' : 'Sound on');
@@ -2345,28 +2590,353 @@ export function FeedApp({
         </div>
       </main>
 
-      {/* ===== DOCKED TRANSLUCENT RIGHT DRAWER: RECIPE ===== */}
-      {activeSheet === 'recipe' && sheetMeal && (
-        <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
-          <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.sheetHead}>
-              <div>
-                <h2 className={styles.sheetTitle}>{sheetMeal.title}</h2>
-                <p className={styles.sheetSub}>
-                  {sheetMeal.tag} · {sheetMeal.time} min ·{' '}
-                  {formatLocalMealCost(sheetMeal.estCostUsd, prefs.country)} est.
-                </p>
+      {/* ===== DOCKED TRANSLUCENT RIGHT DRAWER: RECIPE (COOK OR ORDER SMART) ===== */}
+      {activeSheet === 'recipe' && sheetMeal && (() => {
+        const smartOrder = getWebSmartOrderGuide(sheetMeal, goal, goalLabel);
+        const tmrKey = dateKeyForOffset(1);
+        const isPlannedTmr = plannedMeals.some(
+          (p) => p.dateKey === tmrKey && p.title.toLowerCase() === sheetMeal.title.toLowerCase()
+        );
+        return (
+          <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
+            <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
+              <div className={styles.sheetHead}>
+                <div>
+                  <h2 className={styles.sheetTitle}>{sheetMeal.title}</h2>
+                  <p className={styles.sheetSub}>
+                    {recipeViewMode === 'outside'
+                      ? 'Order out notes'
+                      : `${sheetMeal.time} min · ${formatLocalMealCost(
+                          sheetMeal.estCostUsd,
+                          prefs.country
+                        )}`}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={styles.sheetClose}
+                    title="Hide this dish from feed"
+                    aria-label="Hide dish"
+                    onClick={() => hideDish(sheetMeal)}
+                  >
+                    <EyeOff size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.sheetClose}
+                    onClick={() => setActiveSheet(null)}
+                    aria-label="Close"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
+
+              {/* Quiet underline mode switch */}
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 18,
+                  borderBottom: '1px solid rgba(255,252,247,0.12)',
+                }}
+              >
                 <button
                   type="button"
-                  className={styles.sheetClose}
-                  title="Hide this dish from feed"
-                  aria-label="Hide dish"
-                  onClick={() => hideDish(sheetMeal)}
+                  onClick={() => setRecipeViewMode('home')}
+                  style={{
+                    padding: '6px 0 8px',
+                    background: 'none',
+                    border: 'none',
+                    borderBottom:
+                      recipeViewMode === 'home'
+                        ? '2px solid #F8F5EF'
+                        : '2px solid transparent',
+                    fontSize: 13,
+                    fontWeight: recipeViewMode === 'home' ? 700 : 500,
+                    cursor: 'pointer',
+                    color:
+                      recipeViewMode === 'home'
+                        ? '#F8F5EF'
+                        : 'rgba(255,252,247,0.58)',
+                  }}
                 >
-                  <EyeOff size={15} />
+                  Cook
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRecipeViewMode('outside')}
+                  style={{
+                    padding: '6px 0 8px',
+                    background: 'none',
+                    border: 'none',
+                    borderBottom:
+                      recipeViewMode === 'outside'
+                        ? '2px solid #F8F5EF'
+                        : '2px solid transparent',
+                    fontSize: 13,
+                    fontWeight: recipeViewMode === 'outside' ? 700 : 500,
+                    cursor: 'pointer',
+                    color:
+                      recipeViewMode === 'outside'
+                        ? '#F8F5EF'
+                        : 'rgba(255,252,247,0.58)',
+                  }}
+                >
+                  Order out
+                </button>
+              </div>
+
+              {sheetMeal.mamaTip && recipeViewMode === 'home' && (
+                <div
+                  className={styles.cardBox}
+                  style={{
+                    background: 'rgba(88, 103, 58, 0.24)',
+                    borderColor: 'rgba(217, 229, 195, 0.22)',
+                    fontSize: 12.5,
+                    color: '#D9E5C3',
+                  }}
+                >
+                  Mama: &ldquo;{sheetMeal.mamaTip}&rdquo;
+                </div>
+              )}
+
+              <div className={styles.sheetScroll}>
+                <div className={styles.portionRow}>
+                  <span
+                    className={styles.sheetSub}
+                    style={{
+                      fontWeight: 600,
+                      letterSpacing: '0.2px',
+                    }}
+                  >
+                    {recipeViewMode === 'outside' ? 'When ordering' : 'Ingredients'}
+                  </span>
+                  <div className={styles.portionPills} style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`${styles.portionBtn} ${isPlannedTmr ? styles.portionBtnActive : ''}`}
+                      onClick={() => planMealOnWeb(sheetMeal, tmrKey, recipeViewMode)}
+                    >
+                      {isPlannedTmr ? 'Tomorrow ✓' : '+ Tomorrow'}
+                    </button>
+                    {recipeViewMode === 'home' &&
+                      ([1, 2] as const).map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className={`${styles.portionBtn} ${
+                            portions === n ? styles.portionBtnActive : ''
+                          }`}
+                          onClick={() => setPortions(n)}
+                        >
+                          {n}x
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                {recipeViewMode === 'outside' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    <strong style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 8 }}>
+                      {smartOrder.headline}
+                    </strong>
+                    <div
+                      style={{
+                        padding: '12px 0',
+                        borderTop: '1px solid rgba(255,252,247,0.1)',
+                        fontSize: 13.5,
+                        lineHeight: 1.5,
+                        color: 'rgba(255,252,247,0.88)',
+                      }}
+                    >
+                      {smartOrder.ask}
+                    </div>
+                    <div
+                      style={{
+                        padding: '12px 0',
+                        borderTop: '1px solid rgba(255,252,247,0.1)',
+                        fontSize: 13.5,
+                        lineHeight: 1.5,
+                        color: 'rgba(255,252,247,0.82)',
+                      }}
+                    >
+                      {smartOrder.pair}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className={styles.cardBox}>
+                      {sheetMeal.ingredients.map(([name, qty]) => {
+                        const checked = checkedIngs.includes(name);
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            className={`${styles.ingCheckBtn} ${checked ? styles.ingDone : ''}`}
+                            onClick={() =>
+                              setCheckedIngs((prev) =>
+                                prev.includes(name)
+                                  ? prev.filter((x) => x !== name)
+                                  : [...prev, name]
+                              )
+                            }
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                              <span
+                                style={{
+                                  width: 18,
+                                  height: 18,
+                                  borderRadius: 9,
+                                  border: checked
+                                    ? 'none'
+                                    : '1.5px solid rgba(255,252,247,0.34)',
+                                  background: checked ? '#58673A' : 'transparent',
+                                  color: '#FFFFFF',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {checked && <Check size={11} />}
+                              </span>
+                              <strong>{name}</strong>
+                            </span>
+                            <span>{scaleAmount(qty, portions)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {sheetMeal.steps.map((step, i) => {
+                      const mins = extractStepMinutes(step);
+                      const isActiveStepTimer = stepTimer?.stepIdx === i;
+                      return (
+                        <div key={i} className={styles.stepRow}>
+                          <span className={styles.stepNum}>{i + 1}</span>
+                          <div>
+                            <span>{step}</span>
+                            {mins && (
+                              <div>
+                                <button
+                                  type="button"
+                                  className={styles.timerChip}
+                                  onClick={() =>
+                                    setStepTimer({
+                                      stepIdx: i,
+                                      remaining: mins * 60,
+                                      running: true,
+                                    })
+                                  }
+                                >
+                                  <Timer size={12} />
+                                  <span>
+                                    {isActiveStepTimer
+                                      ? `Restart ${mins}m`
+                                      : `Start ${mins}m timer`}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+
+              {stepTimer && recipeViewMode === 'home' && (
+                <div className={styles.timerBar}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Timer size={15} />
+                    <span>
+                      Step {stepTimer.stepIdx + 1}: {formatTimer(stepTimer.remaining)}
+                    </span>
+                  </span>
+                  <div className={styles.timerBarActions}>
+                    <button
+                      type="button"
+                      className={styles.timerBarBtn}
+                      onClick={() =>
+                        setStepTimer((prev) =>
+                          prev ? { ...prev, running: !prev.running } : null
+                        )
+                      }
+                    >
+                      {stepTimer.running ? 'Pause' : 'Resume'}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.timerBarBtn}
+                      onClick={() => setStepTimer(null)}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className={styles.sheetFooter}>
+                {recipeViewMode === 'outside' ? (
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => {
+                      setActiveSheet(null);
+                      openScanModal();
+                    }}
+                  >
+                    Snap Plate
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => openMama(sheetMeal, 'Swap an ingredient')}
+                  >
+                    Swap item
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  onClick={() =>
+                    recordPlateAndCelebrate(
+                      sheetMeal.title,
+                      goalLabel,
+                      34,
+                      sheetMeal.id,
+                      sheetMeal.estCostUsd,
+                      recipeViewMode
+                    )
+                  }
+                >
+                  {recipeViewMode === 'outside' ? 'Log Smart Order' : 'Ate This'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ===== DOCKED RIGHT DRAWER: CALENDAR ===== */}
+      {activeSheet === 'calendar' && (() => {
+        const selectedPlans = plannedMeals.filter((p) => p.dateKey === selectedCalDate);
+        const selectedPlates = plateHistory
+          .filter((p) => p.dateKey === selectedCalDate)
+          .slice()
+          .reverse();
+        const isTodayOrFuture = selectedCalDate >= todayKey();
+        return (
+          <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
+            <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
+              <div className={styles.sheetHead}>
+                <div>
+                  <h2 className={styles.sheetTitle}>{goalLabel}</h2>
+                  <p className={styles.sheetSub}>{calMonthName}</p>
+                </div>
                 <button
                   type="button"
                   className={styles.sheetClose}
@@ -2376,319 +2946,347 @@ export function FeedApp({
                   <X size={16} />
                 </button>
               </div>
-            </div>
 
-            {sheetMeal.mamaTip && (
+              {/* Clean hairline 3-stat row */}
               <div
-                className={styles.cardBox}
                 style={{
-                  background: 'rgba(88, 103, 58, 0.24)',
-                  borderColor: 'rgba(217, 229, 195, 0.22)',
-                  fontSize: 12.5,
-                  color: '#D9E5C3',
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr',
+                  padding: '12px 0',
+                  borderTop: '1px solid rgba(255,252,247,0.1)',
+                  borderBottom: '1px solid rgba(255,252,247,0.1)',
                 }}
               >
-                Mama: &ldquo;{sheetMeal.mamaTip}&rdquo;
-              </div>
-            )}
-
-            <div className={styles.sheetScroll}>
-              <div className={styles.portionRow}>
-                <span className={styles.sheetSub} style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                  Ingredients
-                </span>
-                <div className={styles.portionPills}>
-                  {([1, 2] as const).map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      className={`${styles.portionBtn} ${portions === n ? styles.portionBtnActive : ''}`}
-                      onClick={() => setPortions(n)}
-                    >
-                      {n}x
-                    </button>
-                  ))}
+                <div style={{ textAlign: 'center' }}>
+                  <strong style={{ display: 'block', fontSize: 18 }}>{streak}d</strong>
+                  <span className={styles.sheetSub}>
+                    {weeklyScorecard.shieldUsedDate ? 'Shielded' : 'Streak'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = `${goalLabel}: ${weeklyScorecard.score}/100 this week · ${streak}d streak on Mama Dish.`;
+                    if (canNativeShare) {
+                      navigator.share({ text: msg, url: window.location.origin }).catch(() => {});
+                    } else {
+                      navigator.clipboard
+                        ?.writeText(`${msg} ${window.location.origin}`)
+                        .then(() => showToast('Score copied'))
+                        .catch(() => {});
+                    }
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    borderLeft: '1px solid rgba(255,252,247,0.1)',
+                    borderRight: '1px solid rgba(255,252,247,0.1)',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    textAlign: 'center',
+                  }}
+                >
+                  <strong style={{ display: 'block', fontSize: 18 }}>
+                    {weeklyScorecard.score}
+                  </strong>
+                  <span className={styles.sheetSub}>Week score</span>
+                </button>
+                <div style={{ textAlign: 'center' }}>
+                  <strong style={{ display: 'block', fontSize: 18 }}>{onPlanCount}</strong>
+                  <span className={styles.sheetSub}>Days on goal</span>
                 </div>
               </div>
 
-              <div className={styles.cardBox}>
-                {sheetMeal.ingredients.map(([name, qty]) => {
-                  const checked = checkedIngs.includes(name);
+              {/* Month switcher */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className={styles.sheetClose}
+                  aria-label="Previous month"
+                  onClick={() => {
+                    if (!prefs.isPro && calMonthOffset <= 0) {
+                      setPaywallReason(
+                        'Unlock your full 90-day calendar history with Mama Dish Pro.'
+                      );
+                      return;
+                    }
+                    setCalMonthOffset((m) => m - 1);
+                  }}
+                >
+                  {!prefs.isPro && calMonthOffset <= 0 ? (
+                    <Lock size={13} />
+                  ) : (
+                    <ChevronLeft size={15} />
+                  )}
+                </button>
+                <strong style={{ fontSize: 14 }}>{calMonthName}</strong>
+                <button
+                  type="button"
+                  className={styles.sheetClose}
+                  aria-label="Next month"
+                  disabled={calMonthOffset >= 0}
+                  style={{ opacity: calMonthOffset >= 0 ? 0.35 : 1 }}
+                  onClick={() => setCalMonthOffset((m) => Math.min(0, m + 1))}
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+
+              <div className={styles.calGrid}>
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((l, i) => (
+                  <span key={`${l}-${i}`}>{l}</span>
+                ))}
+                {Array.from({ length: firstDay }).map((_, i) => (
+                  <span key={`blank-${i}`} />
+                ))}
+                {Array.from({ length: totalDays }).map((_, i) => {
+                  const day = i + 1;
+                  const dk = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(
+                    day
+                  ).padStart(2, '0')}`;
+                  const pct = getDatePct(dk);
+                  const hasPlan = plannedMeals.some((p) => p.dateKey === dk);
                   return (
                     <button
-                      key={name}
+                      key={dk}
                       type="button"
-                      className={`${styles.ingCheckBtn} ${checked ? styles.ingDone : ''}`}
-                      onClick={() =>
-                        setCheckedIngs((prev) =>
-                          prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
-                        )
+                      className={`${styles.calDay} ${
+                        pct >= 60 ? styles.calDayOn : pct > 0 ? styles.calDayPart : ''
+                      } ${selectedCalDate === dk ? styles.calDaySel : ''}`}
+                      style={
+                        hasPlan && pct === 0
+                          ? { border: '1px dashed rgba(217,229,195,0.65)' }
+                          : undefined
                       }
+                      onClick={() => setSelectedCalDate(dk)}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <span
-                          style={{
-                            width: 18,
-                            height: 18,
-                            borderRadius: 9,
-                            border: checked ? 'none' : '1.5px solid rgba(255,252,247,0.34)',
-                            background: checked ? '#58673A' : 'transparent',
-                            color: '#FFFFFF',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {checked && <Check size={11} />}
-                        </span>
-                        <strong>{name}</strong>
-                      </span>
-                      <span>{scaleAmount(qty, portions)}</span>
+                      {day}
                     </button>
                   );
                 })}
               </div>
 
-              {sheetMeal.steps.map((step, i) => {
-                const mins = extractStepMinutes(step);
-                const isActiveStepTimer = stepTimer?.stepIdx === i;
-                return (
-                  <div key={i} className={styles.stepRow}>
-                    <span className={styles.stepNum}>{i + 1}</span>
-                    <div>
-                      <span>{step}</span>
-                      {mins && (
-                        <div>
-                          <button
-                            type="button"
-                            className={styles.timerChip}
-                            onClick={() =>
-                              setStepTimer({
-                                stepIdx: i,
-                                remaining: mins * 60,
-                                running: true,
-                              })
-                            }
-                          >
-                            <Timer size={12} />
-                            <span>
-                              {isActiveStepTimer ? `Restart ${mins}m` : `Start ${mins}m timer`}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {stepTimer && (
-              <div className={styles.timerBar}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Timer size={15} />
-                  <span>
-                    Step {stepTimer.stepIdx + 1}: {formatTimer(stepTimer.remaining)}
-                  </span>
-                </span>
-                <div className={styles.timerBarActions}>
-                  <button
-                    type="button"
-                    className={styles.timerBarBtn}
-                    onClick={() =>
-                      setStepTimer((prev) => (prev ? { ...prev, running: !prev.running } : null))
-                    }
-                  >
-                    {stepTimer.running ? 'Pause' : 'Resume'}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.timerBarBtn}
-                    onClick={() => setStepTimer(null)}
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className={styles.sheetFooter}>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => openMama(sheetMeal, 'Swap an ingredient')}
-              >
-                Swap item
-              </button>
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                onClick={() =>
-                  recordPlateAndCelebrate(sheetMeal.title, goalLabel, 34, sheetMeal.id)
-                }
-              >
-                Ate This
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===== DOCKED RIGHT DRAWER: FOOD CALENDAR ===== */}
-      {activeSheet === 'calendar' && (
-        <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
-          <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.sheetHead}>
-              <div>
-                <h2 className={styles.sheetTitle}>Your Food Calendar</h2>
-                <p className={styles.sheetSub}>Tracking {goalLabel}</p>
-              </div>
-              <button
-                type="button"
-                className={styles.sheetClose}
-                onClick={() => setActiveSheet(null)}
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className={styles.calStats}>
-              <div className={styles.cardBox}>
-                <strong>{streak} days</strong>
-                <div className={styles.sheetSub}>Streak</div>
-              </div>
-              <div className={styles.cardBox}>
-                <strong>{onPlanCount} days</strong>
-                <div className={styles.sheetSub}>On plan this month</div>
-              </div>
-            </div>
-
-            {/* Month switcher with previous-month Pro lock matching mobile */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                className={styles.sheetClose}
-                aria-label="Previous month"
-                onClick={() => {
-                  if (!prefs.isPro && calMonthOffset <= 0) {
-                    setPaywallReason(
-                      'Unlock your full 90-day Food Calendar & past-month streak history with Mama Dish Pro.'
-                    );
-                    return;
-                  }
-                  setCalMonthOffset((m) => m - 1);
+              {/* Selected day section header */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingTop: 10,
+                  borderTop: '1px solid rgba(255,252,247,0.1)',
                 }}
               >
-                {!prefs.isPro && calMonthOffset <= 0 ? (
-                  <Lock size={13} />
-                ) : (
-                  <ChevronLeft size={15} />
-                )}
-              </button>
-              <strong style={{ fontSize: 13.5 }}>{calMonthName}</strong>
-              <button
-                type="button"
-                className={styles.sheetClose}
-                aria-label="Next month"
-                disabled={calMonthOffset >= 0}
-                style={{ opacity: calMonthOffset >= 0 ? 0.35 : 1 }}
-                onClick={() => setCalMonthOffset((m) => Math.min(0, m + 1))}
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
+                <strong style={{ fontSize: 14 }}>
+                  {selectedCalDate === todayKey()
+                    ? 'Today'
+                    : readableWebDate(selectedCalDate)}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedSubTab('market');
+                    setActiveSheet('saved');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#D9E5C3',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  Market list
+                </button>
+              </div>
 
-            <div className={styles.calGrid}>
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((l, i) => (
-                <span key={`${l}-${i}`}>{l}</span>
-              ))}
-              {Array.from({ length: firstDay }).map((_, i) => (
-                <span key={`blank-${i}`} />
-              ))}
-              {Array.from({ length: totalDays }).map((_, i) => {
-                const day = i + 1;
-                const dk = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(
-                  day
-                ).padStart(2, '0')}`;
-                const pct = getDatePct(dk);
-                return (
-                  <button
-                    key={dk}
-                    type="button"
-                    className={`${styles.calDay} ${
-                      pct >= 60 ? styles.calDayOn : pct > 0 ? styles.calDayPart : ''
-                    } ${selectedCalDate === dk ? styles.calDaySel : ''}`}
-                    onClick={() => setSelectedCalDate(dk)}
+              <div className={styles.sheetScroll}>
+                {selectedPlans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 0',
+                      borderBottom: '1px solid rgba(255,252,247,0.08)',
+                    }}
                   >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className={styles.sheetScroll}>
-              {plateHistory.filter((p) => p.dateKey === selectedCalDate).length === 0 ? (
-                <div className={styles.cardBox}>
-                  Nothing logged for this day yet. Tap &ldquo;Ate This&rdquo; on any recipe or use Scan Plate to start your streak.
-                </div>
-              ) : (
-                plateHistory
-                  .filter((p) => p.dateKey === selectedCalDate)
-                  .slice()
-                  .reverse()
-                  .map((p) => (
-                    <div
-                      key={p.id}
-                      className={styles.cardBox}
-                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <strong style={{ display: 'block' }}>{p.dishName}</strong>
-                        <div className={styles.sheetSub}>
-                          +{p.goalDelta}% · {p.verdictTag}
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className={styles.relogBtn}
-                          onClick={() =>
-                            recordPlateAndCelebrate(p.dishName, p.verdictTag, p.goalDelta)
-                          }
-                        >
-                          Had again
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remove log"
-                          className={styles.sheetClose}
-                          style={{ width: 26, height: 26 }}
-                          onClick={() =>
-                            setPlateHistory((prev) => prev.filter((x) => x.id !== p.id))
-                          }
-                        >
-                          <X size={13} />
-                        </button>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: 'block', fontSize: 14 }}>
+                        {plan.title}
+                      </strong>
+                      <div className={styles.sheetSub}>
+                        Planned · {plan.mode === 'outside' ? 'Order out' : `${plan.timeMinutes} min`}
                       </div>
                     </div>
-                  ))
-              )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlannedMeals((prev) =>
+                          prev.map((x) =>
+                            x.id === plan.id
+                              ? { ...x, mode: x.mode === 'outside' ? 'home' : 'outside' }
+                              : x
+                          )
+                        )
+                      }
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255,252,247,0.68)',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      {plan.mode === 'outside' ? 'Cook' : 'Order out'}
+                    </button>
+                    <button
+                      type="button"
+                      title="Mark eaten"
+                      onClick={() => {
+                        setPlannedMeals((prev) => prev.filter((x) => x.id !== plan.id));
+                        recordPlateAndCelebrate(
+                          plan.title,
+                          goalLabel,
+                          34,
+                          plan.mealId,
+                          undefined,
+                          plan.mode
+                        );
+                      }}
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: 13,
+                        border: 'none',
+                        background: '#58673A',
+                        color: '#FFFFFF',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Check size={13} />
+                    </button>
+                  </div>
+                ))}
+
+                {selectedPlates.map((p) => (
+                  <div
+                    key={p.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '10px 0',
+                      borderBottom: '1px solid rgba(255,252,247,0.08)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: 'block', fontSize: 14 }}>{p.dishName}</strong>
+                      <div className={styles.sheetSub}>
+                        +{p.goalDelta}% · {p.source === 'outside' ? 'Ordered out' : 'Cooked'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        recordPlateAndCelebrate(
+                          p.dishName,
+                          p.verdictTag,
+                          p.goalDelta,
+                          undefined,
+                          undefined,
+                          p.source || 'home'
+                        )
+                      }
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#D9E5C3',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      Again
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Remove log"
+                      onClick={() =>
+                        setPlateHistory((prev) => prev.filter((x) => x.id !== p.id))
+                      }
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255,252,247,0.55)',
+                        cursor: 'pointer',
+                        padding: 2,
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+
+                {selectedPlans.length === 0 && selectedPlates.length === 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 0',
+                    }}
+                  >
+                    <span className={styles.sheetSub}>Nothing logged yet.</span>
+                    {activeMeal && isTodayOrFuture && (
+                      <button
+                        type="button"
+                        onClick={() => planMealOnWeb(activeMeal, selectedCalDate, 'home')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#D9E5C3',
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        Plan {selectedCalDate === dateKeyForOffset(1) ? 'tomorrow' : 'today'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* ===== DOCKED RIGHT DRAWER: SAVED ===== */}
+      {/* ===== DOCKED RIGHT DRAWER: SAVED & SMART MARKET LIST ===== */}
       {activeSheet === 'saved' && (
         <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
           <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
             <div className={styles.sheetHead}>
               <div>
-                <h2 className={styles.sheetTitle}>Saved plates</h2>
+                <h2 className={styles.sheetTitle}>
+                  {savedSubTab === 'market' ? 'Market list' : 'Saved'}
+                </h2>
                 <p className={styles.sheetSub}>
-                  {savedMeals.length} saved{user ? ' · synced to account' : ' on this device'}
+                  {savedSubTab === 'market'
+                    ? `From ${savedMeals.length + upcomingPlans.filter((p) => p.mode === 'home').length} dishes`
+                    : `${savedMeals.length} saved${user ? ' · synced' : ''}`}
                 </p>
               </div>
               <button
@@ -2701,145 +3299,353 @@ export function FeedApp({
               </button>
             </div>
 
-            {savedMeals.length >= 3 && (
-              <input
-                type="text"
-                className={styles.chatInput}
-                placeholder="Search saved dishes..."
-                value={savedSearch}
-                onChange={(e) => setSavedSearch(e.target.value)}
-                style={{ width: '100%', flex: 'none' }}
-              />
-            )}
+            {/* Saved Plates vs Market List underline tabs */}
+            <div
+              style={{
+                display: 'flex',
+                gap: 18,
+                borderBottom: '1px solid rgba(255,252,247,0.12)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSavedSubTab('plates')}
+                style={{
+                  padding: '6px 0 8px',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom:
+                    savedSubTab === 'plates'
+                      ? '2px solid #F8F5EF'
+                      : '2px solid transparent',
+                  fontSize: 13,
+                  fontWeight: savedSubTab === 'plates' ? 700 : 500,
+                  cursor: 'pointer',
+                  color:
+                    savedSubTab === 'plates'
+                      ? '#F8F5EF'
+                      : 'rgba(255,252,247,0.58)',
+                }}
+              >
+                Saved ({savedMeals.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavedSubTab('market')}
+                style={{
+                  padding: '6px 0 8px',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom:
+                    savedSubTab === 'market'
+                      ? '2px solid #F8F5EF'
+                      : '2px solid transparent',
+                  fontSize: 13,
+                  fontWeight: savedSubTab === 'market' ? 700 : 500,
+                  cursor: 'pointer',
+                  color:
+                    savedSubTab === 'market'
+                      ? '#F8F5EF'
+                      : 'rgba(255,252,247,0.58)',
+                }}
+              >
+                Market list ({marketListItems.filter((i) => !i.isAtHomeStaple).length})
+              </button>
+            </div>
 
-            <div className={styles.sheetScroll}>
-              {savedMeals.length === 0 ? (
-                <div className={styles.cardBox}>
-                  Double-tap any video or tap the heart on the right rail to save your favorite dishes here.
-                </div>
-              ) : (
-                savedMeals
-                  .slice()
-                  .reverse()
-                  .filter(
-                    (entry) =>
-                      !savedSearch.trim() ||
-                      entry.meal.title
-                        .toLowerCase()
-                        .includes(savedSearch.trim().toLowerCase()) ||
-                      entry.goalLabel
-                        .toLowerCase()
-                        .includes(savedSearch.trim().toLowerCase())
-                  )
-                  .map((entry, sIdx) => {
-                    const liveThumb = liveVideos[entry.key]?.[0]?.coverUrl;
-                    const thumbSrc = liveThumb || entry.meal.poster;
-                    return (
-                      <div
-                        key={entry.key}
-                        className={styles.cardBox}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                          padding: 10,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openRecipeFor(entry.meal)}
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 11,
-                            background: 'none',
-                            border: 'none',
-                            color: 'inherit',
-                            textAlign: 'left',
-                            padding: 0,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <img
-                            src={thumbSrc}
-                            alt={entry.meal.title}
-                            onError={(e) => {
-                              const fb =
-                                VERIFIED_FOOD_PLACEHOLDERS[
-                                  sIdx % VERIFIED_FOOD_PLACEHOLDERS.length
-                                ];
-                              if (e.currentTarget.src !== fb) {
-                                e.currentTarget.src = fb;
-                              }
-                            }}
+            {savedSubTab === 'plates' ? (
+              <>
+                {savedMeals.length >= 3 && (
+                  <input
+                    type="text"
+                    className={styles.chatInput}
+                    placeholder="Search saved dishes..."
+                    value={savedSearch}
+                    onChange={(e) => setSavedSearch(e.target.value)}
+                    style={{ width: '100%', flex: 'none' }}
+                  />
+                )}
+
+                <div className={styles.sheetScroll}>
+                  {savedMeals.length === 0 ? (
+                    <div className={styles.cardBox}>
+                      Double-tap any video or tap the heart on the right rail to save your favorite dishes here — Mama auto-builds your Market List from them!
+                    </div>
+                  ) : (
+                    savedMeals
+                      .slice()
+                      .reverse()
+                      .filter(
+                        (entry) =>
+                          !savedSearch.trim() ||
+                          entry.meal.title
+                            .toLowerCase()
+                            .includes(savedSearch.trim().toLowerCase()) ||
+                          entry.goalLabel
+                            .toLowerCase()
+                            .includes(savedSearch.trim().toLowerCase())
+                      )
+                      .map((entry, sIdx) => {
+                        const liveThumb = liveVideos[entry.key]?.[0]?.coverUrl;
+                        const thumbSrc = liveThumb || entry.meal.poster;
+                        return (
+                          <div
+                            key={entry.key}
+                            className={styles.cardBox}
                             style={{
-                              width: 50,
-                              height: 62,
-                              borderRadius: 11,
-                              objectFit: 'cover',
-                              flexShrink: 0,
-                              background: '#1D2218',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 10,
+                              padding: 10,
                             }}
-                          />
-                          <span style={{ minWidth: 0, flex: 1 }}>
-                            <strong
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openRecipeFor(entry.meal)}
                               style={{
-                                display: 'block',
-                                fontSize: 14.5,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
+                                flex: 1,
+                                minWidth: 0,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 11,
+                                background: 'none',
+                                border: 'none',
+                                color: 'inherit',
+                                textAlign: 'left',
+                                padding: 0,
+                                cursor: 'pointer',
                               }}
                             >
-                              {entry.meal.title}
-                            </strong>
-                            <span className={styles.sheetSub} style={{ display: 'block' }}>
-                              {entry.goalLabel} · {entry.meal.time}m ·{' '}
-                              {formatLocalMealCost(entry.meal.estCostUsd, prefs.country)}
-                            </span>
-                          </span>
-                        </button>
+                              <img
+                                src={thumbSrc}
+                                alt={entry.meal.title}
+                                onError={(e) => {
+                                  const fb =
+                                    VERIFIED_FOOD_PLACEHOLDERS[
+                                      sIdx % VERIFIED_FOOD_PLACEHOLDERS.length
+                                    ];
+                                  if (e.currentTarget.src !== fb) {
+                                    e.currentTarget.src = fb;
+                                  }
+                                }}
+                                style={{
+                                  width: 50,
+                                  height: 62,
+                                  borderRadius: 11,
+                                  objectFit: 'cover',
+                                  flexShrink: 0,
+                                  background: '#1D2218',
+                                }}
+                              />
+                              <span style={{ minWidth: 0, flex: 1 }}>
+                                <strong
+                                  style={{
+                                    display: 'block',
+                                    fontSize: 14.5,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                >
+                                  {entry.meal.title}
+                                </strong>
+                                <span className={styles.sheetSub} style={{ display: 'block' }}>
+                                  {entry.goalLabel} · {entry.meal.time}m ·{' '}
+                                  {formatLocalMealCost(entry.meal.estCostUsd, prefs.country)}
+                                </span>
+                              </span>
+                            </button>
 
-                        <button
-                          type="button"
-                          aria-label={`Remove ${entry.meal.title} from Saved`}
-                          title="Unsave"
-                          onClick={() => {
-                            setSavedMeals((prev) =>
-                              prev.filter((s) => s.key !== entry.key)
-                            );
-                            showToast('Removed from Saved');
-                            if (user) {
-                              fetch(
-                                `/api/sync/saved-meals?id=${encodeURIComponent(entry.meal.id)}`,
-                                { method: 'DELETE' }
-                              ).catch(() => {});
-                            }
-                          }}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 16,
-                            border: '1px solid rgba(248, 113, 113, 0.28)',
-                            background: 'rgba(248, 113, 113, 0.12)',
-                            color: '#F87171',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <Heart size={14} fill="#F87171" />
-                        </button>
-                      </div>
-                    );
-                  })
-              )}
-            </div>
+                            <button
+                              type="button"
+                              aria-label={`Remove ${entry.meal.title} from Saved`}
+                              title="Unsave"
+                              onClick={() => {
+                                setSavedMeals((prev) =>
+                                  prev.filter((s) => s.key !== entry.key)
+                                );
+                                showToast('Removed from Saved');
+                                if (user) {
+                                  fetch(
+                                    `/api/sync/saved-meals?id=${encodeURIComponent(entry.meal.id)}`,
+                                    { method: 'DELETE' }
+                                  ).catch(() => {});
+                                }
+                              }}
+                              style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: 16,
+                                border: '1px solid rgba(248, 113, 113, 0.28)',
+                                background: 'rgba(248, 113, 113, 0.12)',
+                                color: '#F87171',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Heart size={14} fill="#F87171" />
+                            </button>
+                          </div>
+                        );
+                      })
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={styles.sheetScroll}>
+                  {marketListItems.length === 0 ? (
+                    <div className={styles.cardBox}>
+                      Save 2–3 dishes from the video feed or plan tomorrow&apos;s meal, and Mama merges every ingredient here automatically.
+                    </div>
+                  ) : (
+                    <>
+                      {marketListItems.some((i) => !i.isAtHomeStaple) && (
+                        <div className={styles.cardBox}>
+                          <div
+                            className={styles.sheetSub}
+                            style={{
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              marginBottom: 6,
+                              letterSpacing: '0.4px',
+                            }}
+                          >
+                            To pick up
+                          </div>
+                          {marketListItems
+                            .filter((i) => !i.isAtHomeStaple)
+                            .map((item) => {
+                              const checked = checkedMarketKeys.includes(item.key);
+                              return (
+                                <button
+                                  key={item.key}
+                                  type="button"
+                                  className={`${styles.ingCheckBtn} ${checked ? styles.ingDone : ''}`}
+                                  onClick={() =>
+                                    setCheckedMarketKeys((prev) =>
+                                      prev.includes(item.key)
+                                        ? prev.filter((k) => k !== item.key)
+                                        : [...prev, item.key]
+                                    )
+                                  }
+                                >
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                    <span
+                                      style={{
+                                        width: 18,
+                                        height: 18,
+                                        borderRadius: 9,
+                                        border: checked
+                                          ? 'none'
+                                          : '1.5px solid rgba(255,252,247,0.34)',
+                                        background: checked ? '#58673A' : 'transparent',
+                                        color: '#FFFFFF',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {checked && <Check size={11} />}
+                                    </span>
+                                    <span style={{ textAlign: 'left' }}>
+                                      <strong style={{ display: 'block' }}>{item.name}</strong>
+                                      {item.mealCount > 1 && (
+                                        <span style={{ fontSize: 11, opacity: 0.65 }}>
+                                          Used in {item.mealCount} meals
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                  <span>{item.combinedAmount}</span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      )}
+
+                      {marketListItems.some((i) => i.isAtHomeStaple) && (
+                        <div className={styles.cardBox}>
+                          <div
+                            className={styles.sheetSub}
+                            style={{
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              marginBottom: 6,
+                              letterSpacing: '0.4px',
+                            }}
+                          >
+                            Likely already at home
+                          </div>
+                          {marketListItems
+                            .filter((i) => i.isAtHomeStaple)
+                            .map((item) => (
+                              <div
+                                key={item.key}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  padding: '7px 0',
+                                  fontSize: 13,
+                                  opacity: 0.82,
+                                }}
+                              >
+                                <span>{item.name}</span>
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    color: '#D9E5C3',
+                                    background: 'rgba(88,103,58,0.28)',
+                                    padding: '2px 8px',
+                                    borderRadius: 8,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  At home
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {marketListItems.length > 0 && (
+                  <div className={styles.sheetFooter}>
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        const txt = formatWebMarketListShareText(
+                          marketListItems,
+                          checkedMarketKeys,
+                          savedMeals.length +
+                            upcomingPlans.filter((p) => p.mode === 'home').length
+                        );
+                        if (canNativeShare) {
+                          navigator.share({ text: txt }).catch(() => {});
+                        } else {
+                          navigator.clipboard
+                            ?.writeText(txt)
+                            .then(() => showToast('Market list copied'))
+                            .catch(() => {});
+                        }
+                      }}
+                    >
+                      Share list
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

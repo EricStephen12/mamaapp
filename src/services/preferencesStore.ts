@@ -95,7 +95,7 @@ export const SUPPORTED_COUNTRIES: SupportedCountry[] = [
     currencyCode: 'USD',
     currencySymbol: '$',
     defaultWeeklyBudget: 85,
-    mamaGreeting: "State-side! We'll beat the $30 DoorDash trap together.",
+    mamaGreeting: "State-side! Cook in 15 mins or order smart — we keep your goal moving.",
     popularStaples: ['Tortillas', 'Eggs', 'Black Beans', 'Salsa', 'Hot Sauce', 'Pasta'],
   },
   {

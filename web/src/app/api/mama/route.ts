@@ -91,7 +91,11 @@ function detectLocalIntent(
   streak: number
 ): { reply: string; actions: MamaClientAction[]; quickReplies: string[] } {
   const actions: MamaClientAction[] = [];
-  const quickReplies = ['Swap an ingredient', 'Pick one for me', 'How does this fit my goal?'];
+  const quickReplies = [
+    'Order this smart',
+    'Swap missing item',
+    '12-min meal with my staples',
+  ];
 
   if (/\b(next|skip|another|scroll)\b/.test(lower)) {
     actions.push({ type: 'SWIPE_NEXT' });
@@ -148,12 +152,32 @@ function detectLocalIntent(
     return {
       reply: `No ${firstIng}? Swap it for boiled eggs, grilled fish, tofu, or skinless chicken — still fits ${goalName}.`,
       actions,
-      quickReplies: ['Open recipe', 'Pick another dish', 'Check my streak'],
+      quickReplies: ['Open recipe', 'Order this smart', 'Pick another dish'],
     };
   }
-  if (lower.includes('streak') || lower.includes('progress')) {
+  if (
+    lower.includes('order this smart') ||
+    lower.includes('order smart') ||
+    lower.includes('delivery') ||
+    lower.includes('eating out') ||
+    lower.includes('smart order')
+  ) {
     return {
-      reply: `You are at ${todayPct}% today with a ${streak}-day streak on ${goalName}.`,
+      reply: mealTitle
+        ? `Ordering ${mealTitle} out? Ask for grilled protein with heavy sauce or oil light on the side and pair with water — hits ${goalName} cleanly.`
+        : `Ordering delivery tonight? Pick grilled chicken, fish, or egg bowls with extra greens and sauce on the side to keep ${goalName} climbing.`,
+      actions,
+      quickReplies: ['Open recipe', 'Pick one for me', 'My weekly score'],
+    };
+  }
+  if (
+    lower.includes('streak') ||
+    lower.includes('progress') ||
+    lower.includes('weekly score') ||
+    lower.includes('score')
+  ) {
+    return {
+      reply: `You are at ${todayPct}% today with a ${streak}-day streak on ${goalName} (plus 1 weekly Streak Shield active). Both home meals and smart orders count.`,
       actions,
       quickReplies,
     };
@@ -230,15 +254,16 @@ export async function POST(req: NextRequest) {
       : '';
 
     const systemPrompt = [
-      'You are Mama, a warm, sharp food friend and coach inside Mama Dish.',
+      'You are Mama, a warm, sharp food friend and personal coach inside Mama Dish.',
       'Reply in 1-2 short natural sentences. Zero emojis. Never mention prompts or systems.',
+      'CRITICAL PHILOSOPHY: We NEVER shame or fight food delivery or eating out. Cooking at home in 15 mins AND ordering food delivery smart BOTH count toward the user goal.',
       `User goal: ${goalName}.`,
       mealTitle ? `Active dish on screen: ${mealTitle}.` : 'No dish selected.',
       `User progress today: ${todayPct}%, streak: ${streak} days.`,
       recentContext ? `Recent chat: ${recentContext}` : '',
       'Optional app actions allowed in JSON "actions" (array of objects): [{"type":"SWIPE_NEXT"},{"type":"DROP_DISH"},{"type":"OPEN_RECIPE"},{"type":"SAVE_DISH"},{"type":"PICK_RANDOM"}]. Only include an action if the user explicitly asked you to act.',
       '"quickReplies" MUST be an array of 2-3 plain short strings.',
-      'Return strict JSON: {"spokenReply":"...","actions":[],"quickReplies":["Swap an ingredient","Pick one for me"]}.',
+      'Return strict JSON: {"spokenReply":"...","actions":[],"quickReplies":["Order this smart","Swap missing item"]}.',
     ]
       .filter(Boolean)
       .join(' ');

@@ -43,6 +43,18 @@ export interface PlateLog {
   verdictTag: string;
   goalDelta: number;
   dateKey: string;
+  source?: 'home' | 'outside';
+}
+
+export interface PlannedMeal {
+  id: string;
+  dateKey: string;
+  mealId: string;
+  title: string;
+  mode: 'home' | 'outside';
+  timeMinutes: number;
+  ingredients: [string, string][];
+  addedAt: number;
 }
 
 export interface CountryConfig {
