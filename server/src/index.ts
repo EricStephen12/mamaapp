@@ -212,15 +212,25 @@ const ALLOWED_VIDEO_HOST_SUFFIXES = [
   '.tiktokcdn.com',
   '.tiktokcdn-us.com',
   '.tiktokcdn-eu.com',
+  '.tiktokcdn-in.com',
+  '.tiktokcdn-ap.com',
+  '.tiktokcdn-row.com',
   '.tiktokv.com',
   '.ibytedtos.com',
   '.byteoversea.com',
+  '.byteicdn.com',
+  '.bytecdn.cn',
+  '.muscdn.com',
+  '.akamaized.net',
   '.tikwm.com',
 ];
 
 function isAllowedVideoProxyUrl(raw: string): URL | null {
   try {
-    const parsed = new URL(raw);
+    const normalized = raw.startsWith('http://')
+      ? `https://${raw.slice('http://'.length)}`
+      : raw;
+    const parsed = new URL(normalized);
     if (parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
     const allowed = ALLOWED_VIDEO_HOST_SUFFIXES.some(

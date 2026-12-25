@@ -421,16 +421,21 @@ export class VideoService {
         }
         lastFailureReason = null;
 
+        const toHttps = (raw: unknown): string => {
+          const s = String(raw || '').trim();
+          return s.startsWith('http://') ? `https://${s.slice('http://'.length)}` : s;
+        };
+
         const mapItem = (v: any): VideoPoolItem => ({
           id: v.video_id || v.aweme_id || String(Date.now()),
-          videoUrl: v.play || v.wmplay,
-          coverUrl: v.cover || v.origin_cover || '',
+          videoUrl: toHttps(v.play || v.wmplay),
+          coverUrl: toHttps(v.cover || v.origin_cover || ''),
           title: v.title || dishName,
           duration: typeof v.duration === 'number' ? v.duration : 0,
           author: {
             nickname: v.author?.nickname || 'Food Creator',
             unique_id: v.author?.unique_id || 'chef',
-            avatar: v.author?.avatar,
+            avatar: v.author?.avatar ? toHttps(v.author.avatar) : undefined,
           },
           source: 'tiktok',
         });

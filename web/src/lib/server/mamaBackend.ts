@@ -17,15 +17,25 @@ export const ALLOWED_VIDEO_HOSTS = [
   '.tiktokcdn.com',
   '.tiktokcdn-us.com',
   '.tiktokcdn-eu.com',
+  '.tiktokcdn-in.com',
+  '.tiktokcdn-ap.com',
+  '.tiktokcdn-row.com',
   '.tiktokv.com',
   '.ibytedtos.com',
   '.byteoversea.com',
+  '.byteicdn.com',
+  '.bytecdn.cn',
+  '.muscdn.com',
+  '.akamaized.net',
   '.tikwm.com',
 ];
 
 export function isAllowedVideoUrl(raw: string): URL | null {
   try {
-    const parsed = new URL(raw);
+    const normalized = raw.startsWith('http://')
+      ? `https://${raw.slice('http://'.length)}`
+      : raw;
+    const parsed = new URL(normalized);
     if (parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
     return ALLOWED_VIDEO_HOSTS.some(
