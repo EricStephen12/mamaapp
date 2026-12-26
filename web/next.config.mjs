@@ -46,6 +46,7 @@ const securityHeaders = [
 ];
 
 const nextConfig = {
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
   productionBrowserSourceMaps: false,

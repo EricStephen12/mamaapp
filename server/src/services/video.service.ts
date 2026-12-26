@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'path';
+import { AI_CONFIG } from '../config/aiConfig.js';
 import { prisma } from '../db/prisma.js';
 
 // Load server/.env or root .env
@@ -294,6 +295,30 @@ export class VideoService {
     forceRefresh: boolean = false,
     options?: { goal?: string; mode?: string; excludeIds?: string[] },
   ): Promise<VideoResult | null> {
+    if (AI_CONFIG.videoProviderMode === 'disabled') {
+      lastFailureReason = 'not_configured';
+      return null;
+    }
+
+    if (AI_CONFIG.videoProviderMode === 'owned_mp4') {
+      const ownedBase = (process.env.OWNED_VIDEO_BASE_URL || '').trim().replace(/\/$/, '');
+      if (!ownedBase) {
+        lastFailureReason = 'not_configured';
+        return null;
+      }
+      const slug = this.normalizeCacheKey(dishName).replace(/\s+/g, '-');
+      return {
+        id: `owned-${slug}`,
+        videoUrl: `${ownedBase}/${encodeURIComponent(slug)}.mp4`,
+        coverUrl: `${ownedBase}/${encodeURIComponent(slug)}.jpg`,
+        title: dishName,
+        duration: 20,
+        author: { nickname: 'Mama Dish Kitchen', unique_id: 'mamadish' },
+        source: 'cache',
+        cached: true,
+      };
+    }
+
     const rapidApiKey = process.env.RAPIDAPI_KEY;
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
 

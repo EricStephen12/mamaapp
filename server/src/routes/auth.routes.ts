@@ -3,6 +3,11 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/prisma.js';
+import {
+  ensureKitchenPersistenceSchema,
+  isValidGuestId,
+  mergeGuestIntoUser,
+} from '../db/kitchenSchema.js';
 import { authRateLimiter } from '../middleware/rateLimiter.js';
 import { requireAuth, AuthRequest } from '../middleware/auth.middleware.js';
 import { EmailService } from '../services/email.service.js';
@@ -37,15 +42,20 @@ function sanitizeEmail(email: string) {
 
 /**
  * POST /api/auth/signup
- * Body: { name, email, password }
+ * Body: { name, email, password, guestId? }
+ * If an unclaimed guest User matches `guestId` (or `x-mama-guest-id`), upgrades it in-place
+ * so 100% of guest pantry, calendar, saved meals, decisions, memories, and scan count persist.
  */
 authRouter.post('/signup', authRateLimiter, async (req: Request, res: Response) => {
   try {
-    const { name, email, password } = req.body as {
+    await ensureKitchenPersistenceSchema();
+    const { name, email, password, guestId: bodyGuestId } = req.body as {
       name?: string;
       email?: string;
       password?: string;
+      guestId?: string;
     };
+    const rawGuestId = bodyGuestId || req.header('x-mama-guest-id');
 
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -68,13 +78,38 @@ authRouter.post('/signup', authRateLimiter, async (req: Request, res: Response) 
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await prisma.user.create({
-      data: {
-        email: cleanEmail,
-        name: (name?.trim()) || "Mama's Child",
-        passwordHash,
-      },
-    });
+    const cleanName = name?.trim() || "Mama's Child";
+
+    let user = null;
+    let guestMigrated = false;
+
+    if (isValidGuestId(rawGuestId)) {
+      const unclaimedGuest = await prisma.user.findUnique({
+        where: { guestId: rawGuestId.trim() },
+      });
+      if (unclaimedGuest && unclaimedGuest.email === null) {
+        user = await prisma.user.update({
+          where: { id: unclaimedGuest.id },
+          data: {
+            email: cleanEmail,
+            name: cleanName,
+            passwordHash,
+            guestId: null,
+          },
+        });
+        guestMigrated = true;
+      }
+    }
+
+    if (!user) {
+      user = await prisma.user.create({
+        data: {
+          email: cleanEmail,
+          name: cleanName,
+          passwordHash,
+        },
+      });
+    }
 
     const token = makeToken(user.id);
 
@@ -86,6 +121,7 @@ authRouter.post('/signup', authRateLimiter, async (req: Request, res: Response) 
     res.status(201).json({
       token,
       user: { id: user.id, email: user.email, name: user.name },
+      guestMigrated,
     });
   } catch (err) {
     console.error('[AUTH] /signup error:', err);
@@ -95,11 +131,18 @@ authRouter.post('/signup', authRateLimiter, async (req: Request, res: Response) 
 
 /**
  * POST /api/auth/signin
- * Body: { email, password }
+ * Body: { email, password, guestId? }
+ * If an unclaimed guest User matches `guestId` (or `x-mama-guest-id`), merges guest data into the account.
  */
 authRouter.post('/signin', authRateLimiter, async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body as { email?: string; password?: string };
+    await ensureKitchenPersistenceSchema();
+    const { email, password, guestId: bodyGuestId } = req.body as {
+      email?: string;
+      password?: string;
+      guestId?: string;
+    };
+    const rawGuestId = bodyGuestId || req.header('x-mama-guest-id');
 
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
@@ -119,10 +162,17 @@ authRouter.post('/signin', authRateLimiter, async (req: Request, res: Response) 
       return;
     }
 
+    let guestMigrated = false;
+    if (isValidGuestId(rawGuestId)) {
+      const mergeRes = await mergeGuestIntoUser(rawGuestId.trim(), user.id);
+      guestMigrated = mergeRes.merged;
+    }
+
     const token = makeToken(user.id);
     res.json({
       token,
       user: { id: user.id, email: user.email, name: user.name },
+      guestMigrated,
     });
   } catch (err) {
     console.error('[AUTH] /signin error:', err);

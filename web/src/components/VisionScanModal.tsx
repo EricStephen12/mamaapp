@@ -15,7 +15,12 @@ import {
   ScanLine,
   X,
 } from 'lucide-react';
-import type { GoalId, VisionScanResult, VisionScanTarget } from '@/lib/types';
+import type {
+  GoalId,
+  PantryItemRecord,
+  VisionScanResult,
+  VisionScanTarget,
+} from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
 interface VisionScanModalProps {
@@ -26,7 +31,7 @@ interface VisionScanModalProps {
   onClose: () => void;
   onConsumedScan: () => void;
   onLogScannedPlate: (result: VisionScanResult) => void;
-  onApplyIngredients: (items: string[]) => void;
+  onApplyIngredients: (items: string[], pantryItems?: PantryItemRecord[]) => void;
 }
 
 interface CompressedFrame {
@@ -779,9 +784,22 @@ export function VisionScanModal({
               {result.scanTarget === 'ingredients' ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    onApplyIngredients(editableItems.length ? editableItems : [result.dishName])
-                  }
+                  onClick={() => {
+                    const chosen = editableItems.length ? editableItems : [result.dishName];
+                    const chosenSet = new Set(chosen.map((c) => c.toLowerCase()));
+                    const structured = (result.pantryItems || []).filter((p) =>
+                      chosenSet.has(p.name.toLowerCase())
+                    );
+                    const finalRecords: PantryItemRecord[] =
+                      structured.length > 0
+                        ? structured
+                        : chosen.map((name) => ({
+                            name,
+                            quantity: null,
+                            category: 'pantryStaples',
+                          }));
+                    onApplyIngredients(chosen, finalRecords);
+                  }}
                   style={{
                     flex: 1,
                     height: 46,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { WEB_AI_CONFIG } from '@/lib/server/aiConfig';
 import { BACKEND_URL, isAllowedVideoUrl } from '@/lib/server/mamaBackend';
 import { isGoalId } from '@/lib/server/catalog';
 
@@ -108,6 +109,47 @@ async function tryDirectRapidApiVideo(
 
 export async function POST(req: NextRequest) {
   try {
+    if (WEB_AI_CONFIG.videoProviderMode === 'disabled') {
+      return NextResponse.json({
+        success: false,
+        video: null,
+        alternates: [],
+        reason: 'provider_disabled',
+      });
+    }
+
+    if (WEB_AI_CONFIG.videoProviderMode === 'owned_mp4') {
+      const ownedBase = (process.env.OWNED_VIDEO_BASE_URL || '').trim().replace(/\/$/, '');
+      if (!ownedBase) {
+        return NextResponse.json({
+          success: false,
+          video: null,
+          alternates: [],
+          reason: 'not_configured',
+        });
+      }
+      const bodyForOwned = (await req.json().catch(() => ({}))) as { dish?: string };
+      const rawDish = typeof bodyForOwned.dish === 'string' ? bodyForOwned.dish.trim() : '';
+      if (!rawDish) {
+        return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
+      }
+      const slug = rawDish
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .trim()
+        .replace(/\s+/g, '-');
+      return NextResponse.json({
+        success: true,
+        video: {
+          id: `owned-${slug}`,
+          streamUrl: `${ownedBase}/${encodeURIComponent(slug)}.mp4`,
+          coverUrl: `${ownedBase}/${encodeURIComponent(slug)}.jpg`,
+          author: 'mamadish',
+        },
+        alternates: [],
+      });
+    }
+
     const body = (await req.json().catch(() => ({}))) as {
       dish?: string;
       goal?: string;

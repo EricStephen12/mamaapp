@@ -2,10 +2,11 @@ import express, { Request, Response } from 'express';
 import { Readable } from 'node:stream';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import { AI_CONFIG } from './config/aiConfig.js';
 import { apiRouter } from './routes/api.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { mamaRouter } from './routes/mama.routes.js';
-import { requireAuth } from './middleware/auth.middleware.js';
+import { requireAuthOrGuest } from './middleware/auth.middleware.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
 dotenv.config();
@@ -51,8 +52,8 @@ app.use(cors((req, cb) => {
   if (!origin || allowedOrigins.includes(origin)) {
     cb(null, {
       origin: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Mama-Guest-Id', 'X-Mama-Country'],
       credentials: true,
     });
     return;
@@ -85,7 +86,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
     groqConfigured: !!process.env.GROQ_API_KEY,
     openRouterConfigured: !!(process.env.OPENROUTER_API_KEY || process.env.EXPO_PUBLIC_OPENROUTER_API_KEY),
     dbConfigured: !!process.env.DATABASE_URL,
-    aiRouting: 'openrouter-llama-v3',
+    visionModel: AI_CONFIG.visionPrimaryModel,
+    chatModel: AI_CONFIG.textPrimaryModel,
+    videoProviderMode: AI_CONFIG.videoProviderMode,
   });
 });
 
@@ -352,8 +355,8 @@ app.all(['/api/meals/recommendations', '/api/recommendations'], async (req: Requ
   }
 });
 
-// ─── Protected API Routes (auth required — reads/writes user data) ────────────
-app.use('/api', requireAuth as express.RequestHandler, apiRouter);
+// ─── Persistent Kitchen API Routes (JWT account OR X-Mama-Guest-Id guest) ─────
+app.use('/api', requireAuthOrGuest as express.RequestHandler, apiRouter);
 
 // ─── Root Info ────────────────────────────────────────────────────────────────
 app.get('/', (_req: Request, res: Response) => {

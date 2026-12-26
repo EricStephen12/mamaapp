@@ -1,16 +1,124 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { BACKEND_URL } from '@/lib/server/mamaBackend';
+import { WEB_AI_CONFIG } from '@/lib/server/aiConfig';
+import {
+  BACKEND_URL,
+  getActorContext,
+  getGuestCookieOptions,
+  GUEST_COOKIE,
+} from '@/lib/server/mamaBackend';
+import {
+  loadActorKitchenState,
+  patchActorKitchenState,
+} from '@/lib/server/kitchenStateStore';
 import { getGoalLabel, isGoalId } from '@/lib/server/catalog';
-import { callServerOpenRouterJson } from '@/lib/server/openrouter';
-import type { VisionScanResult, VisionScanTarget } from '@/lib/types';
+import {
+  callServerOpenRouterJsonDetailed,
+  type OpenRouterFailureReason,
+} from '@/lib/server/openrouter';
+import type { PantryItemRecord, VisionScanResult, VisionScanTarget } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 const KNOWN_FOOD_WORDS =
-  /\b(rice|jollof|chicken|fish|salmon|mackerel|catfish|sardine|tuna|shrimp|egg|eggs|omelette|plantain|dodo|yam|potato|pasta|spaghetti|noodle|indomie|soup|stew|beans|lentil|chickpea|tofu|beef|steak|meat|goat|turkey|pork|bacon|bread|toast|sandwich|burger|pizza|fries|salad|greens|spinach|avocado|tomato|cucumber|oat|oats|yogurt|berry|fruit|banana|apple|peanut|milk|cheese|butter|curry|wrap|shawarma|akara|moi|garri|eba|fufu|amala|egusi|okra|suya|chapati|waakye|porridge|cereal|pancake|waffle|tea|coffee|smoothie)\b/i;
+  /\b(rice|jollof|chicken|fish|salmon|mackerel|catfish|sardine|tuna|shrimp|egg|eggs|omelette|plantain|dodo|yam|potato|pasta|spaghetti|noodle|indomie|soup|stew|beans|lentil|chickpea|tofu|beef|steak|meat|goat|turkey|pork|bacon|bread|toast|sandwich|burger|pizza|fries|salad|greens|spinach|ugu|avocado|tomato|tomatoes|onion|onions|pepper|peppers|rodo|garlic|ginger|oil|palm|cucumber|oat|oats|yogurt|berry|fruit|banana|apple|peanut|milk|cheese|butter|curry|wrap|shawarma|akara|moi|garri|eba|fufu|amala|egusi|okra|suya|chapati|waakye|porridge|cereal|pancake|waffle|tea|coffee|smoothie|flour|sugar|salt)\b/i;
 
 const NON_FOOD_WORDS =
   /\b(black|blank|nothing|empty|dark|wall|desk|floor|phone|hand|face|laptop|screen|test|asdf|qwerty|none)\b/i;
+
+function normalizePantryItems(
+  rawPantry: unknown,
+  rawDetected: unknown,
+  maxItems: number
+): { detectedItems: string[]; pantryItems: PantryItemRecord[] } {
+  const pantryItems: PantryItemRecord[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(rawPantry)) {
+    for (const entry of rawPantry) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const qtyRaw =
+        typeof obj.quantity === 'string' && obj.quantity.trim()
+          ? obj.quantity.trim()
+          : typeof obj.amount === 'string' && obj.amount.trim()
+          ? obj.amount.trim()
+          : '1 portion';
+      pantryItems.push({
+        name,
+        quantity: qtyRaw,
+        unit: typeof obj.unit === 'string' && obj.unit.trim() ? obj.unit.trim() : null,
+        category:
+          typeof obj.category === 'string' && obj.category.trim()
+            ? obj.category.trim()
+            : 'pantryStaples',
+        spoilDays:
+          typeof obj.spoilDays === 'number' && Number.isFinite(obj.spoilDays)
+            ? Math.max(1, Math.round(obj.spoilDays))
+            : null,
+      });
+      if (pantryItems.length >= maxItems) break;
+    }
+  }
+
+  if (Array.isArray(rawDetected)) {
+    for (const raw of rawDetected) {
+      const text = String(raw || '').trim();
+      if (!text) continue;
+      // Split "4 medium tomatoes" or "Tomatoes (4 medium)" if quantity wasn't in pantryItems
+      const parenMatch = text.match(/^(.+?)\s*\(([^)]+)\)$/);
+      const name = (parenMatch ? parenMatch[1] : text).trim();
+      const qty = parenMatch ? parenMatch[2].trim() : '1 item';
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pantryItems.push({
+        name,
+        quantity: qty,
+        category: 'pantryStaples',
+      });
+      if (pantryItems.length >= maxItems) break;
+    }
+  }
+
+  return {
+    detectedItems: pantryItems.map((p) => p.name).slice(0, maxItems),
+    pantryItems: pantryItems.slice(0, maxItems),
+  };
+}
+
+function parseTypedIngredientItem(raw: string): PantryItemRecord | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  // Support "6 eggs", "2 cups rice", or "Eggs (6 large)"
+  const paren = cleaned.match(/^(.+?)\s*\(([^)]+)\)$/);
+  if (paren) {
+    return {
+      name: paren[1].trim(),
+      quantity: paren[2].trim() || '1 item',
+      category: 'pantryStaples',
+    };
+  }
+  const leadingQty = cleaned.match(
+    /^(\d+(?:\.\d+)?(?:\s*(?:pcs|pieces|large|medium|small|cups?|tbsp|tsp|g|kg|oz|lb|bunche?s?|packs?|cans?|bottles?|cartons?|cloves?|slices?|fingers?))?)\s+(.+)$/i
+  );
+  if (leadingQty) {
+    return {
+      name: leadingQty[2].trim(),
+      quantity: leadingQty[1].trim(),
+      category: 'pantryStaples',
+    };
+  }
+  return {
+    name: cleaned,
+    quantity: '1 portion',
+    category: 'pantryStaples',
+  };
+}
 
 function scoreTypedFood(
   target: VisionScanTarget,
@@ -22,36 +130,41 @@ function scoreTypedFood(
     return {
       ok: false,
       reason:
-        "That doesn't look like a food item — type the actual dish or ingredients (e.g. \"Jollof rice and chicken\" or \"eggs, spinach, tomatoes\").",
+        'That does not look like food — enter real ingredients or a dish name (for example: "6 eggs, 4 tomatoes, plantain").',
     };
   }
   if (!KNOWN_FOOD_WORDS.test(cleanHint) && cleanHint.split(/\s+/).length < 2) {
     return {
       ok: false,
       reason:
-        'Could not recognize that dish — enter a clearer food name (e.g. "grilled fish and rice" or "boiled eggs").',
+        'Could not recognize that food item — enter a clearer ingredient or dish name (for example: "grilled fish and rice" or "6 eggs, spinach").',
     };
   }
 
   if (target === 'ingredients') {
-    const parsed = cleanHint
+    const items = cleanHint
       .split(/[,;\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 8);
+      .map(parseTypedIngredientItem)
+      .filter((x): x is PantryItemRecord => Boolean(x && x.name))
+      .slice(0, WEB_AI_CONFIG.scanMaxItems);
+
     return {
       ok: true,
       result: {
         isFood: true,
         scanTarget: 'ingredients',
         dishName: 'Kitchen Ingredients',
-        detectedItems: parsed,
+        detectedItems: items.map((i) => i.name),
+        pantryItems: items,
         goalFitScore: 86,
         goalDelta: 34,
         proteinEstimate: '~30g potential',
         impactTag: `Ready for ${goalLabel}`,
-        quickFixTip: 'Keep cooking oil light and pair protein with greens.',
-        mamaVerdict: `Using ${parsed.join(', ')} — matching your feed to what you have.`,
+        quickFixTip: 'Review quantities below, adjust anything needed, and save to your pantry.',
+        mamaVerdict: `Spotted ${items
+          .slice(0, 4)
+          .map((i) => (i.quantity ? `${i.name} (${i.quantity})` : i.name))
+          .join(', ')}.`,
       },
     };
   }
@@ -85,7 +198,31 @@ function scoreTypedFood(
   };
 }
 
+function explainVisionFailure(reason?: OpenRouterFailureReason): string {
+  if (reason === 'insufficient_credits') {
+    return 'Camera scan failed because the AI vision key is out of credits on OpenRouter. Top up credits or add your pantry items manually below.';
+  }
+  if (reason === 'missing_key' || reason === 'auth_error') {
+    return 'Camera scan failed because the server AI vision key is missing or invalid. Check OPENROUTER_API_KEY or add your pantry items manually.';
+  }
+  if (reason === 'rate_limited') {
+    return 'Vision AI is busy right now (rate limit reached). Wait a few seconds and scan again.';
+  }
+  if (reason === 'parse_error') {
+    return 'Could not read the ingredients clearly from that photo. Move closer in good light and scan again.';
+  }
+  return 'Camera scan could not reach the vision AI service. Check your connection and try again, or add items manually.';
+}
+
 export async function POST(req: NextRequest) {
+  const ctx = await getActorContext();
+  const attachGuestCookie = (res: NextResponse) => {
+    if (ctx.mintedGuest) {
+      res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+    }
+    return res;
+  };
+
   try {
     const body = (await req.json().catch(() => ({}))) as {
       imageBase64?: string;
@@ -97,222 +234,304 @@ export async function POST(req: NextRequest) {
     const goal = isGoalId(body.goal) ? body.goal : 'balanced';
     const goalLabel = getGoalLabel(goal);
     const target: VisionScanTarget =
-      body.scanTarget === 'ingredients' ? 'ingredients' : 'plate';
+      body.scanTarget === 'plate' ? 'plate' : 'ingredients';
     const hint = typeof body.textHint === 'string' ? body.textHint.trim().slice(0, 220) : '';
     const rawImg = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
 
     if (!rawImg && !hint) {
-      return NextResponse.json(
-        { error: 'Snap a clear photo of your food or type what is on your plate.' },
-        { status: 400 }
+      return attachGuestCookie(
+        NextResponse.json(
+          { error: 'Snap a clear photo of your food or kitchen ingredients first.' },
+          { status: 400 }
+        )
       );
     }
 
-    if (rawImg && rawImg.length > 3_800_000) {
-      return NextResponse.json({ error: 'Image is too large.' }, { status: 413 });
+    if (rawImg && rawImg.length > 4_200_000) {
+      return attachGuestCookie(
+        NextResponse.json(
+          { error: 'That photo is too large. Please snap or pick a smaller photo.' },
+          { status: 413 }
+        )
+      );
     }
 
+    // Server-enforced 2-scan limit for guests & free accounts
+    const state = await loadActorKitchenState(ctx);
+    const limit = WEB_AI_CONFIG.freeGuestScanLimit;
+    const currentScansUsed = state.actor.scansUsed || 0;
+    const isPro = Boolean(state.actor.isPro);
+
+    if (!isPro && currentScansUsed >= limit) {
+      return attachGuestCookie(
+        NextResponse.json(
+          {
+            error: `You've used all ${limit} free scans. Sign up or upgrade for more scans, or edit your pantry items manually.`,
+            code: 'SCAN_LIMIT_REACHED',
+            limitReached: true,
+            scansUsed: currentScansUsed,
+            scansRemaining: 0,
+          },
+          { status: 429 }
+        )
+      );
+    }
+
+    const maxItems = WEB_AI_CONFIG.scanMaxItems;
     const systemPrompt = [
-      'You are Mama, an honest food & nutrition vision coach.',
+      'You are Mama, an accurate kitchen ingredient & food vision assistant.',
       `User goal: ${goalLabel}. Scan mode: ${target}.`,
-      'CRITICAL RULE: If the image is dark, blurry, blank, a person, a wall, a screen, or does NOT clearly show real food or kitchen ingredients, you MUST return {"isFood":false,"dishName":"No food detected","detectedItems":[],"goalFitScore":0,"goalDelta":0,"proteinEstimate":"0g","impactTag":"Not Food","quickFixTip":"Point the camera at a well-lit plate or ingredients.","mamaVerdict":"I cannot see any food in this photo — turn on a light and point straight at your meal."}.',
-      'Only if real food/ingredients are clearly visible, return strict JSON:',
-      '{"isFood":true,"dishName":"...","detectedItems":["..."],"goalFitScore":85,"goalDelta":34,"proteinEstimate":"~32g protein","impactTag":"Strong Fit","quickFixTip":"...","mamaVerdict":"1 short sentence, zero emojis"}',
+      'Recognize both global and regional West African / Caribbean / Asian staples accurately (e.g. ugu/fluted pumpkin leaves, ata rodo/scotch bonnet, ripe/unripe plantain, yam, egusi, smoked fish, palm oil, garri, beans, eggs, chicken, herbs).',
+      'CRITICAL RULE: If the image is dark, blurry, blank, a person, a wall, a screen, or does NOT clearly show real food or kitchen ingredients, you MUST return {"isFood":false,"dishName":"No food detected","detectedItems":[],"pantryItems":[],"goalFitScore":0,"goalDelta":0,"proteinEstimate":"0g","impactTag":"Not Food","quickFixTip":"Point the camera at well-lit ingredients or food.","mamaVerdict":"No clear food or ingredients spotted — turn on a light and point straight at your kitchen items."}.',
+      `Only if real food/ingredients are clearly visible, identify up to ${maxItems} distinct items and ALWAYS estimate a practical quantity for each item (e.g. "6 large", "4 medium", "1 bunch", "~500g", "half carton", "3 fingers"). Return strict JSON (no markdown fences):`,
+      '{"isFood":true,"dishName":"Kitchen Ingredients","detectedItems":["Eggs","Roma Tomatoes"],"pantryItems":[{"name":"Eggs","quantity":"6 large","category":"proteins","spoilDays":14},{"name":"Roma Tomatoes","quantity":"4 medium","category":"freshProduce","spoilDays":4}],"goalFitScore":85,"goalDelta":34,"proteinEstimate":"~32g protein","impactTag":"Strong Fit","quickFixTip":"...","mamaVerdict":"1 short sentence, zero emojis"}',
     ].join(' ');
 
     if (rawImg) {
+      // 1. Try primary Mama backend (Neon Postgres + server-side scan counter)
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
+        const timer = setTimeout(() => controller.abort(), 16000);
         const upstream = await fetch(`${BACKEND_URL}/api/mama/scan`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            ...ctx.headers,
+            'Content-Type': 'application/json',
+          },
           body: JSON.stringify({
             imageBase64: rawImg,
             systemPrompt,
+            maxTokens: WEB_AI_CONFIG.scanMaxTokens,
             userPrompt: hint
-              ? `Analyze this ${target} photo (user note: ${hint}) for ${goalLabel}. Reject if no food is clearly visible.`
-              : `Analyze this ${target} photo for ${goalLabel}. Reject with isFood:false if dark, blank, or not food.`,
+              ? `Analyze this ${target} photo (user note: ${hint}) and estimate quantities for each ingredient. Reject with isFood:false if no food is clearly visible.`
+              : `Analyze this ${target} photo and estimate quantities for each ingredient. Reject with isFood:false if dark, blank, or not food.`,
           }),
           signal: controller.signal,
           cache: 'no-store',
         });
         clearTimeout(timer);
 
-        if (upstream.ok) {
-          const json = (await upstream.json()) as { result?: Partial<VisionScanResult> };
-          const r = json?.result;
-          if (r && r.isFood === false) {
-            return NextResponse.json(
+        if (upstream.status === 429) {
+          const limitJson = (await upstream.json().catch(() => ({}))) as {
+            error?: string;
+            scansUsed?: number;
+          };
+          return attachGuestCookie(
+            NextResponse.json(
               {
                 error:
-                  r.mamaVerdict ||
-                  'No clear food spotted in that photo — point your camera at a well-lit plate and try again.',
-                notFood: true,
+                  limitJson.error ||
+                  `You've used all ${limit} free scans. Sign up or upgrade for more scans, or edit your pantry manually.`,
+                code: 'SCAN_LIMIT_REACHED',
+                limitReached: true,
+                scansUsed: limitJson.scansUsed ?? limit,
+                scansRemaining: 0,
               },
-              { status: 422 }
+              { status: 429 }
+            )
+          );
+        }
+
+        if (upstream.ok) {
+          const json = (await upstream.json()) as {
+            result?: Partial<VisionScanResult>;
+            scansUsed?: number;
+            scansRemaining?: number;
+          };
+          const r = json?.result;
+          if (r && r.isFood === false) {
+            return attachGuestCookie(
+              NextResponse.json(
+                {
+                  error:
+                    r.mamaVerdict ||
+                    'No clear food or ingredients spotted in that photo — turn on a light and point straight at your kitchen items.',
+                  notFood: true,
+                  scansUsed: currentScansUsed,
+                  scansRemaining: isPro ? 999 : Math.max(0, limit - currentScansUsed),
+                },
+                { status: 422 }
+              )
             );
           }
-          if (r && typeof r.dishName === 'string' && r.dishName.trim()) {
+          if (
+            r &&
+            ((typeof r.dishName === 'string' && r.dishName.trim()) ||
+              (Array.isArray(r.pantryItems) && r.pantryItems.length > 0) ||
+              (Array.isArray(r.detectedItems) && r.detectedItems.length > 0))
+          ) {
+            const normalized = normalizePantryItems(r.pantryItems, r.detectedItems, maxItems);
+            const fallbackTitle =
+              target === 'ingredients'
+                ? 'Kitchen Ingredients'
+                : normalized.detectedItems[0] || 'Scanned Meal';
+            const dishName =
+              typeof r.dishName === 'string' && r.dishName.trim() ? r.dishName.trim() : fallbackTitle;
+            const nextScansUsed =
+              typeof json.scansUsed === 'number' ? json.scansUsed : currentScansUsed + 1;
+            if (typeof json.scansUsed !== 'number') {
+              await patchActorKitchenState(ctx, { incrementScans: true });
+            }
+
             const result: VisionScanResult = {
               isFood: true,
               scanTarget: target,
-              dishName: r.dishName,
-              detectedItems: Array.isArray(r.detectedItems)
-                ? r.detectedItems.map(String).slice(0, 10)
-                : [],
+              dishName,
+              detectedItems: normalized.detectedItems,
+              pantryItems: normalized.pantryItems,
               goalFitScore: Math.max(0, Math.min(100, Number(r.goalFitScore) || 80)),
               goalDelta: Math.max(5, Math.min(50, Number(r.goalDelta) || 34)),
-              proteinEstimate: typeof r.proteinEstimate === 'string' ? r.proteinEstimate : '~28g protein',
+              proteinEstimate:
+                typeof r.proteinEstimate === 'string' ? r.proteinEstimate : '~28g protein',
               impactTag: typeof r.impactTag === 'string' ? r.impactTag : `Fits ${goalLabel}`,
-              quickFixTip: typeof r.quickFixTip === 'string' ? r.quickFixTip : 'Pair with water and greens.',
+              quickFixTip:
+                typeof r.quickFixTip === 'string' ? r.quickFixTip : 'Pair with water and greens.',
               mamaVerdict:
                 typeof r.mamaVerdict === 'string'
                   ? r.mamaVerdict
-                  : `${r.dishName} checked against ${goalLabel}.`,
+                  : `Spotted ${normalized.pantryItems.length} item${
+                      normalized.pantryItems.length === 1 ? '' : 's'
+                    } in your kitchen.`,
             };
-            return NextResponse.json({ success: true, result });
+            return attachGuestCookie(
+              NextResponse.json({
+                success: true,
+                result,
+                scansUsed: nextScansUsed,
+                scansRemaining: isPro ? 999 : Math.max(0, limit - nextScansUsed),
+              })
+            );
           }
         }
       } catch {
-        // Vision AI upstream unreachable or out of credits — try server-only OPENROUTER_API_KEY in web/.env.local!
+        // Upstream unreachable — fall through to server-only OPENROUTER_API_KEY
       }
 
+      // 2. Direct server-only OpenRouter vision scan
       const directDataUrl = rawImg.startsWith('data:')
         ? rawImg
         : `data:image/jpeg;base64,${rawImg}`;
-      const directVision = await callServerOpenRouterJson<Partial<VisionScanResult>>({
+      const directOutcome = await callServerOpenRouterJsonDetailed<Partial<VisionScanResult>>({
         systemPrompt,
         userPrompt: hint
-          ? `Analyze this ${target} photo (user note: ${hint}) for ${goalLabel}. Reject if no food is clearly visible.`
-          : `Analyze this ${target} photo for ${goalLabel}. Reject with isFood:false if dark, blank, or not food.`,
+          ? `Analyze this ${target} photo (user note: ${hint}) and estimate quantities for each visible ingredient. Reject with isFood:false if no food is clearly visible.`
+          : `Analyze this ${target} photo and estimate quantities for each visible ingredient. Reject with isFood:false if dark, blank, or not food.`,
         imageDataUrl: directDataUrl,
-        maxTokens: 360,
+        maxTokens: WEB_AI_CONFIG.scanMaxTokens,
       });
 
+      const directVision = directOutcome.data;
       if (directVision) {
         if (directVision.isFood === false) {
-          return NextResponse.json(
-            {
-              error:
-                directVision.mamaVerdict ||
-                'No clear food spotted in that photo — point your camera at a well-lit plate and try again.',
-              notFood: true,
-            },
-            { status: 422 }
+          return attachGuestCookie(
+            NextResponse.json(
+              {
+                error:
+                  directVision.mamaVerdict ||
+                  'No clear food or ingredients spotted in that photo — point your camera at well-lit food and try again.',
+                notFood: true,
+                scansUsed: currentScansUsed,
+                scansRemaining: isPro ? 999 : Math.max(0, limit - currentScansUsed),
+              },
+              { status: 422 }
+            )
           );
         }
-        if (typeof directVision.dishName === 'string' && directVision.dishName.trim()) {
-          return NextResponse.json({
-            success: true,
-            result: {
-              isFood: true,
-              scanTarget: target,
-              dishName: directVision.dishName,
-              detectedItems: Array.isArray(directVision.detectedItems)
-                ? directVision.detectedItems.map(String).slice(0, 10)
-                : [],
-              goalFitScore: Math.max(0, Math.min(100, Number(directVision.goalFitScore) || 80)),
-              goalDelta: Math.max(5, Math.min(50, Number(directVision.goalDelta) || 34)),
-              proteinEstimate:
-                typeof directVision.proteinEstimate === 'string'
-                  ? directVision.proteinEstimate
-                  : '~28g protein',
-              impactTag:
-                typeof directVision.impactTag === 'string'
-                  ? directVision.impactTag
-                  : `Fits ${goalLabel}`,
-              quickFixTip:
-                typeof directVision.quickFixTip === 'string'
-                  ? directVision.quickFixTip
-                  : 'Pair with water and greens.',
-              mamaVerdict:
-                typeof directVision.mamaVerdict === 'string'
-                  ? directVision.mamaVerdict
-                  : `${directVision.dishName} checked against ${goalLabel}.`,
-            } satisfies VisionScanResult,
-          });
+        if (
+          (typeof directVision.dishName === 'string' && directVision.dishName.trim()) ||
+          (Array.isArray(directVision.pantryItems) && directVision.pantryItems.length > 0) ||
+          (Array.isArray(directVision.detectedItems) && directVision.detectedItems.length > 0)
+        ) {
+          const normalized = normalizePantryItems(
+            directVision.pantryItems,
+            directVision.detectedItems,
+            maxItems
+          );
+          const fallbackTitle =
+            target === 'ingredients'
+              ? 'Kitchen Ingredients'
+              : normalized.detectedItems[0] || 'Scanned Meal';
+          const dishName =
+            typeof directVision.dishName === 'string' && directVision.dishName.trim()
+              ? directVision.dishName.trim()
+              : fallbackTitle;
+
+          const updatedState = await patchActorKitchenState(ctx, { incrementScans: true });
+          const nextScansUsed = updatedState.actor.scansUsed;
+
+          return attachGuestCookie(
+            NextResponse.json({
+              success: true,
+              result: {
+                isFood: true,
+                scanTarget: target,
+                dishName,
+                detectedItems: normalized.detectedItems,
+                pantryItems: normalized.pantryItems,
+                goalFitScore: Math.max(0, Math.min(100, Number(directVision.goalFitScore) || 80)),
+                goalDelta: Math.max(5, Math.min(50, Number(directVision.goalDelta) || 34)),
+                proteinEstimate:
+                  typeof directVision.proteinEstimate === 'string'
+                    ? directVision.proteinEstimate
+                    : '~28g protein',
+                impactTag:
+                  typeof directVision.impactTag === 'string'
+                    ? directVision.impactTag
+                    : `Fits ${goalLabel}`,
+                quickFixTip:
+                  typeof directVision.quickFixTip === 'string'
+                    ? directVision.quickFixTip
+                    : 'Pair with water and greens.',
+                mamaVerdict:
+                  typeof directVision.mamaVerdict === 'string'
+                    ? directVision.mamaVerdict
+                    : `Spotted ${normalized.pantryItems.length} item${
+                        normalized.pantryItems.length === 1 ? '' : 's'
+                      } in your kitchen.`,
+              } satisfies VisionScanResult,
+              scansUsed: nextScansUsed,
+              scansRemaining: isPro ? 999 : Math.max(0, limit - nextScansUsed),
+            })
+          );
         }
       }
 
-      // If user ALSO typed what the dish is alongside the photo, score their typed dish honestly
-      if (hint) {
-        const typed = scoreTypedFood(target, goalLabel, hint);
-        if (!typed.ok) {
-          return NextResponse.json({ error: typed.reason }, { status: 422 });
-        }
-        return NextResponse.json({ success: true, result: typed.result });
-      }
-
-      // NEVER fake a positive score on an unverified photo! Tell the user honestly.
-      return NextResponse.json(
-        {
-          error:
-            'Live camera vision AI is temporarily offline on the server (OpenRouter/Groq key needs credits) — type your dish name below to score it right now.',
-          visionOffline: true,
-        },
-        { status: 503 }
+      return attachGuestCookie(
+        NextResponse.json(
+          {
+            error: explainVisionFailure(directOutcome.errorReason),
+            visionOffline: true,
+            reason: directOutcome.errorReason,
+            scansUsed: currentScansUsed,
+            scansRemaining: isPro ? 999 : Math.max(0, limit - currentScansUsed),
+          },
+          { status: 503 }
+        )
       );
     }
 
-    // Text-only scan: try live AI first, then strict food-word validator (never accepts "black" / gibberish)
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      const upstream = await fetch(`${BACKEND_URL}/api/mama/turn`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemPrompt,
-          userPrompt: `User typed this ${target}: "${hint}". If this is not real food, set isFood:false.`,
-          maxTokens: 260,
-        }),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      clearTimeout(timer);
-
-      if (upstream.ok) {
-        const json = (await upstream.json()) as { result?: Partial<VisionScanResult> };
-        const r = json?.result;
-        if (r && r.isFood === false) {
-          return NextResponse.json(
-            { error: r.mamaVerdict || 'That does not look like food — enter a real dish or ingredient.' },
-            { status: 422 }
-          );
-        }
-        if (r && typeof r.dishName === 'string' && r.dishName.trim()) {
-          const fallback = scoreTypedFood(target, goalLabel, hint);
-          const base = fallback.ok
-            ? fallback.result
-            : {
-                isFood: true,
-                scanTarget: target,
-                dishName: r.dishName,
-                detectedItems: [hint],
-                goalFitScore: 78,
-                goalDelta: 28,
-                proteinEstimate: '~24g protein',
-                impactTag: `Fits ${goalLabel}`,
-                quickFixTip: 'Pair with water and greens.',
-                mamaVerdict: `${r.dishName} checked for ${goalLabel}.`,
-              };
-          return NextResponse.json({
-            success: true,
-            result: { ...base, ...r, isFood: true, scanTarget: target },
-          });
-        }
-      }
-    } catch {
-      // Fall through to strict typed food scorer
-    }
-
+    // Text-only scan fallback
     const typed = scoreTypedFood(target, goalLabel, hint);
     if (!typed.ok) {
-      return NextResponse.json({ error: typed.reason }, { status: 422 });
+      return attachGuestCookie(NextResponse.json({ error: typed.reason }, { status: 422 }));
     }
-    return NextResponse.json({ success: true, result: typed.result });
+    const updatedState = await patchActorKitchenState(ctx, { incrementScans: true });
+    const nextScansUsed = updatedState.actor.scansUsed;
+
+    return attachGuestCookie(
+      NextResponse.json({
+        success: true,
+        result: typed.result,
+        scansUsed: nextScansUsed,
+        scansRemaining: isPro ? 999 : Math.max(0, limit - nextScansUsed),
+      })
+    );
   } catch {
-    return NextResponse.json({ error: 'Scan failed. Please try again.' }, { status: 500 });
+    return attachGuestCookie(
+      NextResponse.json(
+        { error: 'Scan failed unexpectedly. Please check your connection and try again.' },
+        { status: 500 }
+      )
+    );
   }
 }

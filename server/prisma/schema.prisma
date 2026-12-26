@@ -8,24 +8,30 @@ generator client {
 }
 
 model User {
-  id              String         @id @default(cuid())
-  email           String?        @unique
+  id              String          @id @default(cuid())
+  email           String?         @unique
+  guestId         String?         @unique
   passwordHash    String?
-  name            String         @default("Mama's Child")
-  country         String         @default("NG")
-  countryName     String         @default("Nigeria")
-  currencyCode    String         @default("NGN")
-  currencySymbol  String         @default("₦")
-  weeklyBudget    Float          @default(35000)
-  spentThisWeek   Float          @default(0)
-  remainingDays   Int            @default(7)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  name            String          @default("Mama's Child")
+  country         String          @default("NG")
+  countryName     String          @default("Nigeria")
+  currencyCode    String          @default("NGN")
+  currencySymbol  String          @default("₦")
+  weeklyBudget    Float           @default(35000)
+  spentThisWeek   Float           @default(0)
+  remainingDays   Int             @default(7)
+  bodyGoal        String          @default("balanced")
+  scansUsed       Int             @default(0)
+  isPro           Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   tasteProfile    TasteProfile?
   pantryItems     PantryItem[]
   savedMeals      SavedMeal[]
   mealDecisions   MealDecision[]
+  calendarEntries CalendarEntry[]
+  mamaMemories    MamaMemory[]
   pushDevices     PushDevice[]
 }
 
@@ -53,7 +59,40 @@ model PantryItem {
   name      String
   category  String   @default("pantryStaples") // freshProduce, proteins, pantryStaples, seasonings
   quantity  String?
+  unit      String?
+  spoilDays Int?
   addedAt   DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model CalendarEntry {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateKey         String
+  mealId          String?
+  dishTitle       String
+  status          String   @default("planned") // planned, cooked, ordered
+  source          String   @default("home")    // home, outside
+  goalDelta       Int      @default(34)
+  verdictTag      String?
+  cookTimeMinutes Int?
+  ingredients     Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  @@index([userId, dateKey])
+}
+
+model MamaMemory {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String   @default("note") // preference, swap, check, history
+  text      String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model SavedMeal {

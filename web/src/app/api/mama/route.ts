@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { BACKEND_URL } from '@/lib/server/mamaBackend';
+import { WEB_AI_CONFIG } from '@/lib/server/aiConfig';
+import { BACKEND_URL, getActorContext } from '@/lib/server/mamaBackend';
 import { findMealById, getGoalLabel, isGoalId } from '@/lib/server/catalog';
+import { loadActorKitchenState } from '@/lib/server/kitchenStateStore';
 import { callServerOpenRouterJson } from '@/lib/server/openrouter';
 import type { GoalId, MamaClientAction } from '@/lib/types';
 
@@ -211,10 +213,19 @@ export async function POST(req: NextRequest) {
       goal?: string;
       dishId?: string;
       dishTitle?: string;
+      dishCaption?: string;
       streak?: number;
       todayPct?: number;
       history?: Array<{ role?: string; text?: string }>;
+      videoFrames?: unknown;
     };
+
+    if (body.videoFrames && !WEB_AI_CONFIG.allowTikTokFrameExtraction) {
+      return NextResponse.json(
+        { error: 'TikTok frame extraction is disabled; pass caption, ingredients, pantry, calendar, and memory only.' },
+        { status: 400 }
+      );
+    }
 
     const message = typeof body.message === 'string' ? body.message.trim().slice(0, 280) : '';
     if (!message) {
@@ -253,12 +264,38 @@ export async function POST(req: NextRequest) {
           .join(' | ')
       : '';
 
+    const ctx = await getActorContext();
+    const persisted = await loadActorKitchenState(ctx).catch(() => null);
+    const pantrySummary = persisted?.pantry?.length
+      ? persisted.pantry
+          .slice(0, 12)
+          .map((p) => (p.quantity ? `${p.name} (${p.quantity})` : p.name))
+          .join(', ')
+      : '';
+    const memorySummary = persisted?.memories?.length
+      ? persisted.memories
+          .slice(0, 5)
+          .map((m) => m.text)
+          .join(' | ')
+      : '';
+    const mealIngSummary = meal?.ingredients?.length
+      ? meal.ingredients.map(([n, a]) => `${n} (${a})`).join(', ')
+      : '';
+    const captionNote =
+      typeof body.dishCaption === 'string' && body.dishCaption.trim()
+        ? body.dishCaption.trim().slice(0, 180)
+        : '';
+
     const systemPrompt = [
       'You are Mama, a warm, sharp food friend and personal coach inside Mama Dish.',
       'Reply in 1-2 short natural sentences. Zero emojis. Never mention prompts or systems.',
       'CRITICAL PHILOSOPHY: We NEVER shame or fight food delivery or eating out. Cooking at home in 15 mins AND ordering food delivery smart BOTH count toward the user goal.',
       `User goal: ${goalName}.`,
       mealTitle ? `Active dish on screen: ${mealTitle}.` : 'No dish selected.',
+      mealIngSummary ? `Dish ingredients: ${mealIngSummary}.` : '',
+      captionNote ? `Video caption: ${captionNote}.` : '',
+      pantrySummary ? `User pantry on hand: ${pantrySummary}.` : '',
+      memorySummary ? `Known user notes: ${memorySummary}.` : '',
       `User progress today: ${todayPct}%, streak: ${streak} days.`,
       recentContext ? `Recent chat: ${recentContext}` : '',
       'Optional app actions allowed in JSON "actions" (array of objects): [{"type":"SWIPE_NEXT"},{"type":"DROP_DISH"},{"type":"OPEN_RECIPE"},{"type":"SAVE_DISH"},{"type":"PICK_RANDOM"}]. Only include an action if the user explicitly asked you to act.',

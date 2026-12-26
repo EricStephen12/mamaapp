@@ -1,9 +1,21 @@
 import { NextResponse } from 'next/server';
-import { getSessionUser } from '@/lib/server/mamaBackend';
+import {
+  getActorContext,
+  getGuestCookieOptions,
+  GUEST_COOKIE,
+} from '@/lib/server/mamaBackend';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getSessionUser();
-  return NextResponse.json({ user });
+  const ctx = await getActorContext();
+  const res = NextResponse.json({
+    user: ctx.user,
+    guestId: ctx.isGuest ? ctx.guestId : null,
+    isGuest: ctx.isGuest,
+  });
+  if (ctx.mintedGuest) {
+    res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+  }
+  return res;
 }

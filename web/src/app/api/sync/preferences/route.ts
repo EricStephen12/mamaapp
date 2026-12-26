@@ -1,50 +1,106 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { BACKEND_URL, getSessionToken } from '@/lib/server/mamaBackend';
+import {
+  BACKEND_URL,
+  getActorContext,
+  getGuestCookieOptions,
+  GUEST_COOKIE,
+} from '@/lib/server/mamaBackend';
+import {
+  loadActorKitchenState,
+  patchActorKitchenState,
+} from '@/lib/server/kitchenStateStore';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const token = await getSessionToken();
-  if (!token) {
-    return NextResponse.json({ signedIn: false, user: null });
-  }
+  const ctx = await getActorContext();
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
     const upstream = await fetch(`${BACKEND_URL}/api/user/preferences`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: ctx.headers,
+      signal: controller.signal,
       cache: 'no-store',
     });
-    if (!upstream.ok) {
-      return NextResponse.json({ signedIn: false, user: null });
+    clearTimeout(timer);
+    if (upstream.ok) {
+      const user = await upstream.json();
+      const res = NextResponse.json({
+        signedIn: !ctx.isGuest,
+        isGuest: ctx.isGuest,
+        user,
+      });
+      if (ctx.mintedGuest) res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+      return res;
     }
-    const user = await upstream.json();
-    return NextResponse.json({ signedIn: true, user });
   } catch {
-    return NextResponse.json({ signedIn: false, user: null });
+    // Fall through to kitchenStateStore fallback
   }
+
+  const state = await loadActorKitchenState(ctx);
+  const res = NextResponse.json({
+    signedIn: !ctx.isGuest,
+    isGuest: ctx.isGuest,
+    user: {
+      ...state.actor,
+      tasteProfile: state.tasteProfile,
+    },
+  });
+  if (ctx.mintedGuest) res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+  return res;
 }
 
 export async function POST(req: NextRequest) {
-  const token = await getSessionToken();
-  if (!token) {
-    return NextResponse.json({ synced: false });
-  }
+  const ctx = await getActorContext();
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   try {
-    const body = await req.json().catch(() => ({}));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
     const upstream = await fetch(`${BACKEND_URL}/api/user/preferences`, {
       method: 'POST',
       headers: {
+        ...ctx.headers,
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
+      signal: controller.signal,
       cache: 'no-store',
     });
-    if (!upstream.ok) {
-      return NextResponse.json({ synced: false }, { status: upstream.status });
+    clearTimeout(timer);
+    if (upstream.ok) {
+      const data = await upstream.json();
+      const res = NextResponse.json({ synced: true, ...data });
+      if (ctx.mintedGuest) res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+      return res;
     }
-    const data = await upstream.json();
-    return NextResponse.json({ synced: true, ...data });
   } catch {
-    return NextResponse.json({ synced: false }, { status: 500 });
+    // Fall through to local fallback patch
   }
+
+  const updated = await patchActorKitchenState(ctx, {
+    bodyGoal: typeof body.bodyGoal === 'string' ? body.bodyGoal : undefined,
+    preferences: {
+      country: typeof body.country === 'string' ? body.country : undefined,
+      countryName: typeof body.countryName === 'string' ? body.countryName : undefined,
+      currencyCode: typeof body.currencyCode === 'string' ? body.currencyCode : undefined,
+      currencySymbol: typeof body.currencySymbol === 'string' ? body.currencySymbol : undefined,
+      weeklyBudget: typeof body.weeklyBudget === 'number' ? body.weeklyBudget : undefined,
+      spentThisWeek: typeof body.spentThisWeek === 'number' ? body.spentThisWeek : undefined,
+      cuisineAnchor: typeof body.cuisineAnchor === 'string' ? body.cuisineAnchor : undefined,
+      cookingGear: typeof body.cookingGear === 'string' ? body.cookingGear : undefined,
+      timeLimitMinutes:
+        typeof body.timeLimitMinutes === 'number' ? body.timeLimitMinutes : undefined,
+      dietaryRestrictions: Array.isArray(body.dietaryRestrictions)
+        ? (body.dietaryRestrictions as string[])
+        : undefined,
+      isPro: typeof body.isPro === 'boolean' ? body.isPro : undefined,
+    },
+  });
+
+  const res = NextResponse.json({
+    synced: true,
+    user: { ...updated.actor, tasteProfile: updated.tasteProfile },
+  });
+  if (ctx.mintedGuest) res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+  return res;
 }

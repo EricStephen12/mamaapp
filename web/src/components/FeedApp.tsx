@@ -60,18 +60,21 @@ import {
 } from '@/lib/smartMarketList';
 import { checkAndFireScheduledWebNudge } from '@/lib/webNotifications';
 import type {
+  CalendarEntryRecord,
   GoalId,
   GoalOption,
   KitchenPassPrefs,
   MamaClientAction,
   MealItem,
   MealPeriod,
+  PantryItemRecord,
   PlannedMeal,
   PlateLog,
   SessionUser,
   VisionScanResult,
 } from '@/lib/types';
 import { AuthOnboardingModal, type AuthOverlayStep } from './AuthOnboardingModal';
+import { CameraHomeScreen } from './CameraHomeScreen';
 import { CelebrationModal } from './CelebrationModal';
 import { FeedTourOverlay, type WebTourStepId } from './FeedTourOverlay';
 import { GetAppModal } from './GetAppModal';
@@ -103,6 +106,7 @@ interface StoredState {
   seenTitles: string[];
   seenVideoIds?: string[];
   hasCompletedTour: boolean;
+  pantryItems?: PantryItemRecord[];
   savedMeals: { key: string; meal: MealItem; goalLabel: string }[];
   plannedMeals?: PlannedMeal[];
   checkedMarketKeys?: string[];
@@ -319,6 +323,12 @@ export function FeedApp({
   const [canNativeShare, setCanNativeShare] = useState(false);
   const [authModalStep, setAuthModalStep] = useState<AuthOverlayStep | null>(null);
 
+  // Camera-First Home Stage (Step 2): default landing screen on `/` unless deep-linked to a specific dish
+  const [cameraHomeOpen] = useState<boolean>(() => !initialDishId);
+  const [serverScansUsed, setServerScansUsed] = useState<number>(0);
+  const rejectedRollIdsRef = useRef<Set<string>>(new Set());
+  const rollBudgetCapRef = useRef<number | undefined>(undefined);
+
   // Tour guide state (-1 = completed/inactive, 0..4 = active step)
   const [tourIdx, setTourIdx] = useState<number>(-1);
 
@@ -341,6 +351,7 @@ export function FeedApp({
   } | null>(null);
 
   const [savedMeals, setSavedMeals] = useState<StoredState['savedMeals']>([]);
+  const [pantryItems, setPantryItems] = useState<PantryItemRecord[]>([]);
   const [plannedMeals, setPlannedMeals] = useState<PlannedMeal[]>([]);
   const [checkedMarketKeys, setCheckedMarketKeys] = useState<string[]>([]);
   const [savedSubTab, setSavedSubTab] = useState<'plates' | 'market'>('plates');
@@ -503,6 +514,7 @@ export function FeedApp({
             setSeenVideoIds(loadedVids);
           }
           if (Array.isArray(parsed.savedMeals)) setSavedMeals(parsed.savedMeals.slice(-80));
+          if (Array.isArray(parsed.pantryItems)) setPantryItems(parsed.pantryItems.slice(0, 60));
           if (Array.isArray(parsed.plannedMeals)) {
             const minDate = dateKeyForOffset(-14);
             setPlannedMeals(
@@ -529,7 +541,7 @@ export function FeedApp({
       setPrefs(effectivePrefs);
       setCountryCustomized(hasExplicitCountry);
 
-      if (!completedTour && !initialDishId && !initialFocusQuery) {
+      if (!completedTour && !initialDishId && !initialFocusQuery && !cameraHomeOpen) {
         setTourIdx(0);
       }
 
@@ -546,8 +558,8 @@ export function FeedApp({
 
       setHydrated(true);
 
-      // Hydrate fresh live OpenRouter AI meals tailored to visitor's country & goal on every fresh open
-      if (!initialDishId && !initialFocusQuery) {
+      // Hydrate fresh live OpenRouter AI meals only when feed stage is active (not on Camera-First Home)
+      if (!initialDishId && !initialFocusQuery && !cameraHomeOpen) {
         const qs = new URLSearchParams({
           goal: initialGoal,
           period: initialPeriod,
@@ -607,6 +619,7 @@ export function FeedApp({
         seenTitles,
         seenVideoIds,
         hasCompletedTour: tourIdx === -1,
+        pantryItems,
         savedMeals,
         plannedMeals,
         checkedMarketKeys,
@@ -626,6 +639,7 @@ export function FeedApp({
     seenTitles,
     seenVideoIds,
     tourIdx,
+    pantryItems,
     savedMeals,
     plannedMeals,
     checkedMarketKeys,
@@ -633,63 +647,32 @@ export function FeedApp({
     dailyUsage,
   ]);
 
-  // Cloud sync pull when signed in
+  // Unified persistent storage pull for BOTH guests (mama_guest_id) and signed-in accounts
   useEffect(() => {
-    if (!user) return;
-    fetch('/api/sync/preferences')
+    fetch('/api/sync/state')
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
           data: {
-            signedIn?: boolean;
-            user?: {
+            actor?: {
+              isGuest?: boolean;
               country?: string;
               currencyCode?: string;
               currencySymbol?: string;
               weeklyBudget?: number;
               spentThisWeek?: number;
-              tasteProfile?: {
-                cookingGear?: string;
-                timeLimitMinutes?: number;
-                cuisineAnchor?: string;
-                dietaryRestrictions?: string[];
-              };
+              scansUsed?: number;
+              isPro?: boolean;
             };
-          } | null
-        ) => {
-          const u = data?.user;
-          if (!data?.signedIn || !u) return;
-          if (u.country) setCountryCustomized(true);
-          setPrefs((prev) => ({
-            ...prev,
-            ...(u.country ? { country: u.country } : {}),
-            ...(u.currencyCode ? { currencyCode: u.currencyCode } : {}),
-            ...(u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
-            ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0
-              ? { weeklyBudget: u.weeklyBudget }
-              : {}),
-            ...(typeof u.spentThisWeek === 'number' && u.spentThisWeek >= 0
-              ? { spentThisWeek: u.spentThisWeek }
-              : {}),
-            ...(u.tasteProfile?.cuisineAnchor === 'african_caribbean' ||
-            u.tasteProfile?.cuisineAnchor === 'weeknight_comfort' ||
-            u.tasteProfile?.cuisineAnchor === 'global'
-              ? { cuisineAnchor: u.tasteProfile.cuisineAnchor }
-              : {}),
-            ...(u.tasteProfile?.dietaryRestrictions?.length
-              ? { dietaryRestrictions: u.tasteProfile.dietaryRestrictions }
-              : {}),
-          }));
-        }
-      )
-      .catch(() => {});
-
-    fetch('/api/sync/saved-meals')
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            meals?: Array<{
+            tasteProfile?: {
+              cookingGear?: string;
+              timeLimitMinutes?: number;
+              cuisineAnchor?: string;
+              dietaryRestrictions?: string[];
+            } | null;
+            pantry?: PantryItemRecord[];
+            calendar?: CalendarEntryRecord[];
+            savedMeals?: Array<{
               mealId?: string;
               id?: string;
               title?: string;
@@ -700,41 +683,156 @@ export function FeedApp({
             }>;
           } | null
         ) => {
-          if (!Array.isArray(data?.meals) || !data.meals.length) return;
-          setSavedMeals((prev) => {
-            const existingTitles = new Set(prev.map((p) => p.meal.title.toLowerCase()));
-            const merged = [...prev];
-            for (const sm of data.meals!) {
-              if (!sm.title || existingTitles.has(sm.title.toLowerCase())) continue;
-              const id = sm.mealId || sm.id || `cloud-${sm.title}`;
-              merged.push({
-                key: `${id}::cloud`,
-                goalLabel: 'Synced',
-                meal: {
-                  id,
-                  title: sm.title,
-                  tag: sm.cookTime || '15 min',
-                  time: parseInt(sm.cookTime || '15', 10) || 15,
-                  estCostUsd: 2.5,
-                  timeOfDay: 'dinner',
-                  video: '',
-                  poster: sm.imageUrl || pickOneRandomPlaceholder(),
-                  author: '',
-                  ingredients: Array.isArray(sm.ingredients)
-                    ? sm.ingredients
-                    : [['Ingredients', '1 serving']],
-                  steps: Array.isArray(sm.recipeSteps) && sm.recipeSteps.length
-                    ? sm.recipeSteps
-                    : ['Cook gently until tender.'],
-                },
+          const u = data?.actor;
+          const tp = data?.tasteProfile;
+          if (!u) return;
+
+          if (!u.isGuest || tp) {
+            if (u.country && !u.isGuest) setCountryCustomized(true);
+            setPrefs((prev) => ({
+              ...prev,
+              ...(!u.isGuest && u.country ? { country: u.country } : {}),
+              ...(!u.isGuest && u.currencyCode ? { currencyCode: u.currencyCode } : {}),
+              ...(!u.isGuest && u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
+              ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0 && !u.isGuest
+                ? { weeklyBudget: u.weeklyBudget }
+                : {}),
+              ...(typeof u.spentThisWeek === 'number' && u.spentThisWeek > 0
+                ? { spentThisWeek: u.spentThisWeek }
+                : {}),
+              ...(typeof u.isPro === 'boolean' && u.isPro ? { isPro: true } : {}),
+              ...(tp?.cuisineAnchor === 'african_caribbean' ||
+              tp?.cuisineAnchor === 'weeknight_comfort' ||
+              tp?.cuisineAnchor === 'global'
+                ? { cuisineAnchor: tp.cuisineAnchor }
+                : {}),
+              ...(tp?.dietaryRestrictions?.length
+                ? { dietaryRestrictions: tp.dietaryRestrictions }
+                : {}),
+            }));
+          }
+
+          if (typeof u.scansUsed === 'number' && u.scansUsed >= 0) {
+            setServerScansUsed(u.scansUsed);
+            if (u.scansUsed > 0) {
+              const curKey = todayKey();
+              setDailyUsage((prev) => {
+                const base =
+                  prev.dateKey === curKey ? prev : { dateKey: curKey, chats: 0, scans: 0 };
+                return { ...base, scans: Math.max(base.scans, u.scansUsed!) };
               });
             }
-            return merged;
-          });
+          }
+
+          if (Array.isArray(data?.pantry) && data.pantry.length > 0) {
+            setPantryItems((prev) => {
+              const seen = new Set(prev.map((p) => p.name.toLowerCase()));
+              const merged = [...prev];
+              for (const item of data.pantry!) {
+                if (item?.name && !seen.has(item.name.toLowerCase())) {
+                  seen.add(item.name.toLowerCase());
+                  merged.push(item);
+                }
+              }
+              return merged;
+            });
+          }
+
+          if (Array.isArray(data?.calendar) && data.calendar.length > 0) {
+            const serverPlanned = data.calendar.filter((c) => c.status === 'planned');
+            const serverLogged = data.calendar.filter(
+              (c) => c.status === 'cooked' || c.status === 'ordered'
+            );
+
+            if (serverPlanned.length > 0) {
+              setPlannedMeals((prev) => {
+                const seen = new Set(
+                  prev.map((p) => `${p.dateKey}::${p.title.toLowerCase()}`)
+                );
+                const merged = [...prev];
+                for (const c of serverPlanned) {
+                  const key = `${c.dateKey}::${c.dishTitle.toLowerCase()}`;
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  merged.push({
+                    id: c.id,
+                    dateKey: c.dateKey,
+                    mealId: c.mealId || c.id,
+                    title: c.dishTitle,
+                    mode: c.source === 'outside' ? 'outside' : 'home',
+                    timeMinutes: c.cookTimeMinutes || 15,
+                    ingredients: Array.isArray(c.ingredients)
+                      ? c.ingredients
+                      : [['Ingredients', '1 serving']],
+                    addedAt: c.createdAt ? new Date(c.createdAt).getTime() : Date.now(),
+                  });
+                }
+                return merged.slice(-40);
+              });
+            }
+
+            if (serverLogged.length > 0) {
+              setPlateHistory((prev) => {
+                const seen = new Set(
+                  prev.map((p) => `${p.dateKey}::${p.dishName.toLowerCase()}`)
+                );
+                const merged = [...prev];
+                for (const c of serverLogged) {
+                  const key = `${c.dateKey}::${c.dishTitle.toLowerCase()}`;
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  merged.push({
+                    id: c.id,
+                    dishName: c.dishTitle,
+                    verdictTag: c.verdictTag || 'Logged Plate',
+                    goalDelta: c.goalDelta || 34,
+                    dateKey: c.dateKey,
+                    source: c.source === 'outside' ? 'outside' : 'home',
+                  });
+                }
+                return merged.slice(-260);
+              });
+            }
+          }
+
+          if (Array.isArray(data?.savedMeals) && data.savedMeals.length > 0) {
+            setSavedMeals((prev) => {
+              const existingTitles = new Set(prev.map((p) => p.meal.title.toLowerCase()));
+              const merged = [...prev];
+              for (const sm of data.savedMeals!) {
+                if (!sm.title || existingTitles.has(sm.title.toLowerCase())) continue;
+                existingTitles.add(sm.title.toLowerCase());
+                const id = sm.mealId || sm.id || `cloud-${sm.title}`;
+                merged.push({
+                  key: `${id}::cloud`,
+                  goalLabel: 'Synced',
+                  meal: {
+                    id,
+                    title: sm.title,
+                    tag: sm.cookTime || '15 min',
+                    time: parseInt(sm.cookTime || '15', 10) || 15,
+                    estCostUsd: 2.5,
+                    timeOfDay: 'dinner',
+                    video: '',
+                    poster: sm.imageUrl || pickOneRandomPlaceholder(),
+                    author: '',
+                    ingredients: Array.isArray(sm.ingredients)
+                      ? sm.ingredients
+                      : [['Ingredients', '1 serving']],
+                    steps:
+                      Array.isArray(sm.recipeSteps) && sm.recipeSteps.length
+                        ? sm.recipeSteps
+                        : ['Cook gently until tender.'],
+                  },
+                });
+              }
+              return merged;
+            });
+          }
         }
       )
       .catch(() => {});
-  }, [user]);
+  }, [user?.id]);
 
   // Track seen dish & active video ID as user watches so refreshes rotate to unseen videos
   const activeWebVideoId = activeMeal
@@ -775,7 +873,9 @@ export function FeedApp({
   }, [initialDishId, initialMeals]);
 
   // Sync active video playback, mute, audio ducking, and 2x speed
-  const isModalBlockingVideo = Boolean(scanOpen || pickCandidate || celebration || paywallReason);
+  const isModalBlockingVideo = Boolean(
+    cameraHomeOpen || scanOpen || pickCandidate || celebration || paywallReason
+  );
   const isAudioDucked = activeSheet === 'mama';
 
   useEffect(() => {
@@ -883,11 +983,12 @@ export function FeedApp({
   );
 
   useEffect(() => {
+    if (cameraHomeOpen) return;
     const active = meals[safeIndex];
     if (active) requestLiveVideo(active, false);
     const next = meals[safeIndex + 1];
     if (next) requestLiveVideo(next, false);
-  }, [meals, safeIndex, requestLiveVideo]);
+  }, [cameraHomeOpen, meals, safeIndex, requestLiveVideo]);
 
   const getDatePct = useCallback(
     (dateKey: string) => {
@@ -1115,25 +1216,24 @@ export function FeedApp({
       }
       setPrefs((prev) => {
         const next = { ...prev, ...patch };
-        if (user) {
-          const c = getCountryById(next.country);
-          fetch('/api/sync/preferences', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              country: c.id,
-              countryName: c.name,
-              currencyCode: c.currencyCode,
-              currencySymbol: c.currencySymbol,
-              weeklyBudget: next.weeklyBudget,
-              spentThisWeek: next.spentThisWeek ?? 0,
-              cookingGear: next.cookingGear,
-              timeLimitMinutes: next.timeLimitMinutes,
-              cuisineAnchor: next.cuisineAnchor,
-              dietaryRestrictions: next.dietaryRestrictions,
-            }),
-          }).catch(() => {});
-        }
+        const c = getCountryById(next.country);
+        fetch('/api/sync/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            country: c.id,
+            countryName: c.name,
+            currencyCode: c.currencyCode,
+            currencySymbol: c.currencySymbol,
+            weeklyBudget: next.weeklyBudget,
+            spentThisWeek: next.spentThisWeek ?? 0,
+            cookingGear: next.cookingGear,
+            timeLimitMinutes: next.timeLimitMinutes,
+            cuisineAnchor: next.cuisineAnchor,
+            dietaryRestrictions: next.dietaryRestrictions,
+            bodyGoal: goal,
+          }),
+        }).catch(() => {});
         const shouldReloadFeed =
           (patch.country && patch.country !== prev.country) ||
           (patch.cuisineAnchor && patch.cuisineAnchor !== prev.cuisineAnchor) ||
@@ -1147,7 +1247,7 @@ export function FeedApp({
         return next;
       });
     },
-    [user, goal, period, loadFeed]
+    [goal, period, loadFeed]
   );
 
   const loadMoreMeal = useCallback(async () => {
@@ -1277,32 +1377,28 @@ export function FeedApp({
     if (exists) {
       setSavedMeals((prev) => prev.filter((s) => s.key !== key));
       showToast('Removed from Saved');
-      if (user) {
-        fetch(`/api/sync/saved-meals?id=${encodeURIComponent(meal.id)}`, {
-          method: 'DELETE',
-        }).catch(() => {});
-      }
+      fetch(`/api/sync/saved-meals?id=${encodeURIComponent(meal.id)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
     } else {
       setSavedMeals((prev) => [...prev, { key, meal, goalLabel }]);
       showToast('Saved');
       setMamaHappy(true);
       setTimeout(() => setMamaHappy(false), 1800);
-      if (user) {
-        fetch('/api/sync/saved-meals', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mealId: meal.id,
-            title: meal.title,
-            cookTime: `${meal.time} min`,
-            cost: formatLocalMealCost(meal.estCostUsd, prefs.country),
-            costNumeric: meal.estCostUsd,
-            imageUrl: meal.poster,
-            recipeSteps: meal.steps,
-            ingredients: meal.ingredients,
-          }),
-        }).catch(() => {});
-      }
+      fetch('/api/sync/saved-meals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mealId: meal.id,
+          title: meal.title,
+          cookTime: `${meal.time} min`,
+          cost: formatLocalMealCost(meal.estCostUsd, prefs.country),
+          costNumeric: meal.estCostUsd,
+          imageUrl: meal.poster,
+          recipeSteps: meal.steps,
+          ingredients: meal.ingredients,
+        }),
+      }).catch(() => {});
     }
   }
 
@@ -1312,18 +1408,16 @@ export function FeedApp({
     });
     setActiveSheet((cur) => (cur === 'recipe' ? null : cur));
     flashEcho(`Hidden ${meal.title}`, meal.title);
-    if (user) {
-      fetch('/api/sync/decisions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dishId: meal.id,
-          dishTitle: meal.title,
-          action: 'passed',
-          passReason: 'hidden_on_web',
-        }),
-      }).catch(() => {});
-    }
+    fetch('/api/sync/decisions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dishId: meal.id,
+        dishTitle: meal.title,
+        action: 'passed',
+        passReason: 'hidden_on_web',
+      }),
+    }).catch(() => {});
   }
 
   function recordPlateAndCelebrate(
@@ -1341,15 +1435,17 @@ export function FeedApp({
         ? estCostUsd
         : meals.find((m) => m.id === mealId || m.title === dishName)?.estCostUsd ?? 2.6;
     const localCost = convertMealCostNumeric(matchedCostUsd, prefs.country);
+    const resolvedVerdict = source === 'outside' ? `Smart Order · ${verdictTag}` : verdictTag;
+    const dateKey = todayKey();
 
     setPlateHistory((prev) => [
       ...prev,
       {
         id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         dishName,
-        verdictTag: source === 'outside' ? `Smart Order · ${verdictTag}` : verdictTag,
+        verdictTag: resolvedVerdict,
         goalDelta: delta,
-        dateKey: todayKey(),
+        dateKey,
         source,
       },
     ]);
@@ -1360,27 +1456,91 @@ export function FeedApp({
     setTimeout(() => setMamaHappy(false), 2400);
     setActiveSheet(null);
     setCelebration({ dishTitle: dishName, beforePct, afterPct });
-    if (user) {
-      fetch('/api/sync/decisions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dishId: mealId || `log-${Date.now()}`,
+
+    fetch('/api/sync/decisions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dishId: mealId || `log-${Date.now()}`,
+        dishTitle: dishName,
+        action: 'cooked',
+        mealCost: localCost,
+      }),
+    }).catch(() => {});
+
+    fetch('/api/sync/state', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        calendarEntry: {
+          dateKey,
+          mealId: mealId || null,
           dishTitle: dishName,
-          action: 'cooked',
-          mealCost: localCost,
-        }),
-      }).catch(() => {});
-    }
+          status: source === 'outside' ? 'ordered' : 'cooked',
+          source,
+          goalDelta: delta,
+          verdictTag: resolvedVerdict,
+        },
+      }),
+    }).catch(() => {});
   }
 
-  function openPickDice() {
+  function openPickDice(maxMealBudgetLocal?: number) {
     advanceTourIf('pick');
     if (!meals.length) return;
-    const pool = meals.length > 1 ? meals.filter((_, i) => i !== safeIndex) : meals;
+
+    if (typeof maxMealBudgetLocal === 'number' && maxMealBudgetLocal > 0) {
+      rollBudgetCapRef.current = maxMealBudgetLocal;
+    }
+    const activeCap = rollBudgetCapRef.current;
+
+    if (pickCandidate) {
+      rejectedRollIdsRef.current.add(pickCandidate.id);
+    }
+
+    let pool = meals.filter((m) => !rejectedRollIdsRef.current.has(m.id));
+    if (pool.length === 0) {
+      rejectedRollIdsRef.current.clear();
+      pool = pickCandidate && meals.length > 1 ? meals.filter((m) => m.id !== pickCandidate.id) : [...meals];
+    }
+
+    if (typeof activeCap === 'number' && activeCap > 0) {
+      const affordable = pool.filter(
+        (m) => convertMealCostNumeric(m.estCostUsd, prefs.country) <= activeCap
+      );
+      if (affordable.length > 0) {
+        pool = affordable;
+      } else {
+        pool = [...pool].sort((a, b) => a.estCostUsd - b.estCostUsd).slice(0, 3);
+      }
+    }
+
+    if (pantryItems.length > 0) {
+      const lowers = pantryItems
+        .map((p) => p.name.trim().toLowerCase())
+        .filter((n) => n.length >= 3);
+      const withHits = pool
+        .map((m) => {
+          const blob = `${m.title} ${m.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase();
+          const hits = lowers.filter((k) => blob.includes(k)).length;
+          return { meal: m, hits };
+        })
+        .filter((x) => x.hits > 0)
+        .sort((a, b) => b.hits - a.hits);
+
+      if (withHits.length > 0) {
+        const topTier = withHits.slice(0, Math.min(4, withHits.length));
+        const chosen = topTier[Math.floor(Math.random() * topTier.length)].meal;
+        setPickCandidate(chosen);
+        return;
+      }
+    }
+
     const chosen = pool[Math.floor(Math.random() * pool.length)] || meals[0];
     setPickCandidate(chosen);
-    void loadMoreMeal();
+    if (!cameraHomeOpen) {
+      void loadMoreMeal();
+    }
   }
 
   function openScanModal() {
@@ -1422,6 +1582,21 @@ export function FeedApp({
       ].slice(-40);
     });
     showToast(`Planned for ${readableWebDate(targetDateKey)}`);
+    fetch('/api/sync/state', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        calendarEntry: {
+          dateKey: targetDateKey,
+          mealId: meal.id,
+          dishTitle: meal.title,
+          status: 'planned',
+          source: mode,
+          cookTimeMinutes: meal.time,
+          ingredients: meal.ingredients,
+        },
+      }),
+    }).catch(() => {});
   }
 
   function openRecipeFor(meal: MealItem) {
@@ -1646,11 +1821,13 @@ export function FeedApp({
 
   const curUsage =
     dailyUsage.dateKey === todayKey() ? dailyUsage : { dateKey: todayKey(), chats: 0, scans: 0 };
+  const effectiveScansUsed = Math.max(serverScansUsed, curUsage.scans);
   const chatsLeft = Math.max(0, FREE_DAILY_CHATS - curUsage.chats);
-  const scansLeft = Math.max(0, FREE_DAILY_SCANS - curUsage.scans);
+  const scansLeft = Math.max(0, FREE_DAILY_SCANS - effectiveScansUsed);
 
   const activeTourStep =
     hydrated &&
+    !cameraHomeOpen &&
     tourIdx >= 0 &&
     tourIdx < TOUR_STEPS.length &&
     !activeSheet &&
@@ -2517,7 +2694,7 @@ export function FeedApp({
                     <button
                       type="button"
                       className={styles.railBtn}
-                      onClick={openPickDice}
+                      onClick={() => openPickDice()}
                     >
                       <span
                         data-tour={idx === safeIndex ? 'pick-btn' : undefined}
@@ -3969,14 +4146,40 @@ export function FeedApp({
                 prev.dateKey === curKey ? prev : { dateKey: curKey, chats: 0, scans: 0 };
               return { ...base, scans: base.scans + 1 };
             });
+            fetch('/api/sync/state', {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ incrementScans: true }),
+            }).catch(() => {});
           }}
           onLogScannedPlate={(res: VisionScanResult) => {
             setScanOpen(false);
             recordPlateAndCelebrate(res.dishName, res.impactTag, res.goalDelta);
           }}
-          onApplyIngredients={(items: string[]) => {
+          onApplyIngredients={(items: string[], scannedRecords?: PantryItemRecord[]) => {
             setScanOpen(false);
             if (!items.length) return;
+            const incomingRecords: PantryItemRecord[] =
+              scannedRecords && scannedRecords.length > 0
+                ? scannedRecords
+                : items.map((name) => ({ name, quantity: null, category: 'pantryStaples' }));
+            setPantryItems((prev) => {
+              const byName = new Map<string, PantryItemRecord>();
+              for (const item of incomingRecords) {
+                byName.set(item.name.toLowerCase(), item);
+              }
+              for (const existing of prev) {
+                const k = existing.name.toLowerCase();
+                if (!byName.has(k)) byName.set(k, existing);
+              }
+              const merged = Array.from(byName.values()).slice(0, 60);
+              fetch('/api/sync/pantry', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: merged }),
+              }).catch(() => {});
+              return merged;
+            });
             const lowers = items.map((x) => x.toLowerCase());
             setRawMeals((prev) => {
               const scored = [...prev].sort((a, b) => {
@@ -3995,20 +4198,85 @@ export function FeedApp({
         />
       )}
 
+      {cameraHomeOpen && (
+        <CameraHomeScreen
+          goal={goal}
+          countryId={prefs.country}
+          weeklyBudget={prefs.weeklyBudget}
+          pantryItems={pantryItems}
+          scansUsed={effectiveScansUsed}
+          freeScanLimit={FREE_DAILY_SCANS}
+          isPro={prefs.isPro}
+          onScanCountChange={(nextCount) => {
+            setServerScansUsed(nextCount);
+            const curKey = todayKey();
+            setDailyUsage((prev) => {
+              const base =
+                prev.dateKey === curKey ? prev : { dateKey: curKey, chats: 0, scans: 0 };
+              return { ...base, scans: Math.max(base.scans, nextCount) };
+            });
+          }}
+          onPantrySaved={(savedList) => {
+            setPantryItems(savedList);
+            showToast(`Saved ${savedList.length} item${savedList.length === 1 ? '' : 's'} to pantry`);
+          }}
+          onJustDecide={(maxMealBudgetLocal) => {
+            if (typeof maxMealBudgetLocal !== 'number') {
+              rollBudgetCapRef.current = undefined;
+            }
+            openPickDice(maxMealBudgetLocal);
+          }}
+          onSaveBudget={async (nextWeeklyBudget) => {
+            const c = getCountryById(prefs.country);
+            try {
+              const res = await fetch('/api/sync/preferences', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  country: c.id,
+                  countryName: c.name,
+                  currencyCode: c.currencyCode,
+                  currencySymbol: c.currencySymbol,
+                  weeklyBudget: nextWeeklyBudget,
+                  spentThisWeek: prefs.spentThisWeek ?? 0,
+                  cookingGear: prefs.cookingGear,
+                  timeLimitMinutes: prefs.timeLimitMinutes,
+                  cuisineAnchor: prefs.cuisineAnchor,
+                  dietaryRestrictions: prefs.dietaryRestrictions,
+                  bodyGoal: goal,
+                }),
+              });
+              if (!res.ok) return false;
+              setPrefs((prev) => ({ ...prev, weeklyBudget: nextWeeklyBudget }));
+              return true;
+            } catch {
+              return false;
+            }
+          }}
+          onRequestSignup={() => setAuthModalStep('signup')}
+        />
+      )}
+
       {pickCandidate && (
         <RollRevealModal
           meal={pickCandidate}
           countryId={prefs.country}
           goalLabel={goalLabel}
-          onClose={() => setPickCandidate(null)}
-          onRollAgain={openPickDice}
+          pantryNames={pantryItems.map((p) => p.name)}
+          onClose={() => {
+            rollBudgetCapRef.current = undefined;
+            setPickCandidate(null);
+          }}
+          onRollAgain={() => openPickDice()}
           onCookThis={(winner) => {
             setPickCandidate(null);
-            const idx = meals.findIndex((m) => m.id === winner.id);
-            if (idx >= 0) {
-              setActiveIndex(idx);
-              const target = scrollerRef.current?.children[idx] as HTMLElement | undefined;
-              if (target) target.scrollIntoView({ behavior: 'smooth' });
+            if (!cameraHomeOpen) {
+              const idx = meals.findIndex((m) => m.id === winner.id);
+              if (idx >= 0) {
+                setActiveIndex(idx);
+                const target = scrollerRef.current?.children[idx] as HTMLElement | undefined;
+                if (target) target.scrollIntoView({ behavior: 'smooth' });
+              }
             }
             openRecipeFor(winner);
           }}

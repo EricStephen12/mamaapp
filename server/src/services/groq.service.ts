@@ -1,43 +1,15 @@
 import dotenv from 'dotenv';
+import {
+  AI_CONFIG,
+  getTextModelChain,
+  getVisionModelChain,
+  supportsJsonObjectResponseFormat,
+} from '../config/aiConfig.js';
+import { parseOrSalvageJson } from '../utils/jsonSalvage.js';
 
 dotenv.config();
 
 const openRouterApiKey = process.env.OPENROUTER_API_KEY || process.env.EXPO_PUBLIC_OPENROUTER_API_KEY || '';
-
-// OpenRouter → Groq provider: fastest available models (~1.5-2.7s)
-// Groq SDK direct calls are disabled — the configured key hits 404 on these models.
-// OpenRouter routes to the same Groq LPU hardware and works reliably.
-const OPENROUTER_PRIMARY_MODELS = [
-  'meta-llama/llama-3.1-8b-instruct',   // ~1.5s via Groq provider on OR
-  'meta-llama/llama-3.3-70b-instruct',  // ~2.7s via Groq provider on OR (better quality)
-  'openai/gpt-4o-mini',                  // ~8-10s — last resort fallback only
-];
-
-const OPENROUTER_VISION_MODELS = [
-  'google/gemini-3.5-flash-lite',
-  'openai/gpt-4o-mini',
-];
-
-function parseJsonSafely<T>(raw: string): T | null {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    const stripped = raw
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-    const start = stripped.indexOf('{');
-    const end = stripped.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(stripped.slice(start, end + 1)) as T;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
 
 export interface PantryAnalysisResult {
   freshProduce: string[];
@@ -151,7 +123,7 @@ export class GroqService {
       messages,
       jsonMode = false,
       temperature = 0.65,
-      maxTokens = 450,
+      maxTokens,
       tier,
     } = params;
 
@@ -161,17 +133,25 @@ export class GroqService {
         m.content.some((part: any) => part && part.type === 'image_url')
     );
 
-    const candidateModels = hasImageInput
-      ? OPENROUTER_VISION_MODELS
-      : OPENROUTER_PRIMARY_MODELS;
+    const resolvedMaxTokens =
+      typeof maxTokens === 'number' && maxTokens > 0
+        ? maxTokens
+        : hasImageInput
+        ? AI_CONFIG.scanMaxTokens
+        : 450;
 
-    const timeoutMs = hasImageInput ? 15000 : tier === 'fast' ? 8000 : 12000;
+    const candidateModels = hasImageInput
+      ? getVisionModelChain()
+      : getTextModelChain();
+
+    const timeoutMs = hasImageInput ? 22000 : tier === 'fast' ? 9000 : 14000;
 
     if (openRouterApiKey) {
       for (const orModel of candidateModels) {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), timeoutMs);
+          const useResponseFormat = jsonMode && supportsJsonObjectResponseFormat(orModel);
           const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             signal: controller.signal,
             method: 'POST',
@@ -184,10 +164,9 @@ export class GroqService {
             body: JSON.stringify({
               model: orModel,
               messages,
-              ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+              ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
               temperature,
-              max_tokens: maxTokens,
-              provider: { sort: 'throughput' },
+              max_tokens: resolvedMaxTokens,
             }),
           });
           clearTimeout(timer);
@@ -210,10 +189,11 @@ export class GroqService {
    */
   private static async executeStructuredPrompt<T>(systemPrompt: string, userPrompt: string, fallback: T): Promise<T> {
     if (openRouterApiKey) {
-      for (const orModel of OPENROUTER_PRIMARY_MODELS) {
+      for (const orModel of getTextModelChain()) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 10000);
+          const timer = setTimeout(() => controller.abort(), 12000);
+          const useResponseFormat = supportsJsonObjectResponseFormat(orModel);
           const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             signal: controller.signal,
             method: 'POST',
@@ -229,10 +209,9 @@ export class GroqService {
                 { role: 'system', content: systemPrompt },
                 { role: 'user', content: userPrompt },
               ],
-              response_format: { type: 'json_object' },
+              ...(useResponseFormat ? { response_format: { type: 'json_object' } } : {}),
               temperature: 0.6,
-              max_tokens: 600,
-              provider: { sort: 'throughput' },
+              max_tokens: 800,
             }),
           });
           clearTimeout(timer);
@@ -240,7 +219,7 @@ export class GroqService {
             const data = (await res.json()) as any;
             const content = data?.choices?.[0]?.message?.content;
             if (content) {
-              const parsed = parseJsonSafely<T>(content);
+              const parsed = parseOrSalvageJson<T>(content);
               if (parsed) return parsed;
             }
           } else {

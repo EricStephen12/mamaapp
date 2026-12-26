@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db/prisma.js';
+import { ensureKitchenPersistenceSchema } from '../db/kitchenSchema.js';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 
 // Note: /api/health, /api/daily-edit, /api/kitchen/analyze, /api/recipes/generate,
@@ -9,34 +10,23 @@ import { AuthRequest } from '../middleware/auth.middleware.js';
 export const apiRouter = Router();
 
 /**
- * Helper to identify the authenticated user from the JWT
+ * Helper to identify the authenticated user OR persistent guest user resolved by `requireAuthOrGuest`.
+ * Never falls back to arbitrary rows in DB so user/guest isolation is strictly enforced.
  */
 async function getTargetUser(req: Request) {
+  await ensureKitchenPersistenceSchema();
   const userId = (req as AuthRequest).userId;
-  if (userId) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { tasteProfile: true },
-    });
-    if (user) return user;
+  if (!userId) {
+    throw new Error('UNAUTHORIZED_ACTOR');
   }
-  // Fallback: first user in DB (dev mode only)
-  let defaultUser = await prisma.user.findFirst({ include: { tasteProfile: true } });
-  if (!defaultUser) {
-    defaultUser = await prisma.user.create({
-      data: {
-        name: "Mama's Child",
-        country: 'NG',
-        countryName: 'Nigeria',
-        currencyCode: 'NGN',
-        currencySymbol: '₦',
-        weeklyBudget: 35000,
-        spentThisWeek: 0,
-      },
-      include: { tasteProfile: true },
-    });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { tasteProfile: true },
+  });
+  if (!user) {
+    throw new Error('UNAUTHORIZED_ACTOR');
   }
-  return defaultUser;
+  return user;
 }
 
 /**
@@ -77,9 +67,11 @@ apiRouter.post('/user/preferences', async (req: Request, res: Response) => {
       stapleBaseLabel,
       spiceLevel,
       dietaryRestrictions,
+      bodyGoal,
+      isPro,
     } = req.body;
 
-    const updatedUser = await prisma.user.update({
+    await prisma.user.update({
       where: { id: user.id },
       data: {
         ...(country ? { country } : {}),
@@ -88,6 +80,8 @@ apiRouter.post('/user/preferences', async (req: Request, res: Response) => {
         ...(currencySymbol ? { currencySymbol } : {}),
         ...(weeklyBudget !== undefined ? { weeklyBudget: Number(weeklyBudget) } : {}),
         ...(spentThisWeek !== undefined ? { spentThisWeek: Number(spentThisWeek) } : {}),
+        ...(typeof bodyGoal === 'string' && bodyGoal.trim() ? { bodyGoal: bodyGoal.trim() } : {}),
+        ...(typeof isPro === 'boolean' ? { isPro } : {}),
       },
     });
 
@@ -342,19 +336,443 @@ apiRouter.post('/pantry', async (req: Request, res: Response) => {
     const validItems = items.filter((item: any) => item && typeof item.name === 'string' && item.name.trim().length > 0);
     if (validItems.length > 0) {
       await prisma.pantryItem.createMany({
-        data: validItems.map((item: { name: string; category?: string; quantity?: string }) => ({
+        data: validItems.map(
+          (item: {
+            name: string;
+            category?: string;
+            quantity?: string | null;
+            unit?: string | null;
+            spoilDays?: number | null;
+          }) => ({
+            userId: user.id,
+            name: item.name.trim(),
+            category: item.category || 'pantryStaples',
+            quantity: item.quantity ? String(item.quantity).trim() : null,
+            unit: item.unit ? String(item.unit).trim() : null,
+            spoilDays:
+              typeof item.spoilDays === 'number' && Number.isFinite(item.spoilDays)
+                ? Math.max(1, Math.round(item.spoilDays))
+                : null,
+          })
+        ),
+      });
+    }
+
+    const savedItems = await prisma.pantryItem.findMany({
+      where: { userId: user.id },
+      orderBy: { addedAt: 'desc' },
+    });
+
+    res.json({ success: true, count: savedItems.length, items: savedItems });
+  } catch (error) {
+    console.error('[API] POST /pantry error:', error);
+    res.status(500).json({ error: 'Failed to save pantry items' });
+  }
+});
+
+/**
+ * Helper to load complete connected kitchen state for a guest or signed-in account
+ */
+async function buildFullKitchenState(userId: string, req: Request) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      tasteProfile: true,
+      pantryItems: { orderBy: { addedAt: 'desc' } },
+      calendarEntries: { orderBy: [{ dateKey: 'desc' }, { createdAt: 'desc' }], take: 180 },
+      savedMeals: { orderBy: { savedAt: 'desc' }, take: 100 },
+      mealDecisions: { orderBy: { createdAt: 'desc' }, take: 80 },
+      mamaMemories: { orderBy: { createdAt: 'desc' }, take: 60 },
+    },
+  });
+  if (!user) return null;
+
+  return {
+    actor: {
+      id: user.id,
+      isGuest: Boolean((req as AuthRequest).isGuest || !user.email),
+      guestId: user.guestId || (req as AuthRequest).guestId || null,
+      email: user.email,
+      name: user.name,
+      country: user.country,
+      countryName: user.countryName,
+      currencyCode: user.currencyCode,
+      currencySymbol: user.currencySymbol,
+      weeklyBudget: user.weeklyBudget,
+      spentThisWeek: user.spentThisWeek,
+      bodyGoal: user.bodyGoal || 'balanced',
+      scansUsed: user.scansUsed || 0,
+      isPro: Boolean(user.isPro),
+    },
+    tasteProfile: user.tasteProfile || null,
+    pantry: user.pantryItems,
+    calendar: user.calendarEntries,
+    savedMeals: user.savedMeals,
+    decisions: user.mealDecisions,
+    memories: user.mamaMemories,
+  };
+}
+
+/**
+ * Unified Persistent Kitchen State (works identically for guests & signed-in accounts)
+ * GET /api/kitchen/state
+ */
+apiRouter.get('/kitchen/state', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const state = await buildFullKitchenState(user.id, req);
+    res.json({ success: true, ...state });
+  } catch (error) {
+    console.error('[API] GET /kitchen/state error:', error);
+    res.status(500).json({ error: 'Failed to load kitchen state' });
+  }
+});
+
+/**
+ * Atomic Partial Update of Kitchen State
+ * PATCH /api/kitchen/state
+ */
+apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const {
+      bodyGoal,
+      incrementScans,
+      scansUsed,
+      preferences,
+      pantry,
+      calendarEntry,
+      deleteCalendarId,
+      memory,
+    } = req.body || {};
+
+    const userUpdate: Record<string, unknown> = {};
+    if (typeof bodyGoal === 'string' && bodyGoal.trim()) {
+      userUpdate.bodyGoal = bodyGoal.trim();
+    }
+    if (typeof scansUsed === 'number' && Number.isFinite(scansUsed)) {
+      userUpdate.scansUsed = Math.max(0, Math.floor(scansUsed));
+    } else if (incrementScans) {
+      userUpdate.scansUsed = (user.scansUsed || 0) + 1;
+    }
+
+    if (preferences && typeof preferences === 'object') {
+      if (preferences.country) userUpdate.country = String(preferences.country);
+      if (preferences.countryName) userUpdate.countryName = String(preferences.countryName);
+      if (preferences.currencyCode) userUpdate.currencyCode = String(preferences.currencyCode);
+      if (preferences.currencySymbol) userUpdate.currencySymbol = String(preferences.currencySymbol);
+      if (preferences.weeklyBudget !== undefined) {
+        userUpdate.weeklyBudget = Number(preferences.weeklyBudget);
+      }
+      if (preferences.spentThisWeek !== undefined) {
+        userUpdate.spentThisWeek = Number(preferences.spentThisWeek);
+      }
+      if (typeof preferences.isPro === 'boolean') {
+        userUpdate.isPro = preferences.isPro;
+      }
+
+      if (
+        preferences.cuisineAnchor ||
+        preferences.cookingGear ||
+        preferences.timeLimitMinutes ||
+        Array.isArray(preferences.dietaryRestrictions)
+      ) {
+        await prisma.tasteProfile.upsert({
+          where: { userId: user.id },
+          create: {
+            userId: user.id,
+            cuisineAnchor: preferences.cuisineAnchor || 'african_caribbean',
+            cuisineLabel: preferences.cuisineLabel || 'African & Caribbean',
+            cookingGear: preferences.cookingGear || 'one_pan',
+            cookingGearLabel: preferences.cookingGearLabel || '1 Pan & Burner',
+            timeLimitMinutes: Number(preferences.timeLimitMinutes) || 25,
+            timeLimitLabel: preferences.timeLimitLabel || 'Under 25 mins',
+            stapleBase: preferences.stapleBase || 'rice',
+            stapleBaseLabel: preferences.stapleBaseLabel || 'Rice & Grains',
+            spiceLevel: preferences.spiceLevel || 'warm',
+            dietaryRestrictions: Array.isArray(preferences.dietaryRestrictions)
+              ? preferences.dietaryRestrictions
+              : [],
+          },
+          update: {
+            ...(preferences.cuisineAnchor ? { cuisineAnchor: preferences.cuisineAnchor } : {}),
+            ...(preferences.cookingGear ? { cookingGear: preferences.cookingGear } : {}),
+            ...(preferences.timeLimitMinutes
+              ? { timeLimitMinutes: Number(preferences.timeLimitMinutes) }
+              : {}),
+            ...(Array.isArray(preferences.dietaryRestrictions)
+              ? { dietaryRestrictions: preferences.dietaryRestrictions }
+              : {}),
+          },
+        });
+      }
+    }
+
+    if (Object.keys(userUpdate).length > 0) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: userUpdate,
+      });
+    }
+
+    if (Array.isArray(pantry)) {
+      await prisma.pantryItem.deleteMany({ where: { userId: user.id } });
+      const valid = pantry.filter(
+        (item: any) => item && typeof item.name === 'string' && item.name.trim().length > 0
+      );
+      if (valid.length > 0) {
+        await prisma.pantryItem.createMany({
+          data: valid.map((item: any) => ({
+            userId: user.id,
+            name: String(item.name).trim(),
+            category: typeof item.category === 'string' ? item.category : 'pantryStaples',
+            quantity: item.quantity ? String(item.quantity).trim() : null,
+            unit: item.unit ? String(item.unit).trim() : null,
+            spoilDays:
+              typeof item.spoilDays === 'number' && Number.isFinite(item.spoilDays)
+                ? Math.max(1, Math.round(item.spoilDays))
+                : null,
+          })),
+        });
+      }
+    }
+
+    if (typeof deleteCalendarId === 'string' && deleteCalendarId.trim()) {
+      await prisma.calendarEntry.deleteMany({
+        where: { userId: user.id, id: deleteCalendarId.trim() },
+      });
+    }
+
+    if (calendarEntry && typeof calendarEntry === 'object' && calendarEntry.dishTitle && calendarEntry.dateKey) {
+      const status =
+        calendarEntry.status === 'cooked' || calendarEntry.status === 'ordered'
+          ? calendarEntry.status
+          : 'planned';
+      const source = calendarEntry.source === 'outside' ? 'outside' : 'home';
+      await prisma.calendarEntry.create({
+        data: {
           userId: user.id,
-          name: item.name.trim(),
-          category: item.category || 'pantryStaples',
-          quantity: item.quantity || null,
+          dateKey: String(calendarEntry.dateKey),
+          mealId: calendarEntry.mealId ? String(calendarEntry.mealId) : null,
+          dishTitle: String(calendarEntry.dishTitle).trim(),
+          status,
+          source,
+          goalDelta: Number(calendarEntry.goalDelta) || 34,
+          verdictTag: calendarEntry.verdictTag ? String(calendarEntry.verdictTag) : null,
+          cookTimeMinutes:
+            typeof calendarEntry.cookTimeMinutes === 'number'
+              ? Math.round(calendarEntry.cookTimeMinutes)
+              : null,
+          ingredients: calendarEntry.ingredients ?? undefined,
+        },
+      });
+    }
+
+    if (memory && typeof memory === 'object' && typeof memory.text === 'string' && memory.text.trim()) {
+      const cleanText = memory.text.trim().slice(0, 280);
+      const exists = await prisma.mamaMemory.findFirst({
+        where: { userId: user.id, text: cleanText },
+        select: { id: true },
+      });
+      if (!exists) {
+        await prisma.mamaMemory.create({
+          data: {
+            userId: user.id,
+            kind: typeof memory.kind === 'string' ? memory.kind : 'note',
+            text: cleanText,
+          },
+        });
+      }
+    }
+
+    const state = await buildFullKitchenState(user.id, req);
+    res.json({ success: true, ...state });
+  } catch (error) {
+    console.error('[API] PATCH /kitchen/state error:', error);
+    res.status(500).json({ error: 'Failed to update kitchen state' });
+  }
+});
+
+/**
+ * Replace / Save Editable Pantry List
+ * PUT /api/kitchen/pantry
+ */
+apiRouter.put('/kitchen/pantry', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const items = Array.isArray(req.body?.items) ? req.body.items : null;
+    if (!items) {
+      res.status(400).json({ error: 'items array is required.' });
+      return;
+    }
+
+    await prisma.pantryItem.deleteMany({ where: { userId: user.id } });
+    const valid = items.filter(
+      (item: any) => item && typeof item.name === 'string' && item.name.trim().length > 0
+    );
+    if (valid.length > 0) {
+      await prisma.pantryItem.createMany({
+        data: valid.map((item: any) => ({
+          userId: user.id,
+          name: String(item.name).trim(),
+          category: typeof item.category === 'string' ? item.category : 'pantryStaples',
+          quantity: item.quantity ? String(item.quantity).trim() : null,
+          unit: item.unit ? String(item.unit).trim() : null,
+          spoilDays:
+            typeof item.spoilDays === 'number' && Number.isFinite(item.spoilDays)
+              ? Math.max(1, Math.round(item.spoilDays))
+              : null,
         })),
       });
     }
 
-    res.json({ success: true, count: validItems.length });
+    const saved = await prisma.pantryItem.findMany({
+      where: { userId: user.id },
+      orderBy: { addedAt: 'desc' },
+    });
+    res.json({ success: true, items: saved });
   } catch (error) {
-    console.error('[API] POST /pantry error:', error);
-    res.status(500).json({ error: 'Failed to save pantry items' });
+    console.error('[API] PUT /kitchen/pantry error:', error);
+    res.status(500).json({ error: 'Failed to update pantry' });
+  }
+});
+
+/**
+ * Calendar Entries CRUD
+ * GET /api/kitchen/calendar
+ * POST /api/kitchen/calendar
+ * DELETE /api/kitchen/calendar/:id
+ */
+apiRouter.get('/kitchen/calendar', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const entries = await prisma.calendarEntry.findMany({
+      where: { userId: user.id },
+      orderBy: [{ dateKey: 'desc' }, { createdAt: 'desc' }],
+      take: 180,
+    });
+    res.json({ entries });
+  } catch (error) {
+    console.error('[API] GET /kitchen/calendar error:', error);
+    res.status(500).json({ error: 'Failed to fetch calendar entries' });
+  }
+});
+
+apiRouter.post('/kitchen/calendar', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const {
+      dateKey,
+      mealId,
+      dishTitle,
+      status = 'planned',
+      source = 'home',
+      goalDelta = 34,
+      verdictTag,
+      cookTimeMinutes,
+      ingredients,
+    } = req.body || {};
+
+    if (!dateKey || !dishTitle) {
+      res.status(400).json({ error: 'dateKey and dishTitle are required.' });
+      return;
+    }
+
+    const entry = await prisma.calendarEntry.create({
+      data: {
+        userId: user.id,
+        dateKey: String(dateKey),
+        mealId: mealId ? String(mealId) : null,
+        dishTitle: String(dishTitle).trim(),
+        status: status === 'cooked' || status === 'ordered' ? status : 'planned',
+        source: source === 'outside' ? 'outside' : 'home',
+        goalDelta: Number(goalDelta) || 34,
+        verdictTag: verdictTag ? String(verdictTag) : null,
+        cookTimeMinutes: typeof cookTimeMinutes === 'number' ? Math.round(cookTimeMinutes) : null,
+        ingredients: ingredients ?? undefined,
+      },
+    });
+    res.json({ success: true, entry });
+  } catch (error) {
+    console.error('[API] POST /kitchen/calendar error:', error);
+    res.status(500).json({ error: 'Failed to create calendar entry' });
+  }
+});
+
+apiRouter.delete('/kitchen/calendar/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const id = String(req.params.id || '');
+    await prisma.calendarEntry.deleteMany({
+      where: { userId: user.id, id },
+    });
+    res.json({ success: true, removedId: id });
+  } catch (error) {
+    console.error('[API] DELETE /kitchen/calendar/:id error:', error);
+    res.status(500).json({ error: 'Failed to remove calendar entry' });
+  }
+});
+
+/**
+ * Mama Memories CRUD
+ * GET /api/kitchen/memories
+ * POST /api/kitchen/memories
+ */
+apiRouter.get('/kitchen/memories', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const memories = await prisma.mamaMemory.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+    });
+    res.json({ memories });
+  } catch (error) {
+    console.error('[API] GET /kitchen/memories error:', error);
+    res.status(500).json({ error: 'Failed to fetch memories' });
+  }
+});
+
+apiRouter.post('/kitchen/memories', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 280) : '';
+    const kind = typeof req.body?.kind === 'string' ? req.body.kind.trim() : 'note';
+    if (!text) {
+      res.status(400).json({ error: 'Memory text is required.' });
+      return;
+    }
+    const existing = await prisma.mamaMemory.findFirst({
+      where: { userId: user.id, text },
+    });
+    const memory =
+      existing ||
+      (await prisma.mamaMemory.create({
+        data: { userId: user.id, kind, text },
+      }));
+    res.json({ success: true, memory });
+  } catch (error) {
+    console.error('[API] POST /kitchen/memories error:', error);
+    res.status(500).json({ error: 'Failed to save memory' });
+  }
+});
+
+/**
+ * Increment persistent scan counter for guest or signed-in user
+ * POST /api/kitchen/scan-used
+ */
+apiRouter.post('/kitchen/scan-used', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { scansUsed: (user.scansUsed || 0) + 1 },
+      select: { id: true, scansUsed: true, isPro: true },
+    });
+    res.json({ success: true, scansUsed: updated.scansUsed, isPro: updated.isPro });
+  } catch (error) {
+    console.error('[API] POST /kitchen/scan-used error:', error);
+    res.status(500).json({ error: 'Failed to update scan counter' });
   }
 });
 

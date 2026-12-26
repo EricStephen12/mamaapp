@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   BACKEND_URL,
   getCookieOptions,
+  getGuestId,
+  GUEST_COOKIE,
   SESSION_COOKIE,
   USER_COOKIE,
 } from '@/lib/server/mamaBackend';
+import { mergeFallbackGuestIntoUser } from '@/lib/server/kitchenStateStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,16 +32,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const guestId = await getGuestId();
+
     const upstream = await fetch(`${BACKEND_URL}/api/auth/signup`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, email, password }),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(guestId ? { 'X-Mama-Guest-Id': guestId } : {}),
+      },
+      body: JSON.stringify({ name, email, password, ...(guestId ? { guestId } : {}) }),
       cache: 'no-store',
     });
 
     const json = (await upstream.json().catch(() => ({}))) as {
       token?: string;
       user?: { id?: string; email?: string; name?: string };
+      guestMigrated?: boolean;
       error?: string;
     };
 
@@ -55,10 +64,14 @@ export async function POST(req: NextRequest) {
       name: json.user.name || name || "Mama's Child",
     };
 
-    const res = NextResponse.json({ user: safeUser }, { status: 201 });
+    const localMerged = mergeFallbackGuestIntoUser(guestId, safeUser);
+    const guestMigrated = Boolean(json.guestMigrated || localMerged);
+
+    const res = NextResponse.json({ user: safeUser, guestMigrated }, { status: 201 });
     const opts = getCookieOptions();
     res.cookies.set(SESSION_COOKIE, json.token, opts);
     res.cookies.set(USER_COOKIE, JSON.stringify(safeUser), opts);
+    res.cookies.delete(GUEST_COOKIE);
     return res;
   } catch {
     return NextResponse.json({ error: 'Sign up failed. Please try again.' }, { status: 500 });

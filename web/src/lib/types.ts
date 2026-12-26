@@ -84,6 +84,44 @@ export interface KitchenPassPrefs {
   isPro: boolean;
 }
 
+export type PantryCategory =
+  | 'freshProduce'
+  | 'proteins'
+  | 'pantryStaples'
+  | 'seasonings';
+
+export interface PantryItemRecord {
+  id?: string;
+  name: string;
+  quantity?: string | null;
+  unit?: string | null;
+  category?: PantryCategory | string;
+  spoilDays?: number | null;
+  addedAt?: string;
+  updatedAt?: string;
+}
+
+export interface CalendarEntryRecord {
+  id: string;
+  dateKey: string;
+  mealId?: string | null;
+  dishTitle: string;
+  status: 'planned' | 'cooked' | 'ordered';
+  source: 'home' | 'outside';
+  goalDelta: number;
+  verdictTag?: string | null;
+  cookTimeMinutes?: number | null;
+  ingredients?: [string, string][] | null;
+  createdAt?: string;
+}
+
+export interface MamaMemoryRecord {
+  id: string;
+  kind: string;
+  text: string;
+  createdAt?: string;
+}
+
 export type VisionScanTarget = 'plate' | 'ingredients';
 
 export interface VisionScanResult {
@@ -91,6 +129,7 @@ export interface VisionScanResult {
   scanTarget: VisionScanTarget;
   dishName: string;
   detectedItems: string[];
+  pantryItems?: PantryItemRecord[];
   goalFitScore: number;
   goalDelta: number;
   proteinEstimate: string;
