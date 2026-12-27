@@ -3,20 +3,17 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
-  Dices,
+  ArrowRight,
   Images,
   Package,
   Plus,
   ScanLine,
   Trash2,
-  Wallet,
   X,
 } from 'lucide-react';
-import { getCountryById } from '@/lib/countries';
+import { getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
 import type { GoalId, PantryItemRecord, VisionScanResult } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
-import { requestMotionPermissionOnGesture } from './RollRevealModal';
 
 interface EditableRow {
   rowId: string;
@@ -30,15 +27,19 @@ interface CameraHomeScreenProps {
   goal: GoalId;
   countryId: string;
   weeklyBudget: number;
+  activeBudgetLocal: number | null;
   pantryItems: PantryItemRecord[];
   scansUsed: number;
   freeScanLimit: number;
   isPro: boolean;
+  canDismissToFeed?: boolean;
+  onDismissToFeed?: () => void;
   onScanCountChange: (scansUsed: number) => void;
-  onPantrySaved: (items: PantryItemRecord[]) => void;
-  onJustDecide: (maxMealBudgetLocal?: number) => void;
-  onSaveBudget: (weeklyBudgetLocal: number) => Promise<boolean>;
+  onPantryConfirmed: (items: PantryItemRecord[]) => void;
+  onBudgetConfirmed: (budgetLocal: number) => Promise<boolean>;
+  onCountryChange: (countryId: string) => void;
   onRequestSignup: () => void;
+  onRequestUpgrade?: () => void;
 }
 
 interface CompressedFrame {
@@ -108,18 +109,23 @@ export function CameraHomeScreen({
   goal,
   countryId,
   weeklyBudget,
+  activeBudgetLocal,
   pantryItems,
   scansUsed,
   freeScanLimit,
   isPro,
+  canDismissToFeed = false,
+  onDismissToFeed,
   onScanCountChange,
-  onPantrySaved,
-  onJustDecide,
-  onSaveBudget,
+  onPantryConfirmed,
+  onBudgetConfirmed,
+  onCountryChange,
   onRequestSignup,
+  onRequestUpgrade,
 }: CameraHomeScreenProps) {
   const country = useMemo(() => getCountryById(countryId), [countryId]);
   const scansRemaining = isPro ? 999 : Math.max(0, freeScanLimit - scansUsed);
+  const outOfFreeScans = !isPro && scansRemaining <= 0;
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -138,7 +144,6 @@ export function CameraHomeScreen({
   const [newQty, setNewQty] = useState('');
   const [savingPantry, setSavingPantry] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   // "I have no food, I have a budget" sheet state
   const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
@@ -199,7 +204,6 @@ export function CameraHomeScreen({
     setOpenedFromScan(false);
     setScanNote('');
     setSaveError('');
-    setSaveSuccess(false);
     setPantrySheetOpen(true);
   }
 
@@ -225,6 +229,8 @@ export function CameraHomeScreen({
         error?: string;
         code?: string;
         limitReached?: boolean;
+        ipCapReached?: boolean;
+        dailyCapReached?: boolean;
         scansUsed?: number;
       };
 
@@ -232,16 +238,38 @@ export function CameraHomeScreen({
         onScanCountChange(json.scansUsed);
       }
 
-      if (res.status === 429 || json.limitReached || json.code === 'SCAN_LIMIT_REACHED') {
-        setLimitHit(true);
-        setScanError(
-          json.error ||
-            `You've used your ${freeScanLimit} free scans. Sign up to unlock more scans, or open your pantry to edit items manually.`
-        );
+      if (res.status === 429) {
+        setPreviewUrl('');
+        if (json.code === 'DAILY_CAP_REACHED' || json.dailyCapReached) {
+          setLimitHit(false);
+          setScanError(
+            json.error ||
+              "Today's scan capacity is full. You can still edit your pantry manually — scanning resets tomorrow."
+          );
+          return;
+        }
+        if (json.code === 'IP_DAILY_CAP_REACHED' || json.ipCapReached) {
+          setLimitHit(false);
+          setScanError(
+            json.error ||
+              'Too many scans from this network today. You can still edit your pantry manually or try again tomorrow.'
+          );
+          return;
+        }
+        if (json.limitReached || json.code === 'SCAN_LIMIT_REACHED') {
+          setLimitHit(true);
+          setScanError(
+            json.error ||
+              `You've used your ${freeScanLimit} free scans. Sign up to unlock more scans, or edit your pantry manually.`
+          );
+          return;
+        }
+        setScanError(json.error || 'Too many scan attempts. Please wait a moment and try again.');
         return;
       }
 
       if (!res.ok || !json.result) {
+        setPreviewUrl('');
         setScanError(
           json.error ||
             'Could not read ingredients from that photo. Move closer in good light and try again.'
@@ -282,9 +310,9 @@ export function CameraHomeScreen({
           `Spotted ${incoming.length} ingredient${incoming.length === 1 ? '' : 's'}.`
       );
       setSaveError('');
-      setSaveSuccess(false);
       setPantrySheetOpen(true);
     } catch {
+      setPreviewUrl('');
       setScanError('Network error during scan. Check your connection and try again.');
     } finally {
       setAnalyzing(false);
@@ -294,9 +322,15 @@ export function CameraHomeScreen({
   async function handleBigScanClick() {
     if (analyzing) return;
     setScanError('');
+    if (outOfFreeScans) {
+      setLimitHit(true);
+      setScanError(
+        `You've used all ${freeScanLimit} free scans. Create a free account or upgrade to keep scanning — or edit your pantry manually.`
+      );
+      return;
+    }
     setLimitHit(false);
 
-    // If live camera stream is active, capture current frame immediately; otherwise open camera/photo picker
     if (cameraActive && cameraReady && videoRef.current && !previewUrl) {
       const vid = videoRef.current;
       if (vid.videoWidth >= 8 && vid.videoHeight >= 8) {
@@ -345,10 +379,12 @@ export function CameraHomeScreen({
         const frame = await inspectAndCompressFrame(img);
         setPreviewUrl(frame.dataUrl);
         if (frame.tooDark) {
+          setPreviewUrl('');
           setScanError('That photo is pitch dark — pick or snap a well-lit kitchen photo.');
           return;
         }
         if (frame.tooBlank) {
+          setPreviewUrl('');
           setScanError('No clear ingredients visible in that photo — try a clearer shot.');
           return;
         }
@@ -364,7 +400,6 @@ export function CameraHomeScreen({
     const cleanName = newName.trim();
     if (!cleanName) return;
     const cleanQty = newQty.trim() || '1 portion';
-    setSaveSuccess(false);
     setSaveError('');
 
     setRows((prev) => {
@@ -392,7 +427,6 @@ export function CameraHomeScreen({
   }
 
   function handleUpdateRow(rowId: string, field: 'name' | 'quantity', value: string) {
-    setSaveSuccess(false);
     setSaveError('');
     setRows((prev) =>
       prev.map((r) => (r.rowId === rowId ? { ...r, [field]: value } : r))
@@ -400,17 +434,14 @@ export function CameraHomeScreen({
   }
 
   function handleDeleteRow(rowId: string) {
-    setSaveSuccess(false);
     setSaveError('');
     setRows((prev) => prev.filter((r) => r.rowId !== rowId));
   }
 
-  async function handleSavePantry() {
+  async function handleConfirmAndOpenFeed() {
     if (savingPantry) return;
     setSaveError('');
-    setSaveSuccess(false);
 
-    // Include any typed text in the "Add item" input if the user didn't hit "+ Add" first
     const pendingExtra: EditableRow[] = newName.trim()
       ? [
           {
@@ -433,8 +464,8 @@ export function CameraHomeScreen({
       }))
       .filter((r) => r.name.length > 0);
 
-    if (combined.length > 0 && validRecords.length === 0) {
-      setSaveError('Enter an ingredient name or remove empty rows before saving.');
+    if (validRecords.length === 0) {
+      setSaveError('Add at least one ingredient so Mama can build your meal feed.');
       return;
     }
 
@@ -464,9 +495,9 @@ export function CameraHomeScreen({
         setNewName('');
         setNewQty('');
       }
-      setRows(toEditableRows(savedList));
-      onPantrySaved(savedList);
-      setSaveSuccess(true);
+      setPantrySheetOpen(false);
+      // Go straight to the video feed built from this confirmed pantry (no random pick screen)
+      onPantryConfirmed(savedList);
     } catch {
       setSaveError('Network error while saving your pantry. Your edits are still here — try again.');
     } finally {
@@ -475,14 +506,25 @@ export function CameraHomeScreen({
   }
 
   const budgetPresets = useMemo(() => {
-    const baseMeal = Math.max(1, Math.round(country.defaultWeeklyBudget / 10));
+    const baseMeal = Math.max(1, Math.round(country.defaultWeeklyBudget / 9));
     const roundClean = (n: number) => {
       if (n >= 1000) return Math.round(n / 500) * 500;
       if (n >= 100) return Math.round(n / 50) * 50;
       return Math.max(3, Math.round(n));
     };
-    return [roundClean(baseMeal * 0.7), roundClean(baseMeal), roundClean(baseMeal * 1.6)];
+    return [roundClean(baseMeal * 0.7), roundClean(baseMeal * 1.1), roundClean(baseMeal * 2.0)];
   }, [country.defaultWeeklyBudget]);
+
+  function handleCountryPick(nextId: string) {
+    if (nextId === country.id) return;
+    onCountryChange(nextId);
+    setBudgetError('');
+    const next = getCountryById(nextId);
+    const base = Math.max(1, Math.round(next.defaultWeeklyBudget / 9));
+    const rounded =
+      base >= 1000 ? Math.round(base / 500) * 500 : base >= 100 ? Math.round(base / 50) * 50 : Math.max(3, base);
+    setBudgetInput(String(rounded));
+  }
 
   async function handleBudgetSubmit(e: FormEvent) {
     e.preventDefault();
@@ -491,23 +533,20 @@ export function CameraHomeScreen({
 
     const parsed = Number(budgetInput.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      setBudgetError(`Enter a valid amount in ${country.currencyCode} (${country.currencySymbol}).`);
+      setBudgetError(`Enter a valid budget in ${country.currencyCode} (${country.currencySymbol}).`);
       return;
     }
 
     setSavingBudget(true);
     try {
-      // Save estimated weekly budget (~7 meals anchor) and immediately roll an affordable meal
-      const ok = await onSaveBudget(Math.max(parsed, Math.round(parsed * 7)));
+      const ok = await onBudgetConfirmed(parsed);
       if (!ok) {
-        setBudgetError('Could not save your budget right now. Check your connection and try again.');
+        setBudgetError('Could not load budget feed right now. Check your connection and try again.');
         return;
       }
       setBudgetSheetOpen(false);
-      await requestMotionPermissionOnGesture();
-      onJustDecide(parsed);
     } catch {
-      setBudgetError('Could not save your budget right now. Please try again.');
+      setBudgetError('Could not load budget feed right now. Please try again.');
     } finally {
       setSavingBudget(false);
     }
@@ -551,7 +590,6 @@ export function CameraHomeScreen({
         onChange={handleFilePicked}
       />
 
-      {/* Responsive Camera Stage: full-bleed on mobile, clean framed viewport on desktop */}
       <div
         style={{
           position: 'relative',
@@ -615,29 +653,16 @@ export function CameraHomeScreen({
             <strong
               style={{
                 fontFamily: 'var(--font-serif), Georgia, serif',
-                fontSize: 23,
+                fontSize: 22,
                 fontWeight: 600,
                 color: '#F8F5EF',
               }}
             >
-              {cameraUnavailable ? 'Scan what you have' : 'Opening camera...'}
+              {cameraUnavailable ? 'Scan your kitchen' : 'Opening camera...'}
             </strong>
-            <span
-              style={{
-                fontSize: 13.5,
-                color: 'rgba(248, 245, 239, 0.68)',
-                lineHeight: 1.48,
-                maxWidth: 280,
-              }}
-            >
-              {cameraUnavailable
-                ? 'Tap Scan below to snap or choose a photo of your open fridge or counter.'
-                : 'Point at your fridge or counter and tap Scan.'}
-            </span>
           </div>
         )}
 
-        {/* Top & bottom legibility gradients */}
         <div
           style={{
             position: 'absolute',
@@ -682,68 +707,10 @@ export function CameraHomeScreen({
             >
               Mama Dish
             </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                color: '#D9E5C3',
-                padding: '3px 8px',
-                borderRadius: 999,
-                background: 'rgba(16, 20, 14, 0.62)',
-                border: '1px solid rgba(255, 252, 247, 0.14)',
-              }}
-            >
-              {isPro ? 'Pro' : `${scansRemaining}/${freeScanLimit} free scans`}
-            </span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            {previewUrl && !analyzing && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewUrl('');
-                  setScanError('');
-                }}
-                style={{
-                  height: 34,
-                  padding: '0 11px',
-                  borderRadius: 17,
-                  border: '1px solid rgba(255,252,247,0.18)',
-                  background: 'rgba(16, 20, 14, 0.66)',
-                  color: '#F8F5EF',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Live camera
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label="Upload kitchen photo"
-              title="Pick a photo from your device"
-              disabled={analyzing}
-              onClick={() => fileInputRef.current?.click()}
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                border: '1px solid rgba(255,252,247,0.18)',
-                background: 'rgba(16, 20, 14, 0.66)',
-                backdropFilter: 'blur(8px)',
-                color: '#F8F5EF',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
-            >
-              <Images size={16} />
-            </button>
-
+            {pantryItems.length > 0 && (
             <button
               type="button"
               onClick={openExistingPantryEditor}
@@ -764,8 +731,31 @@ export function CameraHomeScreen({
               }}
             >
               <Package size={14} color="#D9E5C3" />
-              <span>Pantry{pantryItems.length > 0 ? ` (${pantryItems.length})` : ''}</span>
+              <span>Pantry ({pantryItems.length})</span>
             </button>
+            )}
+
+            {canDismissToFeed && onDismissToFeed && (
+              <button
+                type="button"
+                aria-label="Back to feed"
+                onClick={onDismissToFeed}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  border: '1px solid rgba(255,252,247,0.18)',
+                  background: 'rgba(16, 20, 14, 0.68)',
+                  color: '#F8F5EF',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
         </header>
 
@@ -840,26 +830,24 @@ export function CameraHomeScreen({
             )}
           </div>
 
-          {(cameraActive || previewUrl || analyzing) && (
+          {analyzing && (
             <span
               style={{
                 marginTop: 14,
                 padding: '5px 12px',
                 borderRadius: 999,
-                background: 'rgba(12, 15, 11, 0.62)',
-                color: 'rgba(248, 245, 239, 0.9)',
+                background: 'rgba(12, 15, 11, 0.68)',
+                color: 'rgba(248, 245, 239, 0.92)',
                 fontSize: 12.5,
                 fontWeight: 600,
               }}
             >
-              {analyzing
-                ? 'Identifying ingredients & quantities...'
-                : 'Point at your fridge, counter, or groceries'}
+              Scanning...
             </span>
           )}
         </div>
 
-        {/* 4. BOTTOM ACTION DOCK: ONE BIG SCAN BUTTON + TWO SMALL OPTIONS */}
+        {/* 4. BOTTOM ACTION DOCK: ONE BIG SCAN BUTTON + BUDGET OPTION (NO FRONT-SCREEN DICE) */}
         <div
           style={{
             position: 'relative',
@@ -870,7 +858,7 @@ export function CameraHomeScreen({
             gap: 12,
           }}
         >
-          {scanError && (
+          {(scanError || outOfFreeScans) && (
             <div
               role="alert"
               style={{
@@ -888,10 +876,13 @@ export function CameraHomeScreen({
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                 <AlertTriangle size={16} color="#FCA5A5" style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>{scanError}</span>
+                <span>
+                  {scanError ||
+                    `You've used all ${freeScanLimit} free scans. Create a free account or upgrade to keep scanning — or edit your pantry manually.`}
+                </span>
               </div>
-              <div style={{ display: 'flex', gap: 8, paddingLeft: 24 }}>
-                {limitHit && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingLeft: 24 }}>
+                {(limitHit || outOfFreeScans) && (
                   <button
                     type="button"
                     onClick={onRequestSignup}
@@ -908,6 +899,25 @@ export function CameraHomeScreen({
                     }}
                   >
                     Create free account
+                  </button>
+                )}
+                {(limitHit || outOfFreeScans) && onRequestUpgrade && (
+                  <button
+                    type="button"
+                    onClick={onRequestUpgrade}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 16,
+                      border: '1px solid rgba(217, 229, 195, 0.55)',
+                      background: '#58673A',
+                      color: '#FFFFFF',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Upgrade
                   </button>
                 )}
                 <button
@@ -931,17 +941,66 @@ export function CameraHomeScreen({
             </div>
           )}
 
-          {/* ONE BIG SCAN BUTTON */}
+          {/* Quiet free-scan count indicator */}
+          {!isPro && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <span
+                data-testid="scan-quota-pill"
+                style={{
+                  padding: '4px 11px',
+                  borderRadius: 999,
+                  background: outOfFreeScans
+                    ? 'rgba(127, 29, 29, 0.68)'
+                    : 'rgba(16, 20, 14, 0.68)',
+                  border: outOfFreeScans
+                    ? '1px solid rgba(248, 113, 113, 0.45)'
+                    : '1px solid rgba(255, 252, 247, 0.16)',
+                  color: outOfFreeScans ? '#FECACA' : 'rgba(248, 245, 239, 0.86)',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                }}
+              >
+                {outOfFreeScans
+                  ? `0 of ${freeScanLimit} free scans left`
+                  : `${scansRemaining} of ${freeScanLimit} free scan${scansRemaining === 1 ? '' : 's'} left`}
+              </span>
+            </div>
+          )}
+
+          {/* ONE BIG SCAN BUTTON (+ small gallery icon) */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            aria-label="Choose a photo instead"
+            disabled={analyzing || outOfFreeScans}
+            onClick={() => fileInputRef.current?.click()}
+            style={{
+              width: 46,
+              height: 46,
+              flexShrink: 0,
+              borderRadius: 23,
+              border: '1px solid rgba(255,252,247,0.2)',
+              background: 'rgba(255,252,247,0.08)',
+              color: '#F8F5EF',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: outOfFreeScans ? 'not-allowed' : 'pointer',
+              opacity: outOfFreeScans ? 0.45 : 1,
+            }}
+          >
+            <Images size={18} />
+          </button>
           <button
             type="button"
             disabled={analyzing}
             onClick={() => void handleBigScanClick()}
             style={{
-              width: '100%',
+              flex: 1,
               height: 58,
               borderRadius: 29,
               border: '1.5px solid rgba(255, 252, 247, 0.22)',
-              background: '#58673A',
+              background: outOfFreeScans ? 'rgba(60, 64, 54, 0.85)' : '#58673A',
               color: '#FFFFFF',
               fontSize: 17,
               fontWeight: 800,
@@ -956,10 +1015,17 @@ export function CameraHomeScreen({
             }}
           >
             <ScanLine size={21} />
-            <span>{analyzing ? 'Scanning...' : 'Scan'}</span>
+            <span>
+              {analyzing
+                ? 'Scanning...'
+                : outOfFreeScans
+                ? 'Free scans used'
+                : 'Scan'}
+            </span>
           </button>
+          </div>
 
-          {/* TWO SMALL OPTIONS UNDER SCAN */}
+          {/* SECONDARY OPTIONS UNDER SCAN */}
           <div
             style={{
               display: 'flex',
@@ -973,17 +1039,20 @@ export function CameraHomeScreen({
               type="button"
               onClick={() => {
                 setBudgetError('');
-                setBudgetInput(String(budgetPresets[1] || ''));
+                setBudgetInput(
+                  String(activeBudgetLocal && activeBudgetLocal > 0 ? activeBudgetLocal : budgetPresets[1] || '')
+                );
                 setBudgetSheetOpen(true);
               }}
               style={{
-                height: 36,
-                padding: '0 13px',
-                borderRadius: 18,
-                border: '1px solid rgba(255, 252, 247, 0.16)',
-                background: 'rgba(255, 252, 247, 0.08)',
-                color: 'rgba(248, 245, 239, 0.88)',
-                fontSize: 12.5,
+                height: 32,
+                padding: '0 8px',
+                border: 'none',
+                background: 'transparent',
+                textDecoration: 'underline',
+                textUnderlineOffset: 3,
+                color: 'rgba(248, 245, 239, 0.85)',
+                fontSize: 13,
                 fontWeight: 600,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -991,38 +1060,13 @@ export function CameraHomeScreen({
                 cursor: 'pointer',
               }}
             >
-              <Wallet size={13.5} color="#D9E5C3" />
               <span>I have no food, I have a budget</span>
             </button>
 
-            <button
-              type="button"
-              onClick={async () => {
-                await requestMotionPermissionOnGesture();
-                onJustDecide();
-              }}
-              style={{
-                height: 36,
-                padding: '0 13px',
-                borderRadius: 18,
-                border: '1px solid rgba(255, 252, 247, 0.16)',
-                background: 'rgba(255, 252, 247, 0.08)',
-                color: 'rgba(248, 245, 239, 0.88)',
-                fontSize: 12.5,
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: 'pointer',
-              }}
-            >
-              <Dices size={13.5} color="#D9E5C3" />
-              <span>Just decide for me</span>
-            </button>
           </div>
         </div>
 
-        {/* 5. EDITABLE PANTRY SHEET (SHOWN AFTER SCAN OR VIA TOP PANTRY BUTTON) */}
+        {/* 5. EDITABLE PANTRY SHEET -> GOES STRAIGHT TO VIDEO FEED ON CONFIRMATION */}
         {pantrySheetOpen && (
           <div
             style={{
@@ -1065,24 +1109,13 @@ export function CameraHomeScreen({
                     style={{
                       margin: 0,
                       fontFamily: 'var(--font-serif), Georgia, serif',
-                      fontSize: 23,
+                      fontSize: 22,
                       lineHeight: 1.15,
                       color: '#242820',
                     }}
                   >
-                    {openedFromScan ? 'Check your ingredients' : 'Your pantry'}
+                    {openedFromScan ? 'Confirm pantry' : 'Pantry'}
                   </h2>
-                  <p
-                    style={{
-                      margin: '4px 0 0',
-                      fontSize: 13,
-                      color: '#63685D',
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {scanNote ||
-                      'Edit names or quantities, remove anything wrong, or add items manually.'}
-                  </p>
                 </div>
 
                 <button
@@ -1107,7 +1140,6 @@ export function CameraHomeScreen({
                 </button>
               </div>
 
-              {/* Editable Ingredient + Quantity Rows */}
               <div
                 style={{
                   overflowY: 'auto',
@@ -1202,7 +1234,6 @@ export function CameraHomeScreen({
                 )}
               </div>
 
-              {/* Add Item Form */}
               <form
                 onSubmit={handleAddRow}
                 style={{
@@ -1290,51 +1321,6 @@ export function CameraHomeScreen({
                 </div>
               )}
 
-              {saveSuccess && (
-                <div
-                  role="status"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '10px 12px',
-                    borderRadius: 12,
-                    background: '#EDF3E4',
-                    border: '1px solid rgba(88, 103, 58, 0.25)',
-                    color: '#2F3A1D',
-                    fontSize: 13,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Check size={15} color="#58673A" />
-                    <span>
-                      Saved {rows.length} item{rows.length === 1 ? '' : 's'} to your pantry.
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setPantrySheetOpen(false);
-                      await requestMotionPermissionOnGesture();
-                      onJustDecide();
-                    }}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: '#58673A',
-                      fontSize: 12.5,
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      textDecoration: 'underline',
-                    }}
-                  >
-                    Decide a meal
-                  </button>
-                </div>
-              )}
-
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
@@ -1354,13 +1340,13 @@ export function CameraHomeScreen({
                     cursor: 'pointer',
                   }}
                 >
-                  Camera
+                  Rescan
                 </button>
 
                 <button
                   type="button"
                   disabled={savingPantry}
-                  onClick={() => void handleSavePantry()}
+                  onClick={() => void handleConfirmAndOpenFeed()}
                   style={{
                     flex: 1,
                     height: 48,
@@ -1370,18 +1356,23 @@ export function CameraHomeScreen({
                     color: '#FFFFFF',
                     fontSize: 15,
                     fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 7,
                     cursor: savingPantry ? 'wait' : 'pointer',
                     opacity: savingPantry ? 0.75 : 1,
                   }}
                 >
-                  {savingPantry ? 'Saving...' : 'Save Pantry'}
+                  <span>{savingPantry ? 'Building your feed...' : 'Save & See Meals'}</span>
+                  {!savingPantry && <ArrowRight size={17} />}
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* 6. LIGHTWEIGHT BUDGET ENTRY SHEET ("I have no food, I have a budget") */}
+        {/* 6. BUDGET ENTRY SHEET -> LOADS THE SAME VIDEO FEED FILTERED TO BUDGET */}
         {budgetSheetOpen && (
           <div
             style={{
@@ -1414,12 +1405,12 @@ export function CameraHomeScreen({
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'flex-start',
+                  alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 10,
                 }}
               >
-                <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <h2
                     style={{
                       margin: 0,
@@ -1428,13 +1419,30 @@ export function CameraHomeScreen({
                       color: '#242820',
                     }}
                   >
-                    What&rsquo;s your meal budget?
+                    Budget
                   </h2>
-                  <p style={{ margin: '4px 0 0', fontSize: 13, color: '#63685D' }}>
-                    Enter what you want to spend ({country.currencyCode}) and Mama will pick a
-                    simple meal that fits. (Current weekly budget: {country.currencySymbol}
-                    {weeklyBudget.toLocaleString()})
-                  </p>
+                  <select
+                    aria-label="Country"
+                    value={country.id}
+                    onChange={(e) => handleCountryPick(e.target.value)}
+                    style={{
+                      height: 30,
+                      borderRadius: 10,
+                      border: '1px solid rgba(36, 40, 32, 0.16)',
+                      background: '#FFFFFF',
+                      color: '#242820',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      padding: '0 8px',
+                      maxWidth: 180,
+                    }}
+                  >
+                    {SUPPORTED_COUNTRIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.currencyCode})
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <button
                   type="button"
@@ -1513,7 +1521,7 @@ export function CameraHomeScreen({
                     setBudgetInput(e.target.value);
                     setBudgetError('');
                   }}
-                  placeholder="Amount"
+                  placeholder="Enter amount"
                   style={{
                     flex: 1,
                     border: 'none',
@@ -1557,10 +1565,15 @@ export function CameraHomeScreen({
                   color: '#FFFFFF',
                   fontSize: 15,
                   fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 7,
                   cursor: savingBudget ? 'wait' : 'pointer',
                 }}
               >
-                {savingBudget ? 'Saving...' : 'Save Budget & Pick a Meal'}
+                <span>{savingBudget ? 'Loading...' : 'See Meals'}</span>
+                {!savingBudget && <ArrowRight size={17} />}
               </button>
             </form>
           </div>

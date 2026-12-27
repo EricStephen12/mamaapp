@@ -32,6 +32,7 @@ model User {
   mealDecisions   MealDecision[]
   calendarEntries CalendarEntry[]
   mamaMemories    MamaMemory[]
+  itemPrices      UserItemPrice[]
   pushDevices     PushDevice[]
 }
 
@@ -93,6 +94,22 @@ model MamaMemory {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+model UserItemPrice {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemKey      String
+  itemName     String
+  unit         String
+  country      String
+  currencyCode String
+  unitPrice    Float
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  @@unique([userId, itemKey, unit, country, currencyCode])
+  @@index([userId, country])
 }
 
 model SavedMeal {

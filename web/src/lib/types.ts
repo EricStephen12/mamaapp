@@ -15,12 +15,29 @@ export interface GoalOption {
   note: string;
 }
 
+export type KitchenFeedMode = 'pantry' | 'budget';
+
+export type PriceConfidence = 'saved' | 'estimate' | 'rough_conversion';
+
+export interface UserItemPriceRecord {
+  id?: string;
+  itemKey: string;
+  itemName: string;
+  unit: string;
+  country: string;
+  currencyCode: string;
+  unitPrice: number;
+  updatedAt?: string;
+}
+
 export interface MealItem {
   id: string;
   title: string;
   tag: string;
   time: number;
   estCostUsd: number;
+  estCostLocal?: number;
+  priceConfidence?: PriceConfidence;
   timeOfDay: 'morning' | 'lunch' | 'dinner' | 'late_night';
   video: string;
   poster: string;
@@ -28,6 +45,7 @@ export interface MealItem {
   ingredients: [string, string][];
   steps: string[];
   mamaTip?: string;
+  pantryMatchNote?: string;
   source?: 'ai' | 'catalog';
 }
 
@@ -144,6 +162,8 @@ export type MamaClientAction =
   | { type: 'DROP_DISH' }
   | { type: 'OPEN_RECIPE' }
   | { type: 'SAVE_DISH' }
+  | { type: 'LOG_ATE_DISH' }
+  | { type: 'OPEN_PLANNER' }
   | { type: 'PICK_RANDOM' }
   | { type: 'SET_GOAL'; goal: GoalId }
   | { type: 'STEER_FEED'; query: string };

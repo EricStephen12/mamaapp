@@ -53,6 +53,10 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const ctx = await getActorContext();
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  // Security: never forward client-supplied isPro / scansUsed to backend preferences
+  const safeBody = { ...body };
+  delete safeBody.isPro;
+  delete safeBody.scansUsed;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
@@ -62,7 +66,7 @@ export async function POST(req: NextRequest) {
         ...ctx.headers,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(safeBody),
       signal: controller.signal,
       cache: 'no-store',
     });
@@ -93,7 +97,6 @@ export async function POST(req: NextRequest) {
       dietaryRestrictions: Array.isArray(body.dietaryRestrictions)
         ? (body.dietaryRestrictions as string[])
         : undefined,
-      isPro: typeof body.isPro === 'boolean' ? body.isPro : undefined,
     },
   });
 

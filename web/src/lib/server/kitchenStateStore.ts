@@ -5,6 +5,7 @@ import type {
   MamaMemoryRecord,
   PantryItemRecord,
   SessionUser,
+  UserItemPriceRecord,
 } from '@/lib/types';
 
 export interface SavedMealRecord {
@@ -61,6 +62,7 @@ export interface KitchenStateSnapshot {
   savedMeals: SavedMealRecord[];
   decisions: DecisionRecord[];
   memories: MamaMemoryRecord[];
+  itemPrices: UserItemPriceRecord[];
   storageSource?: 'postgres' | 'dev_fallback';
 }
 
@@ -84,7 +86,17 @@ export interface KitchenStatePatchInput {
   pantry?: PantryItemRecord[];
   calendarEntry?: Partial<CalendarEntryRecord> & { dateKey: string; dishTitle: string };
   deleteCalendarId?: string;
-  memory?: { kind?: string; text: string };
+  memory?: { id?: string; kind?: string; text: string };
+  deleteMemoryId?: string;
+  decision?: {
+    id?: string;
+    dishId: string;
+    dishTitle: string;
+    action: string;
+    mealCost?: number;
+    passReason?: string | null;
+  };
+  deleteDecisionId?: string;
 }
 
 declare global {
@@ -157,7 +169,10 @@ function getOrInitFallbackSnapshot(
   const store = getFallbackMap();
   const key = actorKey(user, guestId);
   const existing = store.get(key);
-  if (existing) return existing;
+  if (existing) {
+    if (!Array.isArray(existing.itemPrices)) existing.itemPrices = [];
+    return existing;
+  }
 
   const isNg = countryHint.toUpperCase() === 'NG';
   const created: KitchenStateSnapshot = {
@@ -183,6 +198,7 @@ function getOrInitFallbackSnapshot(
     savedMeals: [],
     decisions: [],
     memories: [],
+    itemPrices: [],
     storageSource: 'dev_fallback',
   };
   store.set(key, created);
@@ -196,9 +212,8 @@ export function applyLocalPatch(
   if (typeof patch.bodyGoal === 'string' && patch.bodyGoal.trim()) {
     snap.actor.bodyGoal = patch.bodyGoal.trim();
   }
-  if (typeof patch.scansUsed === 'number' && Number.isFinite(patch.scansUsed)) {
-    snap.actor.scansUsed = Math.max(0, Math.floor(patch.scansUsed));
-  } else if (patch.incrementScans) {
+  // Security: never allow client patches to reset scansUsed or self-grant Pro.
+  if (patch.incrementScans === true) {
     snap.actor.scansUsed = (snap.actor.scansUsed || 0) + 1;
   }
 
@@ -210,7 +225,6 @@ export function applyLocalPatch(
     if (p.currencySymbol) snap.actor.currencySymbol = p.currencySymbol;
     if (typeof p.weeklyBudget === 'number') snap.actor.weeklyBudget = p.weeklyBudget;
     if (typeof p.spentThisWeek === 'number') snap.actor.spentThisWeek = p.spentThisWeek;
-    if (typeof p.isPro === 'boolean') snap.actor.isPro = p.isPro;
 
     if (
       p.cuisineAnchor ||
@@ -280,13 +294,21 @@ export function applyLocalPatch(
     snap.calendar = [newEntry, ...snap.calendar].slice(0, 180);
   }
 
+  if (typeof patch.deleteMemoryId === 'string' && patch.deleteMemoryId.trim()) {
+    snap.memories = snap.memories.filter((m) => m.id !== patch.deleteMemoryId);
+  }
+
   if (patch.memory && typeof patch.memory.text === 'string' && patch.memory.text.trim()) {
     const text = patch.memory.text.trim().slice(0, 280);
-    const exists = snap.memories.some((m) => m.text.toLowerCase() === text.toLowerCase());
+    const exists = snap.memories.some(
+      (m) =>
+        (patch.memory?.id && m.id === patch.memory.id) ||
+        m.text.toLowerCase() === text.toLowerCase()
+    );
     if (!exists) {
       snap.memories = [
         {
-          id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: patch.memory.id || `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           kind: patch.memory.kind || 'note',
           text,
           createdAt: new Date().toISOString(),
@@ -294,6 +316,26 @@ export function applyLocalPatch(
         ...snap.memories,
       ].slice(0, 60);
     }
+  }
+
+  if (typeof patch.deleteDecisionId === 'string' && patch.deleteDecisionId.trim()) {
+    snap.decisions = snap.decisions.filter((d) => d.id !== patch.deleteDecisionId);
+  }
+
+  if (patch.decision && patch.decision.dishTitle) {
+    const dec = patch.decision;
+    snap.decisions = [
+      {
+        id: dec.id || `dec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        dishId: dec.dishId || 'dish-unknown',
+        dishTitle: dec.dishTitle.trim(),
+        action: dec.action || 'cooked',
+        mealCost: Number(dec.mealCost) || 0,
+        passReason: dec.passReason || null,
+        createdAt: new Date().toISOString(),
+      },
+      ...snap.decisions.filter((d) => !(dec.id && d.id === dec.id)),
+    ].slice(0, 80);
   }
 
   return snap;
@@ -343,6 +385,20 @@ export function mergeFallbackGuestIntoUser(
     if (!memKeys.has(mem.text.toLowerCase())) {
       target.memories.push(mem);
       memKeys.add(mem.text.toLowerCase());
+    }
+  }
+
+  const priceKeys = new Set(
+    (target.itemPrices || []).map(
+      (p) =>
+        `${p.itemKey.toLowerCase()}::${p.unit.toLowerCase()}::${p.country.toUpperCase()}::${p.currencyCode.toUpperCase()}`
+    )
+  );
+  for (const gp of guestSnap.itemPrices || []) {
+    const pk = `${gp.itemKey.toLowerCase()}::${gp.unit.toLowerCase()}::${gp.country.toUpperCase()}::${gp.currencyCode.toUpperCase()}`;
+    if (!priceKeys.has(pk)) {
+      target.itemPrices.push(gp);
+      priceKeys.add(pk);
     }
   }
 
@@ -460,6 +516,99 @@ export async function replaceActorPantry(
   applyLocalPatch(snap, { pantry: items });
   persistDevStoreToDisk(getFallbackMap());
   return { items: snap.pantry, storageSource: 'dev_fallback' };
+}
+
+export async function upsertActorItemPrice(
+  ctx: {
+    user: SessionUser | null;
+    guestId: string;
+    headers: Record<string, string>;
+  },
+  record: UserItemPriceRecord
+): Promise<{ prices: UserItemPriceRecord[]; storageSource: 'postgres' | 'dev_fallback' }> {
+  const upstream = await fetchBackendJson<{ prices?: UserItemPriceRecord[] }>(
+    '/api/kitchen/prices',
+    {
+      method: 'PUT',
+      headers: {
+        ...ctx.headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(record),
+    }
+  );
+  if (upstream.ok && Array.isArray(upstream.data?.prices)) {
+    return { prices: upstream.data.prices, storageSource: 'postgres' };
+  }
+
+  const snap = getOrInitFallbackSnapshot(ctx.user, ctx.guestId, record.country);
+  const nowIso = new Date().toISOString();
+  const clean: UserItemPriceRecord = {
+    id: record.id || `uip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    itemKey: record.itemKey.trim().toLowerCase(),
+    itemName: record.itemName.trim() || record.itemKey.trim(),
+    unit: record.unit.trim().toLowerCase() || 'portion',
+    country: record.country.trim().toUpperCase(),
+    currencyCode: record.currencyCode.trim().toUpperCase(),
+    unitPrice: Number(record.unitPrice),
+    updatedAt: nowIso,
+  };
+
+  snap.itemPrices = [
+    clean,
+    ...(snap.itemPrices || []).filter(
+      (p) =>
+        !(
+          p.itemKey.toLowerCase() === clean.itemKey &&
+          p.unit.toLowerCase() === clean.unit &&
+          p.country.toUpperCase() === clean.country &&
+          p.currencyCode.toUpperCase() === clean.currencyCode
+        )
+    ),
+  ].slice(0, 200);
+
+  persistDevStoreToDisk(getFallbackMap());
+  return { prices: snap.itemPrices, storageSource: 'dev_fallback' };
+}
+
+export async function deleteActorItemPrice(
+  ctx: {
+    user: SessionUser | null;
+    guestId: string;
+    headers: Record<string, string>;
+  },
+  filter: { itemKey: string; unit?: string; country: string; currencyCode?: string }
+): Promise<{ prices: UserItemPriceRecord[]; storageSource: 'postgres' | 'dev_fallback' }> {
+  const upstream = await fetchBackendJson<{ prices?: UserItemPriceRecord[] }>(
+    '/api/kitchen/prices',
+    {
+      method: 'DELETE',
+      headers: {
+        ...ctx.headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(filter),
+    }
+  );
+  if (upstream.ok && Array.isArray(upstream.data?.prices)) {
+    return { prices: upstream.data.prices, storageSource: 'postgres' };
+  }
+
+  const snap = getOrInitFallbackSnapshot(ctx.user, ctx.guestId, filter.country);
+  const kLow = filter.itemKey.trim().toLowerCase();
+  const cUp = filter.country.trim().toUpperCase();
+  const uLow = filter.unit?.trim().toLowerCase();
+  const curUp = filter.currencyCode?.trim().toUpperCase();
+
+  snap.itemPrices = (snap.itemPrices || []).filter((p) => {
+    if (p.itemKey.toLowerCase() !== kLow || p.country.toUpperCase() !== cUp) return true;
+    if (uLow && p.unit.toLowerCase() !== uLow) return true;
+    if (curUp && p.currencyCode.toUpperCase() !== curUp) return true;
+    return false;
+  });
+
+  persistDevStoreToDisk(getFallbackMap());
+  return { prices: snap.itemPrices, storageSource: 'dev_fallback' };
 }
 
 export function getFallbackSavedMeals(user: SessionUser | null, guestId: string) {

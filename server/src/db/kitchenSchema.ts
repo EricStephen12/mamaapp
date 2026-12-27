@@ -113,6 +113,35 @@ export async function ensureKitchenPersistenceSchema(): Promise<void> {
           "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
       `);
+
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "ScanQuota" (
+          "key" TEXT NOT NULL PRIMARY KEY,
+          "count" INTEGER NOT NULL DEFAULT 0,
+          "windowStart" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "UserItemPrice" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,
+          "itemKey" TEXT NOT NULL,
+          "itemName" TEXT NOT NULL,
+          "unit" TEXT NOT NULL,
+          "country" TEXT NOT NULL,
+          "currencyCode" TEXT NOT NULL,
+          "unitPrice" DOUBLE PRECISION NOT NULL,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await prisma.$executeRawUnsafe(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "UserItemPrice_userId_itemKey_unit_country_currencyCode_key" ON "UserItemPrice"("userId", "itemKey", "unit", "country", "currencyCode");`
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "UserItemPrice_userId_country_idx" ON "UserItemPrice"("userId", "country");`
+      );
     } catch (err) {
       schemaBootstrapped = null;
       console.warn('[KitchenSchema] Schema bootstrap warning:', (err as Error)?.message || err);
@@ -171,6 +200,7 @@ export async function mergeGuestIntoUser(
       savedMeals: true,
       calendarEntries: true,
       mamaMemories: true,
+      itemPrices: true,
       tasteProfile: true,
     },
   });
@@ -187,6 +217,7 @@ export async function mergeGuestIntoUser(
       savedMeals: true,
       calendarEntries: true,
       mamaMemories: true,
+      itemPrices: true,
       tasteProfile: true,
     },
   });
@@ -258,7 +289,29 @@ export async function mergeGuestIntoUser(
       });
     }
 
-    // 5. Meal decisions & push devices
+    // 5. Saved item prices (dedupe by itemKey + unit + country + currencyCode)
+    const targetPriceKeys = new Set(
+      target.itemPrices.map(
+        (p) =>
+          `${p.itemKey.toLowerCase()}::${p.unit.toLowerCase()}::${p.country.toUpperCase()}::${p.currencyCode.toUpperCase()}`
+      )
+    );
+    const priceIdsToMove = guest.itemPrices
+      .filter(
+        (p) =>
+          !targetPriceKeys.has(
+            `${p.itemKey.toLowerCase()}::${p.unit.toLowerCase()}::${p.country.toUpperCase()}::${p.currencyCode.toUpperCase()}`
+          )
+      )
+      .map((p) => p.id);
+    if (priceIdsToMove.length > 0) {
+      await tx.userItemPrice.updateMany({
+        where: { id: { in: priceIdsToMove } },
+        data: { userId: target.id },
+      });
+    }
+
+    // 6. Meal decisions & push devices
     await tx.mealDecision.updateMany({
       where: { userId: guest.id },
       data: { userId: target.id },

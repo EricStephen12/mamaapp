@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { WEB_AI_CONFIG } from '@/lib/server/aiConfig';
+import cachedSeedRaw from '@/lib/server/cachedVideoSeed.json';
 import { BACKEND_URL, isAllowedVideoUrl } from '@/lib/server/mamaBackend';
 import { isGoalId } from '@/lib/server/catalog';
 
 export const dynamic = 'force-dynamic';
 
-// Circuit breaker: skip waiting 5.5s on Render when it was just unreachable
 let backendCooldownUntil = 0;
 
 interface RawBackendVideo {
@@ -13,6 +13,83 @@ interface RawBackendVideo {
   videoUrl?: string;
   coverUrl?: string;
   author?: { unique_id?: string };
+}
+
+const CACHED_SEED = cachedSeedRaw as Record<string, RawBackendVideo[]>;
+const localWebVideoCache = new Map<string, { items: RawBackendVideo[]; ts: number }>();
+const WEB_CACHE_TTL_MS = 36 * 60 * 60 * 1000;
+
+function normalizeDishKey(dishName: string): string {
+  return (
+    dishName
+      .toLowerCase()
+      .replace(
+        /\b(mama'?s|smoky|party|special|ultimate|classic|quick|easy|authentic|homemade|delicious|crispy|spicy|sizzled|warm|fresh|street|style|bowl|plate|skillet|one-?pan|1-?pan|with|and)\b/gi,
+        ' '
+      )
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || dishName.toLowerCase().trim()
+  );
+}
+
+function lookupSeedOrLocalCache(dish: string, excludeIds?: string[]): RawBackendVideo[] {
+  const norm = normalizeDishKey(dish);
+  const mem = localWebVideoCache.get(norm);
+  let pool: RawBackendVideo[] =
+    mem && Date.now() - mem.ts < WEB_CACHE_TTL_MS ? mem.items : [];
+
+  if (pool.length === 0 && CACHED_SEED[norm]) {
+    pool = CACHED_SEED[norm];
+  }
+
+  // Token-overlap match against seeded Neon video_cache entries (e.g. "plantain eggs" -> "dodo peppered eggs" / "sweet plantain 3 egg scramble")
+  if (pool.length === 0) {
+    const SYNONYMS: Record<string, string[]> = {
+      dodo: ['plantain'],
+      plantain: ['dodo', 'plantain'],
+      egg: ['egg', 'eggs'],
+      eggs: ['egg', 'eggs'],
+      jollof: ['jollof'],
+      pasta: ['pasta', 'spaghetti'],
+      noodles: ['noodles', 'chili'],
+      yam: ['yam', 'asaro'],
+      beans: ['beans', 'ewa', 'bean'],
+      salmon: ['salmon'],
+      sardine: ['sardine', 'mackerel'],
+      fish: ['fish', 'tilapia', 'mackerel', 'catfish'],
+      chicken: ['chicken'],
+    };
+    const rawTokens = norm.split(/\s+/).filter((t) => t.length >= 3);
+    const expanded = new Set<string>();
+    for (const t of rawTokens) {
+      expanded.add(t);
+      for (const s of SYNONYMS[t] || []) expanded.add(s);
+    }
+
+    let bestKey = '';
+    let bestScore = 0;
+    for (const candidateKey of Object.keys(CACHED_SEED)) {
+      const candTokens = candidateKey.split(/\s+/).filter((t) => t.length >= 3);
+      let hits = 0;
+      for (const ct of candTokens) {
+        if (expanded.has(ct)) hits += 1;
+      }
+      if (hits > bestScore && (hits >= 2 || (hits === 1 && rawTokens.length <= 2))) {
+        bestScore = hits;
+        bestKey = candidateKey;
+      }
+    }
+    if (bestKey) {
+      pool = CACHED_SEED[bestKey];
+    }
+  }
+
+  if (!pool.length) return [];
+  const excludeSet = new Set(excludeIds || []);
+  const unseen = pool.filter((v) => !v.id || !excludeSet.has(v.id));
+  const seen = pool.filter((v) => v.id && excludeSet.has(v.id));
+  return unseen.length > 0 ? [...unseen, ...seen] : pool;
 }
 
 function toSafeVideo(v: RawBackendVideo) {
@@ -84,7 +161,7 @@ async function tryDirectRapidApiVideo(
     };
     const list = json?.data?.videos;
     if (!Array.isArray(list)) return [];
-    return list
+    const mapped = list
       .filter((v) => {
         if (v.is_ad) return false;
         if (Array.isArray(v.images) && v.images.length > 0) return false;
@@ -99,6 +176,10 @@ async function tryDirectRapidApiVideo(
         coverUrl: String(v.cover || v.origin_cover || ''),
         author: { unique_id: v.author?.unique_id },
       }));
+    if (mapped.length > 0) {
+      localWebVideoCache.set(normalizeDishKey(dish), { items: mapped, ts: Date.now() });
+    }
+    return mapped;
   } catch (err) {
     console.warn('[api/video] Direct RapidAPI fallback failed:', (err as Error)?.message);
     return [];
@@ -118,6 +199,19 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const body = (await req.json().catch(() => ({}))) as {
+      dish?: string;
+      goal?: string;
+      mode?: string;
+      forceRefresh?: boolean;
+      excludeIds?: string[];
+      cacheOnly?: boolean;
+    };
+    const dish = typeof body.dish === 'string' ? body.dish.trim().slice(0, 80) : '';
+    if (!dish) {
+      return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
+    }
+
     if (WEB_AI_CONFIG.videoProviderMode === 'owned_mp4') {
       const ownedBase = (process.env.OWNED_VIDEO_BASE_URL || '').trim().replace(/\/$/, '');
       if (!ownedBase) {
@@ -128,16 +222,7 @@ export async function POST(req: NextRequest) {
           reason: 'not_configured',
         });
       }
-      const bodyForOwned = (await req.json().catch(() => ({}))) as { dish?: string };
-      const rawDish = typeof bodyForOwned.dish === 'string' ? bodyForOwned.dish.trim() : '';
-      if (!rawDish) {
-        return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
-      }
-      const slug = rawDish
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .trim()
-        .replace(/\s+/g, '-');
+      const slug = normalizeDishKey(dish).replace(/\s+/g, '-');
       return NextResponse.json({
         success: true,
         video: {
@@ -150,17 +235,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const body = (await req.json().catch(() => ({}))) as {
-      dish?: string;
-      goal?: string;
-      mode?: string;
-      forceRefresh?: boolean;
-      excludeIds?: string[];
-    };
-    const dish = typeof body.dish === 'string' ? body.dish.trim().slice(0, 80) : '';
-    if (!dish) {
-      return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
-    }
+    const isCacheOnly = Boolean(
+      body.cacheOnly || WEB_AI_CONFIG.videoProviderMode === 'cache_only'
+    );
     const goal = isGoalId(body.goal) ? body.goal : 'balanced';
     const mode = body.mode === 'outside' ? 'outside' : 'home';
     const excludeIds = Array.isArray(body.excludeIds)
@@ -170,14 +247,15 @@ export async function POST(req: NextRequest) {
           .slice(-60)
       : undefined;
 
-    let candidates: RawBackendVideo[] = [];
-    let backendSuccess = false;
-    let backendReason = 'unavailable';
+    // 1. Instant cached pool lookup (Neon seed + L1 web cache — 0ms, 0 RapidAPI calls!)
+    let candidates: RawBackendVideo[] = lookupSeedOrLocalCache(dish, excludeIds);
+    let backendSuccess = candidates.length > 0;
+    let backendReason = isCacheOnly ? 'cache_only' : 'unavailable';
 
-    // 1. Primary: Mama backend (uses Postgres 16-clip cache + serialized RapidAPI queue)
-    if (Date.now() >= backendCooldownUntil || !process.env.RAPIDAPI_KEY) {
+    // 2. If not in local seed, check Mama backend cache (passes cacheOnly so backend NEVER calls live RapidAPI in cache_only mode)
+    if (candidates.length === 0 && Date.now() >= backendCooldownUntil) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       try {
         const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
           method: 'POST',
@@ -186,8 +264,9 @@ export async function POST(req: NextRequest) {
             dish,
             goal,
             mode,
-            forceRefresh: Boolean(body.forceRefresh),
+            forceRefresh: !isCacheOnly && Boolean(body.forceRefresh),
             excludeIds,
+            cacheOnly: isCacheOnly,
           }),
           signal: controller.signal,
           cache: 'no-store',
@@ -202,31 +281,29 @@ export async function POST(req: NextRequest) {
             reason?: string;
           };
           backendSuccess = Boolean(json?.success);
-          backendReason = json?.reason || 'unavailable';
+          backendReason = json?.reason || backendReason;
           candidates = [
             ...(json?.video ? [json.video] : []),
             ...(Array.isArray(json?.alternates) ? json.alternates : []),
           ];
+          if (candidates.length > 0) {
+            localWebVideoCache.set(normalizeDishKey(dish), {
+              items: candidates,
+              ts: Date.now(),
+            });
+          }
         } else {
-          backendReason = upstream.status === 429 ? 'rate_limited' : 'unavailable';
-          console.warn(`[api/video] Backend ${BACKEND_URL} returned HTTP ${upstream.status}`);
+          backendReason = upstream.status === 429 ? 'rate_limited' : backendReason;
         }
-      } catch (err) {
-        backendReason = 'backend_unreachable';
+      } catch {
         backendCooldownUntil = Date.now() + 90_000;
-        console.warn(
-          `[api/video] Backend unreachable (skipping for 90s):`,
-          (err as Error)?.message || err
-        );
       } finally {
         clearTimeout(timer);
       }
-    } else {
-      backendReason = 'backend_unreachable';
     }
 
-    // 2. Fallback: server-only RAPIDAPI_KEY direct search when Render backend is down/unreachable
-    if ((!backendSuccess || candidates.length === 0) && process.env.RAPIDAPI_KEY) {
+    // 3. Live RapidAPI fallback ONLY when NOT in cache_only mode
+    if (!isCacheOnly && (!backendSuccess || candidates.length === 0) && process.env.RAPIDAPI_KEY) {
       const direct = await tryDirectRapidApiVideo(dish, goal, mode);
       if (direct.length > 0) {
         candidates = direct;
@@ -246,21 +323,11 @@ export async function POST(req: NextRequest) {
 
     const [primary, ...alternates] = safeList;
     if (!backendSuccess || !primary) {
-      if (candidates[0]?.videoUrl) {
-        try {
-          console.warn(
-            '[api/video] Rejected video host:',
-            new URL(candidates[0].videoUrl).hostname
-          );
-        } catch {
-          console.warn('[api/video] Rejected invalid videoUrl');
-        }
-      }
       return NextResponse.json({
         success: false,
         video: null,
         alternates: [],
-        reason: backendReason,
+        reason: isCacheOnly ? 'cache_only' : backendReason,
       });
     }
 
@@ -268,6 +335,7 @@ export async function POST(req: NextRequest) {
       success: true,
       video: primary,
       alternates: alternates.slice(0, 8),
+      cached: true,
     });
   } catch (err) {
     console.error('[api/video] Unexpected error:', (err as Error)?.message || err);

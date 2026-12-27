@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-export type WebTourStepId = 'swipe' | 'goal' | 'scan' | 'pick' | 'recipe';
+export type WebTourStepId = 'swipe' | 'goal' | 'scan' | 'ate' | 'recipe';
 
 interface FeedTourOverlayProps {
   step: WebTourStepId;
@@ -45,12 +45,12 @@ const STEP_COPY: Record<
     hint: 'Tap Scan',
     selectors: ['[data-tour="scan-btn"]'],
   },
-  pick: {
+  ate: {
     index: 4,
-    title: "Can't decide? Roll Pick",
-    body: 'Roll the 3D dice and Mama picks one winning plate for you.',
-    hint: 'Tap Pick',
-    selectors: ['[data-tour="pick-btn"]'],
+    title: 'Tap Ate when you eat it',
+    body: 'One tap adds the meal to your calendar, updates your pantry, and teaches Mama.',
+    hint: 'Tap Ate',
+    selectors: ['[data-tour="ate-btn"]'],
   },
   recipe: {
     index: 5,
@@ -172,7 +172,7 @@ export function FeedTourOverlay({ step, onNext, onSkip }: FeedTourOverlayProps) 
     let cardLeft = clamp(rect.left + rect.width / 2 - cardW / 2, 14, vw - cardW - 14);
     let cardTop = 68;
 
-    if (step === 'scan' || step === 'pick') {
+    if (step === 'scan' || step === 'ate') {
       // Action rail sits on the right of the video (both mobile & desktop) -> hand sits LEFT of button pointing RIGHT
       dir = 'right';
       handLeft = Math.max(12, rect.left - handSize - 12);

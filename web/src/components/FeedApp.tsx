@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Bookmark,
   Calendar,
   Check,
   ChevronDown,
@@ -20,7 +21,6 @@ import {
   Dumbbell,
   EyeOff,
   Flame,
-  Heart,
   Home,
   Leaf,
   Lock,
@@ -33,6 +33,7 @@ import {
   ScanLine,
   Send,
   Share2,
+  ShoppingBag,
   Smartphone,
   Sun,
   Timer,
@@ -46,13 +47,23 @@ import {
   buildPrefsForCountry,
   convertMealCostNumeric,
   detectBrowserCountry,
+  formatCurrencyAmount,
   formatLocalMealCost,
   getCountryById,
   isMealCompliantWithPrefs,
 } from '@/lib/countries';
+import { priceMealIngredients } from '@/lib/marketPrices';
 import {
-  pickOneRandomPlaceholder,
-  VERIFIED_FOOD_PLACEHOLDERS,
+  deductMealFromPantry,
+  type PantryDeductionChange,
+} from '@/lib/pantryDeduction';
+import {
+  buildThreeDayPantryPlan,
+  type ThreeDayPlanSlot,
+} from '@/lib/pantryPlanner';
+import {
+  isRealVideoCoverUrl,
+  MAMA_PLACEHOLDER_ASSET,
 } from '@/lib/placeholders';
 import {
   buildWebSmartMarketList,
@@ -63,6 +74,7 @@ import type {
   CalendarEntryRecord,
   GoalId,
   GoalOption,
+  KitchenFeedMode,
   KitchenPassPrefs,
   MamaClientAction,
   MealItem,
@@ -71,18 +83,25 @@ import type {
   PlannedMeal,
   PlateLog,
   SessionUser,
+  UserItemPriceRecord,
   VisionScanResult,
 } from '@/lib/types';
 import { AuthOnboardingModal, type AuthOverlayStep } from './AuthOnboardingModal';
+import { BudgetShoppingDock } from './BudgetShoppingDock';
 import { CameraHomeScreen } from './CameraHomeScreen';
 import { CelebrationModal } from './CelebrationModal';
 import { FeedTourOverlay, type WebTourStepId } from './FeedTourOverlay';
 import { GetAppModal } from './GetAppModal';
 import { MamaMascot } from './MamaMascot';
 import { MamaPaywallModal } from './MamaPaywallModal';
+import { MamaPlatePlaceholder } from './MamaPlatePlaceholder';
+import { PantryQuantitySheet } from './PantryQuantitySheet';
 import { ProfileDrawerContent } from './ProfileDrawerContent';
-import { PwaInstallChip } from './PwaInstallChip';
 import { RollRevealModal } from './RollRevealModal';
+import {
+  ThreeDayPlanCards,
+  type PlanCardMediaInfo,
+} from './ThreeDayPlanCards';
 import { VisionScanModal } from './VisionScanModal';
 import styles from './FeedApp.module.css';
 
@@ -103,10 +122,14 @@ interface StoredState {
   muted: boolean;
   prefs: KitchenPassPrefs;
   countryCustomized?: boolean;
+  feedMode?: KitchenFeedMode;
+  activeBudgetLocal?: number | null;
+  pickedBudgetMeals?: MealItem[];
   seenTitles: string[];
   seenVideoIds?: string[];
   hasCompletedTour: boolean;
   pantryItems?: PantryItemRecord[];
+  userItemPrices?: UserItemPriceRecord[];
   savedMeals: { key: string; meal: MealItem; goalLabel: string }[];
   plannedMeals?: PlannedMeal[];
   checkedMarketKeys?: string[];
@@ -121,11 +144,64 @@ interface LiveVideoData {
   author: string;
 }
 
+interface AteConfirmationState {
+  calendarId: string;
+  memoryId: string;
+  decisionId: string;
+  mealId: string;
+  dishTitle: string;
+  dateKey: string;
+  source: 'home' | 'outside';
+  previousSpentThisWeek: number;
+  previousPantry: PantryItemRecord[];
+  nextPantry: PantryItemRecord[];
+  deductions: PantryDeductionChange[];
+  summaryNote: string;
+  alreadyLoggedPrompt?: boolean;
+}
+
 const STORAGE_KEY = 'mama_next_web_v2';
 const LEGACY_KEY = 'mama_next_web_v1';
 const FREE_DAILY_CHATS = 5;
 const FREE_DAILY_SCANS = 2;
-const TOUR_STEPS: WebTourStepId[] = ['swipe', 'goal', 'scan', 'pick', 'recipe'];
+const TOUR_STEPS: WebTourStepId[] = ['swipe', 'goal', 'scan', 'ate', 'recipe'];
+
+function PlateWithCheckIcon({ size = 21 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      {/* Outer dinner plate rim */}
+      <circle
+        cx="12"
+        cy="12"
+        r="9.25"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      {/* Subtle inner ceramic plate curve */}
+      <path
+        d="M6.3 11.4A5.7 5.7 0 0 1 11.4 6.3"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        opacity="0.52"
+      />
+      {/* Crisp check inside plate */}
+      <path
+        d="M8.5 12.4L10.8 14.7L15.7 9.6"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 const PERIOD_OPTIONS: { id: MealPeriod; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -323,8 +399,14 @@ export function FeedApp({
   const [canNativeShare, setCanNativeShare] = useState(false);
   const [authModalStep, setAuthModalStep] = useState<AuthOverlayStep | null>(null);
 
-  // Camera-First Home Stage (Step 2): default landing screen on `/` unless deep-linked to a specific dish
-  const [cameraHomeOpen] = useState<boolean>(() => !initialDishId);
+  // Camera-First Home Stage: only open on camera when there is NO saved pantry (and not deep-linked)
+  const [cameraHomeOpen, setCameraHomeOpen] = useState<boolean>(false);
+  const [hasEnteredFeedOnce, setHasEnteredFeedOnce] = useState<boolean>(() => Boolean(initialDishId));
+  const [pantryNudgeDismissed, setPantryNudgeDismissed] = useState<boolean>(false);
+  const userOpenedCameraRef = useRef<boolean>(false);
+  const [feedMode, setFeedMode] = useState<KitchenFeedMode>('pantry');
+  const [activeBudgetLocal, setActiveBudgetLocal] = useState<number | null>(null);
+  const [pickedBudgetMeals, setPickedBudgetMeals] = useState<MealItem[]>([]);
   const [serverScansUsed, setServerScansUsed] = useState<number>(0);
   const rejectedRollIdsRef = useRef<Set<string>>(new Set());
   const rollBudgetCapRef = useRef<number | undefined>(undefined);
@@ -341,6 +423,13 @@ export function FeedApp({
     afterPct: number;
   } | null>(null);
   const [paywallReason, setPaywallReason] = useState<string | null>(null);
+  const [ateConfirm, setAteConfirm] = useState<AteConfirmationState | null>(null);
+  const [quantityEditorCtx, setQuantityEditorCtx] = useState<{
+    dishTitle: string;
+    deductions: PantryDeductionChange[];
+  } | null>(null);
+  const lastAteByTitleRef = useRef<Record<string, AteConfirmationState>>({});
+  const ateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [portions, setPortions] = useState<1 | 2>(1);
   const [checkedIngs, setCheckedIngs] = useState<string[]>([]);
@@ -352,9 +441,14 @@ export function FeedApp({
 
   const [savedMeals, setSavedMeals] = useState<StoredState['savedMeals']>([]);
   const [pantryItems, setPantryItems] = useState<PantryItemRecord[]>([]);
+  const [userItemPrices, setUserItemPrices] = useState<UserItemPriceRecord[]>([]);
   const [plannedMeals, setPlannedMeals] = useState<PlannedMeal[]>([]);
   const [checkedMarketKeys, setCheckedMarketKeys] = useState<string[]>([]);
   const [savedSubTab, setSavedSubTab] = useState<'plates' | 'market'>('plates');
+  const [calendarSubTab, setCalendarSubTab] = useState<'plan' | 'month'>('plan');
+  const [plannerPool, setPlannerPool] = useState<MealItem[]>([]);
+  const [rejectedPlanByDate, setRejectedPlanByDate] = useState<Record<string, string[]>>({});
+  const plannerFetchStartedRef = useRef(false);
   const [recipeViewMode, setRecipeViewMode] = useState<'home' | 'outside'>('home');
   const [plateHistory, setPlateHistory] = useState<PlateLog[]>([]);
   const [dailyUsage, setDailyUsage] = useState<{ dateKey: string; chats: number; scans: number }>({
@@ -364,12 +458,14 @@ export function FeedApp({
   });
 
   const [liveVideos, setLiveVideos] = useState<Record<string, LiveVideoData[]>>({});
+  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
   const [videoStatus, setVideoStatus] = useState<
     Record<string, 'loading' | 'ready' | 'failed'>
   >({});
   const [videoErrorReason, setVideoErrorReason] = useState<Record<string, string>>({});
   const [getAppOpen, setGetAppOpen] = useState(false);
   const fetchedVideoKeysRef = useRef<Record<string, boolean>>({});
+  const cachedPoolKeysRef = useRef<Record<string, boolean>>({});
   const videoQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pullStartRef = useRef<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -383,13 +479,17 @@ export function FeedApp({
 
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState<
-    null | 'recipe' | 'calendar' | 'mama' | 'share' | 'saved' | 'profile'
+    null | 'recipe' | 'calendar' | 'mama' | 'share' | 'saved' | 'budget' | 'profile'
   >(null);
   const [sheetMeal, setSheetMeal] = useState<MealItem | null>(null);
   const [selectedCalDate, setSelectedCalDate] = useState(todayKey());
   const [calMonthOffset, setCalMonthOffset] = useState(0);
 
-  const [mamaThread, setMamaThread] = useState<{ role: 'mama' | 'user'; text: string }[]>([]);
+  const [planCardMedia, setPlanCardMedia] = useState<Record<string, PlanCardMediaInfo>>({});
+  const planVideoFetchedRef = useRef<Record<string, boolean>>({});
+  const [mamaThread, setMamaThread] = useState<
+    { role: 'mama' | 'user'; text: string; showPlanCards?: boolean }[]
+  >([]);
   const [mamaQuickReplies, setMamaQuickReplies] = useState<string[]>([
     'Swap an ingredient',
     'Pick one for me',
@@ -400,11 +500,51 @@ export function FeedApp({
   const [copiedLink, setCopiedLink] = useState(false);
   const [toast, setToast] = useState('');
 
-  // Filter meals by dietary restrictions & hidden dishes (fallback to rawMeals if over-filtered)
+  // Filter meals by dietary restrictions, hidden dishes, AND live user-saved prices when in Budget Mode
+  const pantryNamesForPricing = useMemo(
+    () => (feedMode === 'pantry' ? pantryItems.map((p) => p.name) : []),
+    [feedMode, pantryItems]
+  );
+
   const meals = useMemo(() => {
     const compliant = rawMeals.filter((m) => isMealCompliantWithPrefs(m, prefs));
-    return compliant.length > 0 ? compliant : rawMeals;
-  }, [rawMeals, prefs]);
+    const baseList = compliant.length > 0 ? compliant : rawMeals;
+    const repriced = baseList.map((m) => {
+      const priced = priceMealIngredients(
+        m,
+        prefs.country,
+        userItemPrices,
+        pantryNamesForPricing
+      );
+      return {
+        ...m,
+        estCostLocal: priced.totalLocal,
+        estCostUsd: priced.estCostUsdEquivalent > 0 ? priced.estCostUsdEquivalent : m.estCostUsd,
+        priceConfidence: priced.confidence,
+      };
+    });
+
+    if (feedMode === 'budget' && activeBudgetLocal && activeBudgetLocal > 0) {
+      const pickedIds = new Set(pickedBudgetMeals.map((pm) => pm.id));
+      const withinBudget = repriced.filter(
+        (m) => pickedIds.has(m.id) || (m.estCostLocal ?? 0) <= activeBudgetLocal * 1.05
+      );
+      if (withinBudget.length >= 2) {
+        return withinBudget;
+      }
+      return [...repriced].sort((a, b) => (a.estCostLocal ?? 0) - (b.estCostLocal ?? 0));
+    }
+
+    return repriced;
+  }, [
+    rawMeals,
+    prefs,
+    userItemPrices,
+    pantryNamesForPricing,
+    feedMode,
+    activeBudgetLocal,
+    pickedBudgetMeals,
+  ]);
 
   const safeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, meals.length - 1)));
   activeIndexRef.current = safeIndex;
@@ -515,6 +655,18 @@ export function FeedApp({
           }
           if (Array.isArray(parsed.savedMeals)) setSavedMeals(parsed.savedMeals.slice(-80));
           if (Array.isArray(parsed.pantryItems)) setPantryItems(parsed.pantryItems.slice(0, 60));
+          if (Array.isArray(parsed.userItemPrices)) {
+            setUserItemPrices(parsed.userItemPrices.slice(0, 200));
+          }
+          if (parsed.feedMode === 'budget' || parsed.feedMode === 'pantry') {
+            setFeedMode(parsed.feedMode);
+          }
+          if (typeof parsed.activeBudgetLocal === 'number' && parsed.activeBudgetLocal > 0) {
+            setActiveBudgetLocal(parsed.activeBudgetLocal);
+          }
+          if (Array.isArray(parsed.pickedBudgetMeals)) {
+            setPickedBudgetMeals(parsed.pickedBudgetMeals.slice(0, 20));
+          }
           if (Array.isArray(parsed.plannedMeals)) {
             const minDate = dateKeyForOffset(-14);
             setPlannedMeals(
@@ -538,10 +690,36 @@ export function FeedApp({
         // ignore storage errors
       }
 
+      let localPantryList: PantryItemRecord[] = [];
+      let localActiveBudget: number | null = null;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const lp = JSON.parse(raw) as Partial<StoredState>;
+          if (Array.isArray(lp.pantryItems)) localPantryList = lp.pantryItems.filter((p) => p?.name?.trim());
+          if (typeof lp.activeBudgetLocal === 'number' && lp.activeBudgetLocal > 0) {
+            localActiveBudget = lp.activeBudgetLocal;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      const hasLocalSavedPantry = localPantryList.length > 0;
+      const shouldOpenFeedOnLoad =
+        Boolean(initialDishId || initialFocusQuery) || hasLocalSavedPantry || Boolean(localActiveBudget);
+
+      if (shouldOpenFeedOnLoad) {
+        setHasEnteredFeedOnce(true);
+        setCameraHomeOpen(false);
+      } else if (!userOpenedCameraRef.current) {
+        setCameraHomeOpen(true);
+      }
+
       setPrefs(effectivePrefs);
       setCountryCustomized(hasExplicitCountry);
 
-      if (!completedTour && !initialDishId && !initialFocusQuery && !cameraHomeOpen) {
+      if (!completedTour && !initialDishId && !initialFocusQuery && shouldOpenFeedOnLoad) {
         setTourIdx(0);
       }
 
@@ -558,8 +736,30 @@ export function FeedApp({
 
       setHydrated(true);
 
-      // Hydrate fresh live OpenRouter AI meals only when feed stage is active (not on Camera-First Home)
-      if (!initialDishId && !initialFocusQuery && !cameraHomeOpen) {
+      // Default to the visitor's CURRENT location (IP) unless they picked a country themselves
+      if (!hasExplicitCountry) {
+        fetch('/api/geo')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j: { country?: string | null; source?: string } | null) => {
+            if (cancelled || !j?.country || j.source !== 'ip') return;
+            const c = getCountryById(j.country);
+            setPrefs((prev) =>
+              prev.country === c.id
+                ? prev
+                : {
+                    ...prev,
+                    country: c.id,
+                    currencyCode: c.currencyCode,
+                    currencySymbol: c.currencySymbol,
+                    weeklyBudget: c.defaultWeeklyBudget,
+                  }
+            );
+          })
+          .catch(() => {});
+      }
+
+      // Hydrate fresh AI meals immediately when opening on the feed (including saved-pantry users)
+      if (!initialDishId && !initialFocusQuery && shouldOpenFeedOnLoad) {
         const qs = new URLSearchParams({
           goal: initialGoal,
           period: initialPeriod,
@@ -570,6 +770,9 @@ export function FeedApp({
           staples: (effectivePrefs.favoriteStaples || []).join(','),
           diet: (effectivePrefs.dietaryRestrictions || []).join(','),
           exclude: loadedSeen.slice(-24).join('|'),
+          ...(localPantryList.length > 0
+            ? { pantry: localPantryList.map((p) => p.name).join(',') }
+            : {}),
         });
         fetch(`/api/feed?${qs.toString()}`)
           .then((r) => (r.ok ? r.json() : null))
@@ -616,10 +819,14 @@ export function FeedApp({
         muted,
         prefs,
         countryCustomized,
+        feedMode,
+        activeBudgetLocal,
+        pickedBudgetMeals,
         seenTitles,
         seenVideoIds,
         hasCompletedTour: tourIdx === -1,
         pantryItems,
+        userItemPrices,
         savedMeals,
         plannedMeals,
         checkedMarketKeys,
@@ -636,10 +843,14 @@ export function FeedApp({
     muted,
     prefs,
     countryCustomized,
+    feedMode,
+    activeBudgetLocal,
+    pickedBudgetMeals,
     seenTitles,
     seenVideoIds,
     tourIdx,
     pantryItems,
+    userItemPrices,
     savedMeals,
     plannedMeals,
     checkedMarketKeys,
@@ -671,6 +882,7 @@ export function FeedApp({
               dietaryRestrictions?: string[];
             } | null;
             pantry?: PantryItemRecord[];
+            itemPrices?: UserItemPriceRecord[];
             calendar?: CalendarEntryRecord[];
             savedMeals?: Array<{
               mealId?: string;
@@ -735,6 +947,26 @@ export function FeedApp({
                 }
               }
               return merged;
+            });
+            // Saved pantry exists on server (even after cleared localStorage) -> open on feed, don't force camera
+            if (!userOpenedCameraRef.current) {
+              setHasEnteredFeedOnce(true);
+              setCameraHomeOpen(false);
+            }
+          }
+
+          if (Array.isArray(data?.itemPrices) && data.itemPrices.length > 0) {
+            setUserItemPrices((prev) => {
+              const byKey = new Map<string, UserItemPriceRecord>();
+              for (const p of data.itemPrices!) {
+                const k = `${p.itemKey.toLowerCase()}::${p.unit.toLowerCase()}::${p.country.toUpperCase()}::${p.currencyCode.toUpperCase()}`;
+                byKey.set(k, p);
+              }
+              for (const localP of prev) {
+                const k = `${localP.itemKey.toLowerCase()}::${localP.unit.toLowerCase()}::${localP.country.toUpperCase()}::${localP.currencyCode.toUpperCase()}`;
+                if (!byKey.has(k)) byKey.set(k, localP);
+              }
+              return Array.from(byKey.values()).slice(0, 200);
             });
           }
 
@@ -814,7 +1046,7 @@ export function FeedApp({
                     estCostUsd: 2.5,
                     timeOfDay: 'dinner',
                     video: '',
-                    poster: sm.imageUrl || pickOneRandomPlaceholder(),
+                    poster: isRealVideoCoverUrl(sm.imageUrl) ? sm.imageUrl : '',
                     author: '',
                     ingredients: Array.isArray(sm.ingredients)
                       ? sm.ingredients
@@ -949,10 +1181,14 @@ export function FeedApp({
             success?: boolean;
             video?: LiveVideoData;
             alternates?: LiveVideoData[];
+            cached?: boolean;
             reason?: string;
           } | null;
 
           if (json?.success && json.video?.streamUrl) {
+            if (json.cached) {
+              cachedPoolKeysRef.current[cacheKey] = true;
+            }
             setLiveVideos((prev) => ({
               ...prev,
               [cacheKey]: [
@@ -966,7 +1202,7 @@ export function FeedApp({
             setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
             setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: reason }));
             // Allow transient failures (rate_limited / unavailable) to retry on revisit
-            if (reason !== 'quota_exceeded') {
+            if (reason !== 'quota_exceeded' && reason !== 'cache_only') {
               delete fetchedVideoKeysRef.current[cacheKey];
             }
           }
@@ -1090,15 +1326,215 @@ export function FeedApp({
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.addedAt - b.addedAt);
   }, [plannedMeals]);
 
+  // Lazy zero-cost load of the broad regional + cross-country planner pool (0 RapidAPI calls)
+  useEffect(() => {
+    if (!hydrated || plannerFetchStartedRef.current) return;
+    if (activeSheet !== 'calendar' && activeSheet !== 'mama') return;
+    plannerFetchStartedRef.current = true;
+    const qs = new URLSearchParams({
+      goal,
+      country: prefs.country,
+    });
+    fetch(`/api/plan?${qs.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { candidatePool?: MealItem[] } | null) => {
+        if (Array.isArray(json?.candidatePool) && json.candidatePool.length > 0) {
+          setPlannerPool(json.candidatePool);
+        }
+      })
+      .catch(() => {
+        plannerFetchStartedRef.current = false;
+      });
+  }, [hydrated, activeSheet, goal, prefs.country]);
+
+  // Reactive 3-day pantry plan: updates instantly whenever pantry, Ate logs, Kept plans, or "Another" changes.
+  // Nothing goes on `plannedMeals` / calendar until the user taps Keep.
+  const threeDayPlan = useMemo(() => {
+    const combined: MealItem[] = [];
+    const seen = new Set<string>();
+    for (const m of [...rawMeals, ...plannerPool]) {
+      if (!m?.title?.trim()) continue;
+      const k = m.title.trim().toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      combined.push(m);
+    }
+    return buildThreeDayPantryPlan({
+      goal,
+      pantryItems,
+      candidateMeals: combined,
+      keptPlans: upcomingPlans,
+      eatenHistory: plateHistory,
+      savedMealTitles: savedMeals.map((s) => s.meal.title),
+      prefs,
+      rejectedByDate: rejectedPlanByDate,
+    });
+  }, [goal, pantryItems, rawMeals, plannerPool, upcomingPlans, plateHistory, savedMeals, prefs, rejectedPlanByDate]);
+
+  // Resolve cached video previews for the 3-day plan cards (strictly cacheOnly: true -> 0 RapidAPI searches)
+  useEffect(() => {
+    const showingPlanCards =
+      (activeSheet === 'calendar' && calendarSubTab === 'plan') ||
+      (activeSheet === 'mama' && mamaThread.some((m) => m.showPlanCards));
+    if (!showingPlanCards) return;
+
+    let cancelled = false;
+    const targets = threeDayPlan.slots
+      .map((s) => s.meal)
+      .filter((m): m is MealItem => Boolean(m));
+
+    for (const meal of targets) {
+      const feedCacheKey = `${meal.id}::${goal}`;
+      const fromFeed = liveVideos[feedCacheKey]?.[0];
+      if (fromFeed?.streamUrl) {
+        if (planCardMedia[meal.id]?.status !== 'ready') {
+          planVideoFetchedRef.current[meal.id] = true;
+          setPlanCardMedia((prev) => ({
+            ...prev,
+            [meal.id]: {
+              streamUrl: fromFeed.streamUrl,
+              coverUrl: fromFeed.coverUrl,
+              author: fromFeed.author,
+              status: 'ready',
+            },
+          }));
+        }
+        continue;
+      }
+
+      if (planVideoFetchedRef.current[meal.id]) continue;
+      planVideoFetchedRef.current[meal.id] = true;
+      setPlanCardMedia((prev) => ({
+        ...prev,
+        [meal.id]: { streamUrl: '', coverUrl: '', author: '', status: 'loading' },
+      }));
+
+      fetch('/api/video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dish: meal.title,
+          goal,
+          cacheOnly: true,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            json: {
+              success?: boolean;
+              video?: LiveVideoData | null;
+            } | null
+          ) => {
+            if (cancelled) return;
+            if (json?.success && json.video?.streamUrl) {
+              setPlanCardMedia((prev) => ({
+                ...prev,
+                [meal.id]: {
+                  streamUrl: json.video!.streamUrl,
+                  coverUrl: json.video!.coverUrl || '',
+                  author: json.video!.author || '',
+                  status: 'ready',
+                },
+              }));
+            } else {
+              setPlanCardMedia((prev) => ({
+                ...prev,
+                [meal.id]: { streamUrl: '', coverUrl: '', author: '', status: 'none' },
+              }));
+            }
+          }
+        )
+        .catch(() => {
+          if (cancelled) return;
+          setPlanCardMedia((prev) => ({
+            ...prev,
+            [meal.id]: { streamUrl: '', coverUrl: '', author: '', status: 'none' },
+          }));
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSheet, calendarSubTab, mamaThread, threeDayPlan.slots, goal, liveVideos, planCardMedia]);
+
+  function playPlannedMealInFeed(meal: MealItem) {
+    setActiveSheet(null);
+    setCameraHomeOpen(false);
+    setHasEnteredFeedOnce(true);
+    setPausedIdx(null);
+
+    const media = planCardMedia[meal.id];
+    const cacheKey = `${meal.id}::${goal}`;
+    if (media?.status === 'ready' && media.streamUrl) {
+      fetchedVideoKeysRef.current[cacheKey] = true;
+      cachedPoolKeysRef.current[cacheKey] = true;
+      setLiveVideos((prev) =>
+        prev[cacheKey]?.length
+          ? prev
+          : {
+              ...prev,
+              [cacheKey]: [
+                {
+                  streamUrl: media.streamUrl,
+                  coverUrl: media.coverUrl,
+                  author: media.author,
+                },
+              ],
+            }
+      );
+      setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'ready' }));
+    }
+
+    const existingIdx = meals.findIndex(
+      (m) => m.id === meal.id || m.title.trim().toLowerCase() === meal.title.trim().toLowerCase()
+    );
+    if (existingIdx >= 0) {
+      setActiveIndex(existingIdx);
+      requestAnimationFrame(() => {
+        const target = scrollerRef.current?.children[existingIdx] as HTMLElement | undefined;
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      return;
+    }
+
+    setRawMeals((prev) => {
+      const filtered = prev.filter(
+        (m) => m.id !== meal.id && m.title.trim().toLowerCase() !== meal.title.trim().toLowerCase()
+      );
+      return [meal, ...filtered];
+    });
+    setActiveIndex(0);
+    requestAnimationFrame(() => {
+      if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    });
+  }
+
   const marketListItems = useMemo(() => {
     const inputs = [
-      ...savedMeals.map((s) => ({ title: s.meal.title, ingredients: s.meal.ingredients })),
+      ...pickedBudgetMeals.map((m) => ({
+        title: m.title,
+        ingredients: m.ingredients,
+        estCostUsd: m.estCostUsd,
+      })),
       ...upcomingPlans
         .filter((p) => p.mode === 'home')
         .map((p) => ({ title: p.title, ingredients: p.ingredients })),
     ];
-    return buildWebSmartMarketList(inputs, prefs.favoriteStaples || ['Eggs', 'Chicken', 'Fish']);
-  }, [savedMeals, upcomingPlans, prefs.favoriteStaples]);
+    const homeOwned =
+      pantryItems.length > 0
+        ? pantryItems.map((p) => p.name)
+        : prefs.favoriteStaples || [];
+    return buildWebSmartMarketList(inputs, homeOwned, prefs.country, userItemPrices);
+  }, [
+    pickedBudgetMeals,
+    upcomingPlans,
+    pantryItems,
+    prefs.favoriteStaples,
+    prefs.country,
+    userItemPrices,
+  ]);
 
   // Check meal-time scheduled Web Push / SW nudges while notifications are enabled
   useEffect(() => {
@@ -1131,12 +1567,19 @@ export function FeedApp({
       nextPeriod: MealPeriod,
       opts?: {
         prefsOverride?: KitchenPassPrefs;
+        modeOverride?: KitchenFeedMode;
+        pantryOverride?: PantryItemRecord[];
+        budgetLocalOverride?: number | null;
         extraExclude?: string[];
         silentEcho?: boolean;
         veilLabel?: string;
       }
     ) => {
       const activePrefs = opts?.prefsOverride || prefs;
+      const effectiveMode = opts?.modeOverride ?? feedMode;
+      const effectivePantry = opts?.pantryOverride ?? pantryItems;
+      const effectiveBudget =
+        opts?.budgetLocalOverride !== undefined ? opts.budgetLocalOverride : activeBudgetLocal;
       const excludePool = Array.from(
         new Set([...(opts?.extraExclude || []), ...seenTitles])
       ).slice(-26);
@@ -1158,12 +1601,17 @@ export function FeedApp({
       advanceTourIf('goal');
       try {
         const qs = new URLSearchParams({
+          mode: effectiveMode,
           goal: nextGoal,
           period: nextPeriod,
           country: activePrefs.country,
           cuisine: activePrefs.cuisineAnchor,
           gear: activePrefs.cookingGear,
           time: String(activePrefs.timeLimitMinutes),
+          pantry: effectivePantry.map((p) => p.name).join('|'),
+          ...(effectiveMode === 'budget' && effectiveBudget && effectiveBudget > 0
+            ? { budgetLocal: String(effectiveBudget) }
+            : {}),
           staples: (activePrefs.favoriteStaples || []).join(','),
           diet: (activePrefs.dietaryRestrictions || []).join(','),
           exclude: excludePool.join('|'),
@@ -1172,7 +1620,6 @@ export function FeedApp({
         if (!res.ok) return;
         const json = (await res.json()) as { meals?: MealItem[]; liveCount?: number };
         if (Array.isArray(json.meals) && json.meals.length > 0) {
-          // Rotate cached multi-clip pools past already-seen video IDs so revisiting a dish shows a fresh video!
           const seenSet = new Set(seenVideoIdsRef.current);
           setLiveVideos((prev) => {
             const nextMap: Record<string, LiveVideoData[]> = {};
@@ -1182,7 +1629,6 @@ export function FeedApp({
                 const seenPart = list.filter((v) => v.id && seenSet.has(v.id));
                 nextMap[k] = [...unseen, ...seenPart];
               } else {
-                // Exhausted local pool for this dish: clear fetched flag so requestLiveVideo asks server for unseen/next-page clips
                 delete fetchedVideoKeysRef.current[k];
               }
             }
@@ -1206,7 +1652,18 @@ export function FeedApp({
         setSwitchingLabel(null);
       }
     },
-    [prefs, period, seenTitles, goals, showToast, flashEcho, advanceTourIf]
+    [
+      prefs,
+      feedMode,
+      pantryItems,
+      activeBudgetLocal,
+      period,
+      seenTitles,
+      goals,
+      showToast,
+      flashEcho,
+      advanceTourIf,
+    ]
   );
 
   const updatePrefs = useCallback(
@@ -1258,9 +1715,12 @@ export function FeedApp({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: feedMode,
           goal,
           period,
           country: prefs.country,
+          pantryItems: pantryItems.map((p) => p.name),
+          budgetLocal: feedMode === 'budget' ? activeBudgetLocal : null,
           cuisineAnchor: prefs.cuisineAnchor,
           cookingGear: prefs.cookingGear,
           timeLimitMinutes: prefs.timeLimitMinutes,
@@ -1333,6 +1793,8 @@ export function FeedApp({
         setPaywallReason(null);
         setPopoverOpen(false);
         setPeriodMenuOpen(false);
+        setQuantityEditorCtx(null);
+        setAteConfirm(null);
         return;
       }
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
@@ -1341,6 +1803,7 @@ export function FeedApp({
         tag === 'textarea' ||
         authModalStep ||
         scanOpen ||
+        quantityEditorCtx ||
         pickCandidate ||
         celebration ||
         paywallReason
@@ -1357,7 +1820,7 @@ export function FeedApp({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authModalStep, scanOpen, pickCandidate, celebration, paywallReason, stepSlide]);
+  }, [authModalStep, scanOpen, quantityEditorCtx, pickCandidate, celebration, paywallReason, stepSlide]);
 
   function handleScroll() {
     const el = scrollerRef.current;
@@ -1376,15 +1839,13 @@ export function FeedApp({
     const exists = savedMeals.some((s) => s.key === key);
     if (exists) {
       setSavedMeals((prev) => prev.filter((s) => s.key !== key));
-      showToast('Removed from Saved');
+      showToast('Removed bookmark');
       fetch(`/api/sync/saved-meals?id=${encodeURIComponent(meal.id)}`, {
         method: 'DELETE',
       }).catch(() => {});
     } else {
       setSavedMeals((prev) => [...prev, { key, meal, goalLabel }]);
-      showToast('Saved');
-      setMamaHappy(true);
-      setTimeout(() => setMamaHappy(false), 1800);
+      showToast('Bookmarked');
       fetch('/api/sync/saved-meals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1420,28 +1881,65 @@ export function FeedApp({
     }).catch(() => {});
   }
 
+  function scheduleAteConfirmDismiss() {
+    if (ateTimerRef.current) clearTimeout(ateTimerRef.current);
+    ateTimerRef.current = setTimeout(() => {
+      setAteConfirm(null);
+    }, 6000);
+  }
+
   function recordPlateAndCelebrate(
     dishName: string,
     verdictTag: string,
     delta: number,
     mealId?: string,
     estCostUsd?: number,
-    source: 'home' | 'outside' = 'home'
+    source: 'home' | 'outside' = 'home',
+    servingsCount = 1
   ) {
-    const beforePct = getDatePct(todayKey());
-    const afterPct = Math.min(100, beforePct + delta);
+    advanceTourIf('ate');
+    const matchedMeal =
+      meals.find(
+        (m) =>
+          (mealId && m.id === mealId) ||
+          m.title.toLowerCase() === dishName.trim().toLowerCase()
+      ) ||
+      rawMeals.find(
+        (m) =>
+          (mealId && m.id === mealId) ||
+          m.title.toLowerCase() === dishName.trim().toLowerCase()
+      ) ||
+      null;
+
     const matchedCostUsd =
       typeof estCostUsd === 'number'
         ? estCostUsd
-        : meals.find((m) => m.id === mealId || m.title === dishName)?.estCostUsd ?? 2.6;
+        : matchedMeal?.estCostUsd ?? 2.6;
     const localCost = convertMealCostNumeric(matchedCostUsd, prefs.country);
     const resolvedVerdict = source === 'outside' ? `Smart Order · ${verdictTag}` : verdictTag;
     const dateKey = todayKey();
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const calendarId = `cal_${stamp}`;
+    const memoryId = `mem_${stamp}`;
+    const decisionId = `dec_${stamp}`;
+
+    const previousPantry = [...pantryItems];
+    const previousSpentThisWeek = prefs.spentThisWeek || 0;
+    const nextSpent = Number((previousSpentThisWeek + localCost).toFixed(2));
+
+    const deduction =
+      source === 'home' && matchedMeal
+        ? deductMealFromPantry(previousPantry, matchedMeal, servingsCount)
+        : { nextPantry: previousPantry, deductions: [], summaryNote: '' };
+
+    if (deduction.deductions.length > 0) {
+      setPantryItems(deduction.nextPantry);
+    }
 
     setPlateHistory((prev) => [
       ...prev,
       {
-        id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: calendarId,
         dishName,
         verdictTag: resolvedVerdict,
         goalDelta: delta,
@@ -1449,44 +1947,149 @@ export function FeedApp({
         source,
       },
     ]);
-    updatePrefs({
-      spentThisWeek: Number(((prefs.spentThisWeek || 0) + localCost).toFixed(2)),
-    });
+    setPrefs((prev) => ({
+      ...prev,
+      spentThisWeek: nextSpent,
+    }));
     setMamaHappy(true);
     setTimeout(() => setMamaHappy(false), 2400);
     setActiveSheet(null);
-    setCelebration({ dishTitle: dishName, beforePct, afterPct });
 
-    fetch('/api/sync/decisions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        dishId: mealId || `log-${Date.now()}`,
-        dishTitle: dishName,
-        action: 'cooked',
-        mealCost: localCost,
-      }),
-    }).catch(() => {});
+    const pantryChangeNote =
+      deduction.deductions.length > 0
+        ? `; pantry left: ${deduction.deductions
+            .slice(0, 4)
+            .map((d) => `${d.name} ${d.afterQty}`)
+            .join(', ')}`
+        : '';
+    const memoryText = `Ate ${dishName} on ${dateKey} (${
+      source === 'outside' ? 'ordered out' : 'cooked at home'
+    }${pantryChangeNote}).`.slice(0, 275);
+
+    const confirmation: AteConfirmationState = {
+      calendarId,
+      memoryId,
+      decisionId,
+      mealId: mealId || matchedMeal?.id || `log-${stamp}`,
+      dishTitle: dishName,
+      dateKey,
+      source,
+      previousSpentThisWeek,
+      previousPantry,
+      nextPantry: deduction.nextPantry,
+      deductions: deduction.deductions,
+      summaryNote:
+        deduction.summaryNote ||
+        (source === 'outside'
+          ? 'Added to calendar & Mama memory'
+          : previousPantry.length > 0
+          ? 'Added to calendar & Mama memory'
+          : 'Added to calendar · Pantry empty'),
+    };
+
+    lastAteByTitleRef.current[dishName.trim().toLowerCase()] = confirmation;
+    setAteConfirm(confirmation);
+    scheduleAteConfirmDismiss();
 
     fetch('/api/sync/state', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        ...(deduction.deductions.length > 0 ? { pantry: deduction.nextPantry } : {}),
+        preferences: { spentThisWeek: nextSpent },
         calendarEntry: {
+          id: calendarId,
           dateKey,
-          mealId: mealId || null,
+          mealId: mealId || matchedMeal?.id || null,
           dishTitle: dishName,
           status: source === 'outside' ? 'ordered' : 'cooked',
           source,
           goalDelta: delta,
           verdictTag: resolvedVerdict,
+          cookTimeMinutes: matchedMeal?.time ?? null,
+          ingredients: matchedMeal?.ingredients ?? null,
+        },
+        memory: {
+          id: memoryId,
+          kind: 'ate_meal',
+          text: memoryText,
+        },
+        decision: {
+          id: decisionId,
+          dishId: mealId || matchedMeal?.id || `log-${stamp}`,
+          dishTitle: dishName,
+          action: source === 'outside' ? 'ordered' : 'cooked',
+          mealCost: localCost,
         },
       }),
     }).catch(() => {});
   }
 
+  function handleTapAteOnRail(meal: MealItem) {
+    advanceTourIf('ate');
+    const titleKey = meal.title.trim().toLowerCase();
+    const todayMatch = plateHistory
+      .slice()
+      .reverse()
+      .find((p) => p.dateKey === todayKey() && p.dishName.trim().toLowerCase() === titleKey);
+
+    if (todayMatch) {
+      const savedSnap = lastAteByTitleRef.current[titleKey];
+      const promptState: AteConfirmationState = savedSnap
+        ? { ...savedSnap, alreadyLoggedPrompt: true }
+        : {
+            calendarId: todayMatch.id,
+            memoryId: '',
+            decisionId: '',
+            mealId: meal.id,
+            dishTitle: meal.title,
+            dateKey: todayMatch.dateKey,
+            source: todayMatch.source || 'home',
+            previousSpentThisWeek: prefs.spentThisWeek || 0,
+            previousPantry: pantryItems,
+            nextPantry: pantryItems,
+            deductions: [],
+            summaryNote: 'Already on your calendar today',
+            alreadyLoggedPrompt: true,
+          };
+      setAteConfirm(promptState);
+      scheduleAteConfirmDismiss();
+      return;
+    }
+
+    recordPlateAndCelebrate(meal.title, goalLabel, 34, meal.id, meal.estCostUsd, 'home', 1);
+  }
+
+  function handleUndoAte(snap: AteConfirmationState) {
+    if (ateTimerRef.current) clearTimeout(ateTimerRef.current);
+    setAteConfirm(null);
+    delete lastAteByTitleRef.current[snap.dishTitle.trim().toLowerCase()];
+
+    setPlateHistory((prev) => prev.filter((p) => p.id !== snap.calendarId));
+    const restorePantry = snap.deductions.length > 0;
+    if (restorePantry) {
+      setPantryItems(snap.previousPantry);
+    }
+    setPrefs((prev) => ({
+      ...prev,
+      spentThisWeek: snap.previousSpentThisWeek,
+    }));
+    showToast('Undone');
+
+    fetch('/api/sync/state', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(restorePantry ? { pantry: snap.previousPantry } : {}),
+        preferences: { spentThisWeek: snap.previousSpentThisWeek },
+        deleteCalendarId: snap.calendarId,
+        ...(snap.memoryId ? { deleteMemoryId: snap.memoryId } : {}),
+        ...(snap.decisionId ? { deleteDecisionId: snap.decisionId } : {}),
+      }),
+    }).catch(() => {});
+  }
+
   function openPickDice(maxMealBudgetLocal?: number) {
-    advanceTourIf('pick');
     if (!meals.length) return;
 
     if (typeof maxMealBudgetLocal === 'number' && maxMealBudgetLocal > 0) {
@@ -1545,14 +2148,20 @@ export function FeedApp({
 
   function openScanModal() {
     advanceTourIf('scan');
-    const cur = dailyUsage.dateKey === todayKey() ? dailyUsage : { dateKey: todayKey(), chats: 0, scans: 0 };
-    if (!prefs.isPro && cur.scans >= FREE_DAILY_SCANS) {
-      setPaywallReason(
-        "You've used today's 2 free scans. Upgrade to Mama Dish Pro for unlimited plate & fridge scans."
-      );
-      return;
-    }
-    setScanOpen(true);
+    userOpenedCameraRef.current = true;
+    setCameraHomeOpen(true);
+  }
+
+  function togglePickBudgetMeal(meal: MealItem) {
+    setPickedBudgetMeals((prev) => {
+      const exists = prev.some((m) => m.id === meal.id);
+      if (exists) {
+        showToast('Removed from list');
+        return prev.filter((m) => m.id !== meal.id);
+      }
+      showToast('Added to list');
+      return [...prev, meal];
+    });
   }
 
   function planMealOnWeb(
@@ -1560,6 +2169,7 @@ export function FeedApp({
     targetDateKey: string,
     mode: 'home' | 'outside' = 'home'
   ) {
+    const planId = `wplan_${targetDateKey}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     setPlannedMeals((prev) => {
       const existing = prev.find(
         (p) => p.dateKey === targetDateKey && p.title.toLowerCase() === meal.title.toLowerCase()
@@ -1570,7 +2180,7 @@ export function FeedApp({
       return [
         ...prev,
         {
-          id: `wplan-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: planId,
           dateKey: targetDateKey,
           mealId: meal.id,
           title: meal.title,
@@ -1581,12 +2191,13 @@ export function FeedApp({
         },
       ].slice(-40);
     });
-    showToast(`Planned for ${readableWebDate(targetDateKey)}`);
+    showToast(`Kept for ${readableWebDate(targetDateKey)}`);
     fetch('/api/sync/state', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         calendarEntry: {
+          id: planId,
           dateKey: targetDateKey,
           mealId: meal.id,
           dishTitle: meal.title,
@@ -1596,6 +2207,29 @@ export function FeedApp({
           ingredients: meal.ingredients,
         },
       }),
+    }).catch(() => {});
+  }
+
+  function handleAnotherPlanSuggestion(slot: ThreeDayPlanSlot) {
+    if (!slot.meal) return;
+    const rejectedTitle = slot.meal.title;
+    setRejectedPlanByDate((prev) => {
+      const existing = prev[slot.dateKey] || [];
+      if (existing.includes(rejectedTitle)) return prev;
+      return {
+        ...prev,
+        [slot.dateKey]: [...existing, rejectedTitle],
+      };
+    });
+  }
+
+  function handleRemoveKeptPlan(planId: string) {
+    setPlannedMeals((prev) => prev.filter((x) => x.id !== planId));
+    showToast('Removed from calendar');
+    fetch('/api/sync/state', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deleteCalendarId: planId }),
     }).catch(() => {});
   }
 
@@ -1620,6 +2254,21 @@ export function FeedApp({
           else if (act.type === 'DROP_DISH' && activeMeal) hideDish(activeMeal);
           else if (act.type === 'OPEN_RECIPE' && activeMeal) openRecipeFor(activeMeal);
           else if (act.type === 'SAVE_DISH' && activeMeal) toggleSave(activeMeal);
+          else if (act.type === 'LOG_ATE_DISH' && activeMeal) {
+            recordPlateAndCelebrate(
+              activeMeal.title,
+              goalLabel,
+              34,
+              activeMeal.id,
+              activeMeal.estCostUsd,
+              'home',
+              1
+            );
+          }
+          else if (act.type === 'OPEN_PLANNER') {
+            setCalendarSubTab('plan');
+            setActiveSheet('calendar');
+          }
           else if (act.type === 'PICK_RANDOM') openPickDice();
           else if (
             act.type === 'SET_GOAL' &&
@@ -1655,22 +2304,21 @@ export function FeedApp({
   function openMama(meal: MealItem | null, autoPrompt?: string) {
     const target = meal || activeMeal;
     setSheetMeal(target);
-    const staples = (prefs.favoriteStaples || []).slice(0, 2);
-    const staplesNote = staples.length ? ` using your ${staples.join(' & ')}` : '';
     setMamaQuickReplies([
-      'Order this smart',
+      'Can I make this?',
       'Swap missing item',
-      '12-min meal with my staples',
-      'My weekly score',
+      '3-day plan',
     ]);
+    const pantryNote =
+      pantryItems.length > 0
+        ? ` · ${pantryItems.length} in pantry`
+        : '';
     setMamaThread([
       {
         role: 'mama',
         text: target
-          ? todayPct > 0
-            ? `You're at ${todayPct}% for ${goalLabel} today (${streak}d streak). Cooking ${target.title}${staplesNote} or ordering out smart tonight?`
-            : `Watching ${target.title} for ${goalLabel}${streak > 0 ? ` · ${streak}d streak` : ''}. Want a quick home swap${staplesNote} or how to order this smart?`
-          : `You're at ${todayPct}% toward ${goalLabel} today — cooking fast${staplesNote} or ordering delivery smart?`,
+          ? `Watching ${target.title}${pantryNote}. Ask about swaps, what you have, or your 3-day plan.`
+          : `Ready${pantryNote}. Ask about swaps, what you ate, or your 3-day plan.`,
       },
     ]);
     setActiveSheet('mama');
@@ -1712,21 +2360,54 @@ export function FeedApp({
           goal,
           dishId: targetMeal?.id,
           dishTitle: targetMeal?.title,
+          dishCaption: targetMeal?.tag,
+          dishTimeMinutes: targetMeal?.time,
+          dishIngredients: targetMeal?.ingredients,
+          dishSteps: targetMeal?.steps,
           streak,
           todayPct,
           history: priorHistory,
+          clientContext: {
+            pantry: pantryItems,
+            keptPlans: upcomingPlans.map((p) => ({
+              dateKey: p.dateKey,
+              title: p.title,
+              mode: p.mode,
+            })),
+            eatenMeals: plateHistory
+              .slice(-10)
+              .reverse()
+              .map((p) => ({
+                dateKey: p.dateKey,
+                dishName: p.dishName,
+                source: p.source,
+              })),
+            savedTitles: savedMeals.map((s) => s.meal.title),
+            tastes: {
+              cuisineAnchor: prefs.cuisineAnchor,
+              cookingGear: prefs.cookingGear,
+              timeLimitMinutes: prefs.timeLimitMinutes,
+              dietaryRestrictions: prefs.dietaryRestrictions,
+              favoriteStaples: prefs.favoriteStaples,
+              neverShowDishes: prefs.neverShowDishes,
+            },
+          },
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         reply?: unknown;
         actions?: MamaClientAction[];
         quickReplies?: unknown[];
+        showPlanCards?: boolean;
       };
       const reply =
         typeof json.reply === 'string' && json.reply.trim()
           ? json.reply.trim()
           : 'Keep oil light and stay steady on your plan.';
-      setMamaThread((prev) => [...prev.slice(0, -1), { role: 'mama', text: reply }]);
+      setMamaThread((prev) => [
+        ...prev.slice(0, -1),
+        { role: 'mama', text: reply, showPlanCards: Boolean(json.showPlanCards) },
+      ]);
       if (Array.isArray(json.quickReplies)) {
         const safeChips = Array.from(
           new Set(
@@ -1825,6 +2506,32 @@ export function FeedApp({
   const chatsLeft = Math.max(0, FREE_DAILY_CHATS - curUsage.chats);
   const scansLeft = Math.max(0, FREE_DAILY_SCANS - effectiveScansUsed);
 
+  const todayKeptMeal = useMemo(() => {
+    const tk = todayKey();
+    return upcomingPlans.find((p) => p.dateKey === tk) || null;
+  }, [upcomingPlans]);
+
+  const pantrySuggestion = useMemo(() => {
+    if (pantryItems.length === 0) return null;
+    if (pantryItems.length <= 2) {
+      return `${pantryItems.length} item${pantryItems.length === 1 ? '' : 's'} left · Top up`;
+    }
+    let newestTs = 0;
+    for (const item of pantryItems) {
+      const raw = item.updatedAt || item.addedAt;
+      if (!raw) continue;
+      const ts = new Date(raw).getTime();
+      if (Number.isFinite(ts) && ts > newestTs) newestTs = ts;
+    }
+    if (newestTs > 0) {
+      const days = Math.floor((Date.now() - newestTs) / (1000 * 60 * 60 * 24));
+      if (days >= 5) {
+        return `${days}d since scan · Top up`;
+      }
+    }
+    return null;
+  }, [pantryItems]);
+
   const activeTourStep =
     hydrated &&
     !cameraHomeOpen &&
@@ -1876,12 +2583,25 @@ export function FeedApp({
           <span className={styles.sideLabel}>Scan Plate</span>
         </button>
 
+        {feedMode === 'budget' && activeBudgetLocal !== null && (
+          <button
+            type="button"
+            className={`${styles.sideNavBtn} ${activeSheet === 'budget' ? styles.sideNavBtnActive : ''}`}
+            onClick={() => setActiveSheet((cur) => (cur === 'budget' ? null : 'budget'))}
+          >
+            <ShoppingBag size={20} />
+            <span className={styles.sideLabel}>
+              List{pickedBudgetMeals.length ? ` (${pickedBudgetMeals.length})` : ''}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           className={`${styles.sideNavBtn} ${activeSheet === 'saved' ? styles.sideNavBtnActive : ''}`}
           onClick={() => setActiveSheet((cur) => (cur === 'saved' ? null : 'saved'))}
         >
-          <Heart size={20} />
+          <Bookmark size={20} />
           <span className={styles.sideLabel}>Saved{savedMeals.length ? ` (${savedMeals.length})` : ''}</span>
         </button>
 
@@ -1907,6 +2627,15 @@ export function FeedApp({
         >
           <Send size={19} />
           <span className={styles.sideLabel}>Ask Mama</span>
+        </button>
+
+        <button
+          type="button"
+          className={styles.sideNavBtn}
+          onClick={() => openPickDice()}
+        >
+          <Dices size={19} />
+          <span className={styles.sideLabel}>Pick for me</span>
         </button>
 
         <button
@@ -2015,6 +2744,7 @@ export function FeedApp({
             <button
               type="button"
               className={`${styles.glassPill} ${periodMenuOpen ? styles.glassPillActive : ''}`}
+              style={{ flexShrink: 0 }}
               onClick={() => {
                 setPopoverOpen(false);
                 setPeriodMenuOpen((v) => !v);
@@ -2076,21 +2806,30 @@ export function FeedApp({
           </div>
 
           <div className={styles.mobileTopRight}>
-            {/* Get App icon visible right on mobile web view */}
-            <button
-              type="button"
-              className={styles.glassCircle}
-              aria-label="Get Mama Dish App"
-              title="Get Mama Dish App"
-              onClick={() => setGetAppOpen(true)}
-            >
-              <Smartphone size={14} />
-            </button>
+            {feedMode === 'budget' && activeBudgetLocal !== null && (
+              <button
+                type="button"
+                className={pickedBudgetMeals.length > 0 ? styles.glassPill : styles.glassCircle}
+                aria-label="Shopping list"
+                title="Shopping list"
+                style={
+                  pickedBudgetMeals.length > 0
+                    ? { padding: '0 9px', gap: 4, height: 34 }
+                    : undefined
+                }
+                onClick={() => setActiveSheet((c) => (c === 'budget' ? null : 'budget'))}
+              >
+                <ShoppingBag size={14} color="#D9E5C3" />
+                {pickedBudgetMeals.length > 0 && (
+                  <span style={{ fontSize: 12, fontWeight: 800 }}>{pickedBudgetMeals.length}</span>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
               className={savedMeals.length > 0 ? styles.glassPill : styles.glassCircle}
-              aria-label="Saved plates"
+              aria-label="Bookmarked dishes"
               style={
                 savedMeals.length > 0
                   ? { padding: '0 9px', gap: 4, height: 34 }
@@ -2098,10 +2837,10 @@ export function FeedApp({
               }
               onClick={() => setActiveSheet((c) => (c === 'saved' ? null : 'saved'))}
             >
-              <Heart
+              <Bookmark
                 size={14}
-                fill={savedMeals.length > 0 ? '#F87171' : 'none'}
-                color={savedMeals.length > 0 ? '#F87171' : '#FFFCF7'}
+                fill={savedMeals.length > 0 ? '#F3D98B' : 'none'}
+                color={savedMeals.length > 0 ? '#F3D98B' : '#FFFCF7'}
               />
               {savedMeals.length > 0 && (
                 <span style={{ fontSize: 12, fontWeight: 800 }}>{savedMeals.length}</span>
@@ -2125,17 +2864,121 @@ export function FeedApp({
           </div>
         </header>
 
-        {/* Small non-blocking PWA Install ("Install" on Android / "Add to Home Screen" on iOS), vanishes once installed */}
-        {!popoverOpen &&
+        {/* Quiet single pill: Today's kept meal OR gentle non-blocking top-up suggestion (never forces camera) */}
+        {!cameraHomeOpen &&
+          !popoverOpen &&
           !periodMenuOpen &&
           !activeSheet &&
-          !authModalStep &&
-          !scanOpen &&
-          !pickCandidate &&
-          !celebration &&
-          !paywallReason && (
-            <div className={styles.installChipAnchor}>
-              <PwaInstallChip />
+          (todayKeptMeal || (pantrySuggestion && !pantryNudgeDismissed)) && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(env(safe-area-inset-top, 0px) + 50px)',
+                left: 12,
+                right: 12,
+                zIndex: 28,
+                display: 'flex',
+                justifyContent: 'flex-start',
+                pointerEvents: 'none',
+              }}
+            >
+              {todayKeptMeal ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matched = meals.find(
+                      (m) => m.title.toLowerCase() === todayKeptMeal.title.toLowerCase()
+                    );
+                    if (matched) {
+                      openRecipeFor(matched);
+                    } else {
+                      setCalendarSubTab('plan');
+                      setActiveSheet('calendar');
+                    }
+                  }}
+                  style={{
+                    pointerEvents: 'auto',
+                    maxWidth: 'calc(100% - 16px)',
+                    height: 30,
+                    padding: '0 11px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(217, 229, 195, 0.3)',
+                    background: 'rgba(18, 22, 15, 0.78)',
+                    backdropFilter: 'blur(12px)',
+                    color: '#EEF5E3',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  <span style={{ color: '#D9E5C3', fontWeight: 800 }}>Today:</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {todayKeptMeal.title}
+                  </span>
+                </button>
+              ) : (
+                <div
+                  style={{
+                    pointerEvents: 'auto',
+                    height: 30,
+                    padding: '0 6px 0 11px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(243, 217, 139, 0.35)',
+                    background: 'rgba(24, 22, 14, 0.8)',
+                    backdropFilter: 'blur(12px)',
+                    color: '#F3D98B',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={openScanModal}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'inherit',
+                      font: 'inherit',
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <ScanLine size={12} />
+                    <span>{pantrySuggestion}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss scan suggestion"
+                    onClick={() => setPantryNudgeDismissed(true)}
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      border: 'none',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      color: '#F3D98B',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2189,20 +3032,35 @@ export function FeedApp({
               ))}
             </div>
             <div style={{ borderTop: '1px solid rgba(255,255,255,0.12)', paddingTop: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                 <span style={{ fontSize: 11, fontWeight: 800, color: '#D9E5C3', textTransform: 'uppercase' }}>
                   {streak > 0 ? `${streak}-day streak` : 'This week'}
                 </span>
-                <button
-                  type="button"
-                  className={styles.relogBtn}
-                  onClick={() => {
-                    setPopoverOpen(false);
-                    setActiveSheet('calendar');
-                  }}
-                >
-                  Calendar
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={styles.relogBtn}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      openPickDice();
+                    }}
+                  >
+                    <Dices size={12} />
+                    <span>Pick</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.relogBtn}
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      setCalendarSubTab('plan');
+                      setActiveSheet('calendar');
+                    }}
+                  >
+                    Plan &amp; Calendar
+                  </button>
+                </div>
               </div>
               <div className={styles.weekDotsRow}>
                 {weeklyStrip.map((w) => (
@@ -2255,9 +3113,14 @@ export function FeedApp({
                     <button
                       type="button"
                       aria-label={`Remove ${p.dishName}`}
-                      onClick={() =>
-                        setPlateHistory((prev) => prev.filter((item) => item.id !== p.id))
-                      }
+                      onClick={() => {
+                        setPlateHistory((prev) => prev.filter((item) => item.id !== p.id));
+                        fetch('/api/sync/state', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ deleteCalendarId: p.id }),
+                        }).catch(() => {});
+                      }}
                       style={{
                         border: 'none',
                         background: 'none',
@@ -2343,19 +3206,32 @@ export function FeedApp({
             const liveList = liveVideos[cacheKey] || [];
             const live = liveList[0];
             const videoSrc = live?.streamUrl || meal.video || '';
-            const posterSrc = live?.coverUrl || meal.poster;
+            const rawCover = live?.coverUrl || meal.poster;
+            const hasRealCover =
+              isRealVideoCoverUrl(rawCover) && !failedCovers[rawCover];
+            const posterSrc = hasRealCover ? rawCover : '';
             const handle = live?.author || meal.author;
             const saveKey = `${meal.id}::${goal}`;
             const isSaved = savedMeals.some((s) => s.key === saveKey);
+            const isAteToday = plateHistory.some(
+              (p) =>
+                p.dateKey === todayKey() &&
+                p.dishName.trim().toLowerCase() === meal.title.trim().toLowerCase()
+            );
             const isPaused = pausedIdx === idx;
-            const costStr = formatLocalMealCost(meal.estCostUsd, prefs.country);
+            const localAmt =
+              typeof meal.estCostLocal === 'number' && meal.estCostLocal > 0
+                ? formatCurrencyAmount(meal.estCostLocal, prefs.country)
+                : formatLocalMealCost(meal.estCostUsd, prefs.country);
 
             return (
               <section key={`${meal.id}-${goal}`} className={styles.slide}>
-                <div
-                  className={styles.ambient}
-                  style={{ backgroundImage: `url("${posterSrc.replace(/"/g, '%22')}")` }}
-                />
+                {hasRealCover && (
+                  <div
+                    className={styles.ambient}
+                    style={{ backgroundImage: `url("${posterSrc.replace(/"/g, '%22')}")` }}
+                  />
+                )}
 
                 <div className={styles.videoRow}>
                   <div className={styles.cardWrap}>
@@ -2419,20 +3295,18 @@ export function FeedApp({
                         }
                       }}
                     >
-                      <img
-                        src={posterSrc}
-                        alt={meal.title}
-                        className={styles.posterImg}
-                        onError={(e) => {
-                          const fallback =
-                            VERIFIED_FOOD_PLACEHOLDERS[
-                              idx % VERIFIED_FOOD_PLACEHOLDERS.length
-                            ];
-                          if (e.currentTarget.src !== fallback) {
-                            e.currentTarget.src = fallback;
+                      {/* Always ground with signature Mama Porcelain Plate & Bowl Icon Placeholder */}
+                      <MamaPlatePlaceholder variant="dark" />
+                      {hasRealCover && (
+                        <img
+                          src={posterSrc}
+                          alt={meal.title}
+                          className={styles.posterImg}
+                          onError={() =>
+                            setFailedCovers((prev) => ({ ...prev, [posterSrc]: true }))
                           }
-                        }}
-                      />
+                        />
+                      )}
                       {videoSrc && (
                         <video
                           ref={(el) => {
@@ -2443,7 +3317,7 @@ export function FeedApp({
                             }
                           }}
                           src={videoSrc}
-                          poster={posterSrc}
+                          poster={posterSrc || undefined}
                           className={styles.videoEl}
                           autoPlay={idx === safeIndex}
                           loop
@@ -2468,7 +3342,12 @@ export function FeedApp({
                               const list = prev[cacheKey];
                               if (!list || list.length <= 1) {
                                 setVideoStatus((s) => ({ ...s, [cacheKey]: 'failed' }));
-                                setVideoErrorReason((r) => ({ ...r, [cacheKey]: 'unavailable' }));
+                                setVideoErrorReason((r) => ({
+                                  ...r,
+                                  [cacheKey]: cachedPoolKeysRef.current[cacheKey]
+                                    ? 'cache_only'
+                                    : 'unavailable',
+                                }));
                                 const copy = { ...prev };
                                 delete copy[cacheKey];
                                 return copy;
@@ -2486,29 +3365,21 @@ export function FeedApp({
                       )}
                       <div className={styles.videoGrad} />
 
-                      {/* Clear loading indicator while resolving /api/video OR buffering stream */}
+                      {/* Subtle bottom shimmer while resolving/buffering — zero scattered center text */}
                       {(() => {
                         const vState = videoStatus[cacheKey];
                         const isFetchingVideo = !videoSrc && vState !== 'failed';
                         const isBufferingStream = Boolean(videoSrc && bufferingIdx[idx]);
                         const showLoading = idx === safeIndex && !isPaused && (isFetchingVideo || isBufferingStream);
                         const failReason = videoErrorReason[cacheKey];
-                        const showRetry = idx === safeIndex && !videoSrc && vState === 'failed';
+                        const showRetry =
+                          idx === safeIndex &&
+                          !videoSrc &&
+                          vState === 'failed' &&
+                          failReason !== 'cache_only';
 
                         if (showLoading) {
-                          return (
-                            <>
-                              <div className={styles.bufferLine} />
-                              <div className={styles.videoCenterStatus}>
-                                <div className={styles.videoLoadingPill}>
-                                  <span className={styles.videoSpinner} />
-                                  <span>
-                                    {isFetchingVideo ? 'Finding cooking video...' : 'Loading video...'}
-                                  </span>
-                                </div>
-                              </div>
-                            </>
-                          );
+                          return <div className={styles.bufferLine} />;
                         }
 
                         if (showRetry) {
@@ -2523,11 +3394,7 @@ export function FeedApp({
                                 }}
                               >
                                 <RefreshCw size={14} />
-                                <span>
-                                  {failReason === 'quota_exceeded'
-                                    ? 'Video limit reached · Retry'
-                                    : 'Video unavailable · Tap to retry'}
-                                </span>
+                                <span>Retry video</span>
                               </button>
                             </div>
                           );
@@ -2562,7 +3429,7 @@ export function FeedApp({
 
                       {burstIdx === idx && (
                         <div className={styles.heartBurst}>
-                          <Heart size={86} fill="#F87171" color="#F87171" />
+                          <Bookmark size={82} fill="#F3D98B" color="#F3D98B" />
                         </div>
                       )}
 
@@ -2574,7 +3441,7 @@ export function FeedApp({
                         </div>
                       )}
 
-                      {/* Rich Dish Capsule (Title + Tag · Time · Cost · Ingredients + Inline Share) */}
+                      {/* One Sleek Dish Capsule matching Mobile 01_YourDailyEdit.tsx */}
                       <div
                         className={styles.captionWrap}
                         onClick={(e) => e.stopPropagation()}
@@ -2595,10 +3462,41 @@ export function FeedApp({
                                 textOverflow: 'ellipsis',
                               }}
                             >
-                              {meal.time} min · {costStr}
+                              {meal.time} min · {localAmt}
                             </p>
                           </div>
                           <span className={styles.capsuleActions}>
+                            {feedMode === 'budget' && activeBudgetLocal !== null && (() => {
+                              const picked = pickedBudgetMeals.some((m) => m.id === meal.id);
+                              return (
+                                <span
+                                  role="button"
+                                  aria-label={picked ? 'Remove from shopping list' : 'Add to shopping list'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePickBudgetMeal(meal);
+                                  }}
+                                  style={{
+                                    height: 30,
+                                    padding: '0 10px',
+                                    borderRadius: 15,
+                                    background: picked ? '#58673A' : 'rgba(255, 255, 255, 0.14)',
+                                    border: picked
+                                      ? '1px solid rgba(217, 229, 195, 0.55)'
+                                      : '1px solid rgba(255, 255, 255, 0.18)',
+                                    color: '#FFFFFF',
+                                    fontSize: 11.5,
+                                    fontWeight: 800,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                  }}
+                                >
+                                  {picked ? <Check size={12} /> : null}
+                                  <span>{picked ? 'Added' : '+ List'}</span>
+                                </span>
+                              );
+                            })()}
                             <span
                               role="button"
                               aria-label={`Share ${meal.title}`}
@@ -2612,9 +3510,7 @@ export function FeedApp({
                             >
                               <Share2 size={14} />
                             </span>
-                            <span className={styles.capsuleIconBtn}>
-                              <ChevronRight size={16} />
-                            </span>
+                            <ChevronRight size={15} style={{ opacity: 0.72, marginLeft: -2 }} />
                           </span>
                         </button>
 
@@ -2636,7 +3532,7 @@ export function FeedApp({
                     </div>
                   </div>
 
-                  {/* Right Action Rail matching Mobile: Mama · Scan · Pick · Save · Recipe · Sound */}
+                  {/* Right Thumb Rail: Mama · Scan · Save · Ate · Sound */}
                   <div className={styles.actionRail}>
                     <div className={styles.mamaRailWrap}>
                       {idx === safeIndex && mamaEcho && (
@@ -2686,7 +3582,7 @@ export function FeedApp({
                         data-tour={idx === safeIndex ? 'scan-btn' : undefined}
                         className={`${styles.railCircle} ${styles.railCircleScan}`}
                       >
-                        <ScanLine size={20} />
+                        <ScanLine size={19} />
                       </span>
                       <span>Scan</span>
                     </button>
@@ -2694,26 +3590,14 @@ export function FeedApp({
                     <button
                       type="button"
                       className={styles.railBtn}
-                      onClick={() => openPickDice()}
-                    >
-                      <span
-                        data-tour={idx === safeIndex ? 'pick-btn' : undefined}
-                        className={styles.railCircle}
-                      >
-                        <Dices size={20} />
-                      </span>
-                      <span>Pick</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={styles.railBtn}
+                      aria-label={isSaved ? `Remove bookmark for ${meal.title}` : `Bookmark ${meal.title}`}
+                      aria-pressed={isSaved}
                       onClick={() => toggleSave(meal)}
                     >
                       <span
                         className={`${styles.railCircle} ${isSaved ? styles.railCircleSaved : ''}`}
                       >
-                        <Heart size={20} fill={isSaved ? '#F87171' : 'none'} />
+                        <Bookmark size={19} fill={isSaved ? '#F3D98B' : 'none'} />
                       </span>
                       <span>{isSaved ? 'Saved' : 'Save'}</span>
                     </button>
@@ -2721,16 +3605,34 @@ export function FeedApp({
                     <button
                       type="button"
                       className={styles.railBtn}
+                      aria-label={`I ate ${meal.title}`}
+                      aria-pressed={isAteToday}
+                      onClick={() => handleTapAteOnRail(meal)}
+                    >
+                      <span
+                        data-tour={idx === safeIndex ? 'ate-btn' : undefined}
+                        className={`${styles.railCircle} ${
+                          isAteToday ? styles.railCircleAteActive : styles.railCircleAte
+                        }`}
+                      >
+                        <PlateWithCheckIcon size={21} />
+                      </span>
+                      <span>Ate</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={styles.railBtn}
+                      aria-label={muted ? 'Unmute video' : 'Mute video'}
                       onClick={() => {
                         setMuted((m) => {
                           showToast(!m ? 'Muted' : 'Sound on');
                           return !m;
                         });
                       }}
-                      aria-label={muted ? 'Unmute video' : 'Mute video'}
                     >
                       <span className={`${styles.railCircle} ${styles.railCircleSmall}`}>
-                        {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                        {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
                       </span>
                     </button>
                   </div>
@@ -2765,7 +3667,185 @@ export function FeedApp({
             <ArrowDown size={20} />
           </button>
         </div>
+
+        {/* Compact single-line pill after tapping "Ate" */}
+        {!cameraHomeOpen && ateConfirm && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={styles.ateConfirmBar}
+          >
+            <span className={styles.ateConfirmLabel}>
+              <Check size={14} color="#D9E5C3" strokeWidth={2.6} />
+              <span>{ateConfirm.alreadyLoggedPrompt ? 'Logged today' : 'Logged'}</span>
+            </span>
+            <div className={styles.ateConfirmActions}>
+              <button
+                type="button"
+                className={styles.ateBtnGhost}
+                onClick={() => handleUndoAte(ateConfirm)}
+              >
+                Undo
+              </button>
+              {ateConfirm.alreadyLoggedPrompt && activeMeal && (
+                <button
+                  type="button"
+                  className={styles.ateBtnGhost}
+                  onClick={() =>
+                    recordPlateAndCelebrate(
+                      activeMeal.title,
+                      goalLabel,
+                      34,
+                      activeMeal.id,
+                      activeMeal.estCostUsd,
+                      'home',
+                      1
+                    )
+                  }
+                >
+                  +1
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.ateBtnPrimary}
+                onClick={() => {
+                  if (ateTimerRef.current) clearTimeout(ateTimerRef.current);
+                  const snap = ateConfirm;
+                  setAteConfirm(null);
+                  setQuantityEditorCtx({
+                    dishTitle: snap.dishTitle,
+                    deductions: snap.deductions,
+                  });
+                }}
+              >
+                Edit quantities
+              </button>
+            </div>
+          </div>
+        )}
+
       </main>
+
+      {/* ===== DOCKED RIGHT DRAWER: BUDGET SHOPPING LIST (never pinned over bottom of video) ===== */}
+      {activeSheet === 'budget' && activeBudgetLocal !== null && (
+        <div className={styles.backdrop} onClick={() => setActiveSheet(null)}>
+          <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.sheetHead}>
+              <div>
+                <h2 className={styles.sheetTitle}>Shopping List</h2>
+                <p className={styles.sheetSub}>
+                  {formatCurrencyAmount(activeBudgetLocal, prefs.country)} budget
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.sheetClose}
+                onClick={() => setActiveSheet(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className={styles.sheetScroll}>
+              <BudgetShoppingDock
+                asDrawerContent
+                countryId={prefs.country}
+                budgetLocal={activeBudgetLocal}
+                pickedMeals={pickedBudgetMeals}
+                pantryNames={pantryItems.map((p) => p.name)}
+                userItemPrices={userItemPrices}
+                onSaveItemPrice={async (record) => {
+                  setUserItemPrices((prev) => {
+                    const filtered = prev.filter(
+                      (p) =>
+                        !(
+                          p.itemKey.toLowerCase() === record.itemKey.toLowerCase() &&
+                          p.unit.toLowerCase() === record.unit.toLowerCase() &&
+                          p.country.toUpperCase() === record.country.toUpperCase() &&
+                          p.currencyCode.toUpperCase() === record.currencyCode.toUpperCase()
+                        )
+                    );
+                    return [record, ...filtered];
+                  });
+                  try {
+                    const res = await fetch('/api/sync/prices', {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(record),
+                    });
+                    const json = (await res.json().catch(() => ({}))) as {
+                      success?: boolean;
+                      prices?: UserItemPriceRecord[];
+                      error?: string;
+                    };
+                    if (!res.ok || !json.success) {
+                      return {
+                        ok: false,
+                        error: json.error || 'Could not save your item price to storage.',
+                      };
+                    }
+                    if (Array.isArray(json.prices)) {
+                      setUserItemPrices(json.prices);
+                    }
+                    return { ok: true };
+                  } catch {
+                    return {
+                      ok: false,
+                      error: 'Network error while saving your price. Try again.',
+                    };
+                  }
+                }}
+                onResetItemPrice={async (filter) => {
+                  setUserItemPrices((prev) =>
+                    prev.filter(
+                      (p) =>
+                        !(
+                          p.itemKey.toLowerCase() === filter.itemKey.toLowerCase() &&
+                          p.unit.toLowerCase() === filter.unit.toLowerCase() &&
+                          p.country.toUpperCase() === filter.country.toUpperCase() &&
+                          p.currencyCode.toUpperCase() === filter.currencyCode.toUpperCase()
+                        )
+                    )
+                  );
+                  try {
+                    const res = await fetch('/api/sync/prices', {
+                      method: 'DELETE',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(filter),
+                    });
+                    const json = (await res.json().catch(() => ({}))) as {
+                      success?: boolean;
+                      prices?: UserItemPriceRecord[];
+                      error?: string;
+                    };
+                    if (!res.ok || !json.success) {
+                      return { ok: false, error: json.error || 'Could not reset that price.' };
+                    }
+                    if (Array.isArray(json.prices)) {
+                      setUserItemPrices(json.prices);
+                    }
+                    return { ok: true };
+                  } catch {
+                    return { ok: false, error: 'Network error while resetting price.' };
+                  }
+                }}
+                onRemoveMeal={(mealId) =>
+                  setPickedBudgetMeals((prev) => prev.filter((m) => m.id !== mealId))
+                }
+                onEditBudget={() => {
+                  setActiveSheet(null);
+                  setCameraHomeOpen(true);
+                }}
+                onScanShoppedFood={() => {
+                  setActiveSheet(null);
+                  setCameraHomeOpen(true);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== DOCKED TRANSLUCENT RIGHT DRAWER: RECIPE (COOK OR ORDER SMART) ===== */}
       {activeSheet === 'recipe' && sheetMeal && (() => {
@@ -3086,7 +4166,8 @@ export function FeedApp({
                       34,
                       sheetMeal.id,
                       sheetMeal.estCostUsd,
-                      recipeViewMode
+                      recipeViewMode,
+                      portions
                     )
                   }
                 >
@@ -3098,7 +4179,7 @@ export function FeedApp({
         );
       })()}
 
-      {/* ===== DOCKED RIGHT DRAWER: CALENDAR ===== */}
+      {/* ===== DOCKED RIGHT DRAWER: 3-DAY PANTRY PLAN & CALENDAR ===== */}
       {activeSheet === 'calendar' && (() => {
         const selectedPlans = plannedMeals.filter((p) => p.dateKey === selectedCalDate);
         const selectedPlates = plateHistory
@@ -3111,8 +4192,12 @@ export function FeedApp({
             <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
               <div className={styles.sheetHead}>
                 <div>
-                  <h2 className={styles.sheetTitle}>{goalLabel}</h2>
-                  <p className={styles.sheetSub}>{calMonthName}</p>
+                  <h2 className={styles.sheetTitle}>
+                    {calendarSubTab === 'plan' ? '3-Day Plan' : goalLabel}
+                  </h2>
+                  <p className={styles.sheetSub}>
+                    {calendarSubTab === 'plan' ? goalLabel : calMonthName}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -3124,6 +4209,76 @@ export function FeedApp({
                 </button>
               </div>
 
+              {/* Clean underline tabs: 3-Day Plan | Calendar */}
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 18,
+                  borderBottom: '1px solid rgba(255,252,247,0.12)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCalendarSubTab('plan')}
+                  style={{
+                    padding: '6px 0 8px',
+                    background: 'none',
+                    border: 'none',
+                    borderBottom:
+                      calendarSubTab === 'plan'
+                        ? '2px solid #F8F5EF'
+                        : '2px solid transparent',
+                    fontSize: 13,
+                    fontWeight: calendarSubTab === 'plan' ? 700 : 500,
+                    cursor: 'pointer',
+                    color:
+                      calendarSubTab === 'plan'
+                        ? '#F8F5EF'
+                        : 'rgba(255,252,247,0.58)',
+                  }}
+                >
+                  3-Day Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalendarSubTab('month')}
+                  style={{
+                    padding: '6px 0 8px',
+                    background: 'none',
+                    border: 'none',
+                    borderBottom:
+                      calendarSubTab === 'month'
+                        ? '2px solid #F8F5EF'
+                        : '2px solid transparent',
+                    fontSize: 13,
+                    fontWeight: calendarSubTab === 'month' ? 700 : 500,
+                    cursor: 'pointer',
+                    color:
+                      calendarSubTab === 'month'
+                        ? '#F8F5EF'
+                        : 'rgba(255,252,247,0.58)',
+                  }}
+                >
+                  Calendar
+                </button>
+              </div>
+
+              {calendarSubTab === 'plan' ? (
+                <div className={styles.sheetScroll}>
+                  <ThreeDayPlanCards
+                    slots={threeDayPlan.slots}
+                    lowStockLabels={threeDayPlan.lowStockWarnings.map((w) => w.label)}
+                    mediaByMealId={planCardMedia}
+                    onPlayMeal={playPlannedMealInFeed}
+                    onKeepSlot={(slot) => {
+                      if (slot.meal) planMealOnWeb(slot.meal, slot.dateKey, 'home');
+                    }}
+                    onAnotherSlot={handleAnotherPlanSuggestion}
+                    onRemoveKept={handleRemoveKeptPlan}
+                  />
+                </div>
+              ) : (
+                <>
               {/* Clean hairline 3-stat row */}
               <div
                 style={{
@@ -3324,9 +4479,28 @@ export function FeedApp({
                     </button>
                     <button
                       type="button"
+                      aria-label="Remove planned meal"
+                      onClick={() => handleRemoveKeptPlan(plan.id)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'rgba(255,252,247,0.55)',
+                        cursor: 'pointer',
+                        padding: 2,
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                    <button
+                      type="button"
                       title="Mark eaten"
                       onClick={() => {
                         setPlannedMeals((prev) => prev.filter((x) => x.id !== plan.id));
+                        fetch('/api/sync/state', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ deleteCalendarId: plan.id }),
+                        }).catch(() => {});
                         recordPlateAndCelebrate(
                           plan.title,
                           goalLabel,
@@ -3400,9 +4574,14 @@ export function FeedApp({
                     <button
                       type="button"
                       aria-label="Remove log"
-                      onClick={() =>
-                        setPlateHistory((prev) => prev.filter((x) => x.id !== p.id))
-                      }
+                      onClick={() => {
+                        setPlateHistory((prev) => prev.filter((x) => x.id !== p.id));
+                        fetch('/api/sync/state', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ deleteCalendarId: p.id }),
+                        }).catch(() => {});
+                      }}
                       style={{
                         background: 'none',
                         border: 'none',
@@ -3446,6 +4625,8 @@ export function FeedApp({
                   </div>
                 )}
               </div>
+                </>
+              )}
             </div>
           </div>
         );
@@ -3462,8 +4643,8 @@ export function FeedApp({
                 </h2>
                 <p className={styles.sheetSub}>
                   {savedSubTab === 'market'
-                    ? `From ${savedMeals.length + upcomingPlans.filter((p) => p.mode === 'home').length} dishes`
-                    : `${savedMeals.length} saved${user ? ' · synced' : ''}`}
+                    ? `From ${pickedBudgetMeals.length + upcomingPlans.filter((p) => p.mode === 'home').length} planned dishes`
+                    : `${savedMeals.length} bookmarked${user ? ' · synced' : ''}`}
                 </p>
               </div>
               <button
@@ -3546,7 +4727,7 @@ export function FeedApp({
                 <div className={styles.sheetScroll}>
                   {savedMeals.length === 0 ? (
                     <div className={styles.cardBox}>
-                      Double-tap any video or tap the heart on the right rail to save your favorite dishes here — Mama auto-builds your Market List from them!
+                      Tap Save on any video (or double-tap) to bookmark dishes you want to revisit later.
                     </div>
                   ) : (
                     savedMeals
@@ -3562,9 +4743,13 @@ export function FeedApp({
                             .toLowerCase()
                             .includes(savedSearch.trim().toLowerCase())
                       )
-                      .map((entry, sIdx) => {
+                      .map((entry) => {
                         const liveThumb = liveVideos[entry.key]?.[0]?.coverUrl;
-                        const thumbSrc = liveThumb || entry.meal.poster;
+                        const rawThumb = liveThumb || entry.meal.poster;
+                        const thumbSrc =
+                          isRealVideoCoverUrl(rawThumb) && !failedCovers[rawThumb]
+                            ? rawThumb
+                            : MAMA_PLACEHOLDER_ASSET;
                         return (
                           <div
                             key={entry.key}
@@ -3598,12 +4783,8 @@ export function FeedApp({
                                 src={thumbSrc}
                                 alt={entry.meal.title}
                                 onError={(e) => {
-                                  const fb =
-                                    VERIFIED_FOOD_PLACEHOLDERS[
-                                      sIdx % VERIFIED_FOOD_PLACEHOLDERS.length
-                                    ];
-                                  if (e.currentTarget.src !== fb) {
-                                    e.currentTarget.src = fb;
+                                  if (!e.currentTarget.src.endsWith(MAMA_PLACEHOLDER_ASSET)) {
+                                    e.currentTarget.src = MAMA_PLACEHOLDER_ASSET;
                                   }
                                 }}
                                 style={{
@@ -3612,7 +4793,7 @@ export function FeedApp({
                                   borderRadius: 11,
                                   objectFit: 'cover',
                                   flexShrink: 0,
-                                  background: '#1D2218',
+                                  background: '#F4EFE6',
                                 }}
                               />
                               <span style={{ minWidth: 0, flex: 1 }}>
@@ -3637,26 +4818,24 @@ export function FeedApp({
                             <button
                               type="button"
                               aria-label={`Remove ${entry.meal.title} from Saved`}
-                              title="Unsave"
+                              title="Remove bookmark"
                               onClick={() => {
                                 setSavedMeals((prev) =>
                                   prev.filter((s) => s.key !== entry.key)
                                 );
-                                showToast('Removed from Saved');
-                                if (user) {
-                                  fetch(
-                                    `/api/sync/saved-meals?id=${encodeURIComponent(entry.meal.id)}`,
-                                    { method: 'DELETE' }
-                                  ).catch(() => {});
-                                }
+                                showToast('Removed bookmark');
+                                fetch(
+                                  `/api/sync/saved-meals?id=${encodeURIComponent(entry.meal.id)}`,
+                                  { method: 'DELETE' }
+                                ).catch(() => {});
                               }}
                               style={{
                                 width: 32,
                                 height: 32,
                                 borderRadius: 16,
-                                border: '1px solid rgba(248, 113, 113, 0.28)',
-                                background: 'rgba(248, 113, 113, 0.12)',
-                                color: '#F87171',
+                                border: '1px solid rgba(243, 217, 139, 0.32)',
+                                background: 'rgba(243, 217, 139, 0.12)',
+                                color: '#F3D98B',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -3664,7 +4843,7 @@ export function FeedApp({
                                 flexShrink: 0,
                               }}
                             >
-                              <Heart size={14} fill="#F87171" />
+                              <Bookmark size={14} fill="#F3D98B" />
                             </button>
                           </div>
                         );
@@ -3858,11 +5037,29 @@ export function FeedApp({
               {mamaThread.map((msg, i) => (
                 <div
                   key={i}
-                  className={`${styles.bubble} ${
-                    msg.role === 'mama' ? styles.bubbleMama : styles.bubbleUser
-                  }`}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
                 >
-                  {String(msg.text ?? '')}
+                  <div
+                    className={`${styles.bubble} ${
+                      msg.role === 'mama' ? styles.bubbleMama : styles.bubbleUser
+                    }`}
+                  >
+                    {String(msg.text ?? '')}
+                  </div>
+                  {msg.showPlanCards && (
+                    <ThreeDayPlanCards
+                      compact
+                      slots={threeDayPlan.slots}
+                      lowStockLabels={threeDayPlan.lowStockWarnings.map((w) => w.label)}
+                      mediaByMealId={planCardMedia}
+                      onPlayMeal={playPlannedMealInFeed}
+                      onKeepSlot={(slot) => {
+                        if (slot.meal) planMealOnWeb(slot.meal, slot.dateKey, 'home');
+                      }}
+                      onAnotherSlot={handleAnotherPlanSuggestion}
+                      onRemoveKept={handleRemoveKeptPlan}
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -3958,12 +5155,17 @@ export function FeedApp({
             </div>
             <div className={styles.sharePreview}>
               <img
-                src={shareMeal.poster}
+                src={
+                  isRealVideoCoverUrl(shareMeal.poster)
+                    ? shareMeal.poster
+                    : MAMA_PLACEHOLDER_ASSET
+                }
                 alt={shareMeal.title}
                 className={styles.shareThumb}
                 onError={(e) => {
-                  const fb = VERIFIED_FOOD_PLACEHOLDERS[0];
-                  if (e.currentTarget.src !== fb) e.currentTarget.src = fb;
+                  if (!e.currentTarget.src.endsWith(MAMA_PLACEHOLDER_ASSET)) {
+                    e.currentTarget.src = MAMA_PLACEHOLDER_ASSET;
+                  }
                 }}
               />
               <div>
@@ -4139,18 +5341,22 @@ export function FeedApp({
           scansRemaining={scansLeft}
           isPro={prefs.isPro}
           onClose={() => setScanOpen(false)}
-          onConsumedScan={() => {
+          onConsumedScan={(nextCount?: number) => {
             const curKey = todayKey();
+            if (typeof nextCount === 'number' && Number.isFinite(nextCount)) {
+              setServerScansUsed(nextCount);
+              setDailyUsage((prev) => {
+                const base =
+                  prev.dateKey === curKey ? prev : { dateKey: curKey, chats: 0, scans: 0 };
+                return { ...base, scans: Math.max(base.scans, nextCount) };
+              });
+              return;
+            }
             setDailyUsage((prev) => {
               const base =
                 prev.dateKey === curKey ? prev : { dateKey: curKey, chats: 0, scans: 0 };
               return { ...base, scans: base.scans + 1 };
             });
-            fetch('/api/sync/state', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ incrementScans: true }),
-            }).catch(() => {});
           }}
           onLogScannedPlate={(res: VisionScanResult) => {
             setScanOpen(false);
@@ -4198,15 +5404,21 @@ export function FeedApp({
         />
       )}
 
-      {cameraHomeOpen && (
+      {hydrated && cameraHomeOpen && (
         <CameraHomeScreen
           goal={goal}
           countryId={prefs.country}
           weeklyBudget={prefs.weeklyBudget}
+          activeBudgetLocal={activeBudgetLocal}
           pantryItems={pantryItems}
           scansUsed={effectiveScansUsed}
           freeScanLimit={FREE_DAILY_SCANS}
           isPro={prefs.isPro}
+          canDismissToFeed={hasEnteredFeedOnce}
+          onDismissToFeed={() => {
+            userOpenedCameraRef.current = false;
+            setCameraHomeOpen(false);
+          }}
           onScanCountChange={(nextCount) => {
             setServerScansUsed(nextCount);
             const curKey = todayKey();
@@ -4216,19 +5428,27 @@ export function FeedApp({
               return { ...base, scans: Math.max(base.scans, nextCount) };
             });
           }}
-          onPantrySaved={(savedList) => {
+          onPantryConfirmed={(savedList) => {
+            userOpenedCameraRef.current = false;
             setPantryItems(savedList);
-            showToast(`Saved ${savedList.length} item${savedList.length === 1 ? '' : 's'} to pantry`);
+            setFeedMode('pantry');
+            setActiveBudgetLocal(null);
+            setPickedBudgetMeals([]);
+            rollBudgetCapRef.current = undefined;
+            setHasEnteredFeedOnce(true);
+            setCameraHomeOpen(false);
+            void loadFeed(goal, period, {
+              modeOverride: 'pantry',
+              pantryOverride: savedList,
+              budgetLocalOverride: null,
+              veilLabel: 'Finding meals from your pantry...',
+              silentEcho: true,
+            });
           }}
-          onJustDecide={(maxMealBudgetLocal) => {
-            if (typeof maxMealBudgetLocal !== 'number') {
-              rollBudgetCapRef.current = undefined;
-            }
-            openPickDice(maxMealBudgetLocal);
-          }}
-          onSaveBudget={async (nextWeeklyBudget) => {
+          onBudgetConfirmed={async (budgetLocal) => {
             const c = getCountryById(prefs.country);
             try {
+              const nextWeeklyBudget = Math.max(budgetLocal, Math.round(budgetLocal * 5));
               const res = await fetch('/api/sync/preferences', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -4248,12 +5468,59 @@ export function FeedApp({
               });
               if (!res.ok) return false;
               setPrefs((prev) => ({ ...prev, weeklyBudget: nextWeeklyBudget }));
+              setFeedMode('budget');
+              setActiveBudgetLocal(budgetLocal);
+              setPickedBudgetMeals([]);
+              rollBudgetCapRef.current = budgetLocal;
+              userOpenedCameraRef.current = false;
+              setHasEnteredFeedOnce(true);
+              setCameraHomeOpen(false);
+              await loadFeed(goal, period, {
+                modeOverride: 'budget',
+                budgetLocalOverride: budgetLocal,
+                veilLabel: `Finding meals under ${c.currencySymbol}${budgetLocal.toLocaleString()}...`,
+                silentEcho: true,
+              });
               return true;
             } catch {
               return false;
             }
           }}
           onRequestSignup={() => setAuthModalStep('signup')}
+          onRequestUpgrade={() =>
+            setPaywallReason(
+              `You've used your ${FREE_DAILY_SCANS} free scans. Upgrade for unlimited AI scans, full Mama memory, and goal plans.`
+            )
+          }
+          onCountryChange={(nextId) => {
+            const c = getCountryById(nextId);
+            setCountryCustomized(true);
+            const next = {
+              ...prefs,
+              country: c.id,
+              currencyCode: c.currencyCode,
+              currencySymbol: c.currencySymbol,
+              weeklyBudget: c.defaultWeeklyBudget,
+            };
+            setPrefs(next);
+            fetch('/api/sync/preferences', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                country: c.id,
+                countryName: c.name,
+                currencyCode: c.currencyCode,
+                currencySymbol: c.currencySymbol,
+                weeklyBudget: c.defaultWeeklyBudget,
+                spentThisWeek: prefs.spentThisWeek ?? 0,
+                cookingGear: prefs.cookingGear,
+                timeLimitMinutes: prefs.timeLimitMinutes,
+                cuisineAnchor: prefs.cuisineAnchor,
+                dietaryRestrictions: prefs.dietaryRestrictions,
+                bodyGoal: goal,
+              }),
+            }).catch(() => {});
+          }}
         />
       )}
 
@@ -4344,6 +5611,20 @@ export function FeedApp({
           <MamaMascot size={24} pose="thinking" />
           <span>Finding another plate...</span>
         </div>
+      )}
+
+      {quantityEditorCtx && (
+        <PantryQuantitySheet
+          dishTitle={quantityEditorCtx.dishTitle}
+          pantryItems={pantryItems}
+          deductions={quantityEditorCtx.deductions}
+          onClose={() => setQuantityEditorCtx(null)}
+          onSaved={(updatedList) => {
+            setPantryItems(updatedList);
+            setQuantityEditorCtx(null);
+            showToast('Pantry quantities saved');
+          }}
+        />
       )}
 
       {toast && <div className={styles.toast}>{toast}</div>}

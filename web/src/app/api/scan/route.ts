@@ -15,6 +15,18 @@ import {
   callServerOpenRouterJsonDetailed,
   type OpenRouterFailureReason,
 } from '@/lib/server/openrouter';
+import {
+  checkAndHitScanBurst,
+  evaluateScanQuota,
+  extractClientIp,
+  getGlobalDailyScansUsed,
+  getIpDailyScansUsed,
+  hashClientIp,
+  recordIpAndGlobalScan,
+  releaseScanSlot,
+  syncCapFloors,
+  tryAcquireScanSlot,
+} from '@/lib/server/scanGuard';
 import type { PantryItemRecord, VisionScanResult, VisionScanTarget } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -214,14 +226,75 @@ function explainVisionFailure(reason?: OpenRouterFailureReason): string {
   return 'Camera scan could not reach the vision AI service. Check your connection and try again, or add items manually.';
 }
 
+export async function GET(req: NextRequest) {
+  const ctx = await getActorContext();
+  const ipHash = await hashClientIp(extractClientIp(req));
+  const state = await loadActorKitchenState(ctx);
+  const isPro = Boolean(state.actor.isPro);
+  const limit = WEB_AI_CONFIG.freeGuestScanLimit;
+  const dailyIpCap = WEB_AI_CONFIG.dailyIpScanCap;
+  const dailyGlobalCap = WEB_AI_CONFIG.dailyGlobalScanCap;
+  const quota = evaluateScanQuota({
+    isPro,
+    actorScansUsed: state.actor.scansUsed || 0,
+    ipScansUsed: getIpDailyScansUsed(ipHash),
+    globalScansUsed: getGlobalDailyScansUsed(),
+    freeGuestLimit: limit,
+    dailyIpCap,
+    dailyGlobalCap,
+  });
+
+  const res = NextResponse.json({
+    success: true,
+    scansUsed: quota.actorScansUsed,
+    scansRemaining: quota.scansRemaining,
+    limit,
+    limitReached: quota.limitReached,
+    ipCapReached: quota.ipCapReached,
+    dailyCapReached: quota.globalCapReached,
+    dailyIpCap,
+    dailyGlobalCap,
+    isPro,
+    isGuest: ctx.isGuest,
+  });
+  if (ctx.mintedGuest) {
+    res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
+  }
+  return res;
+}
+
 export async function POST(req: NextRequest) {
   const ctx = await getActorContext();
+  const clientIp = extractClientIp(req);
+  const ipHash = await hashClientIp(clientIp);
   const attachGuestCookie = (res: NextResponse) => {
     if (ctx.mintedGuest) {
       res.cookies.set(GUEST_COOKIE, ctx.guestId, getGuestCookieOptions());
     }
     return res;
   };
+
+  // Burst rate limit per hashed IP (protects vision credits from automated spam)
+  const burst = checkAndHitScanBurst(ipHash);
+  if (!burst.allowed) {
+    return attachGuestCookie(
+      NextResponse.json(
+        {
+          error: `Too many scan attempts. Please wait ${burst.retryAfterSec} seconds and try again.`,
+          code: 'RATE_LIMITED',
+          retryAfterSec: burst.retryAfterSec,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(burst.retryAfterSec) },
+        }
+      )
+    );
+  }
+
+  // Per-actor lock prevents concurrent double-spending without blocking strangers sharing a mobile IP
+  const slotKey = ctx.user?.id ? `user:${ctx.user.id}` : `guest:${ctx.guestId}`;
+  let slotAcquired = false;
 
   try {
     const body = (await req.json().catch(() => ({}))) as {
@@ -256,13 +329,61 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Server-enforced 2-scan limit for guests & free accounts
+    // Server-enforced quotas:
+    // 1. Daily total cap (protects OpenRouter credit across all users)
+    // 2. High carrier-NAT-safe daily IP cap (configurable, stops spam/abuse without blocking shared mobile IPs)
+    // 3. Personal 2-scan free limit per guest/account (never applied per IP)
     const state = await loadActorKitchenState(ctx);
     const limit = WEB_AI_CONFIG.freeGuestScanLimit;
-    const currentScansUsed = state.actor.scansUsed || 0;
+    const dailyIpCap = WEB_AI_CONFIG.dailyIpScanCap;
+    const dailyGlobalCap = WEB_AI_CONFIG.dailyGlobalScanCap;
     const isPro = Boolean(state.actor.isPro);
+    const ipScansUsed = getIpDailyScansUsed(ipHash);
+    const globalScansUsed = getGlobalDailyScansUsed();
+    const quota = evaluateScanQuota({
+      isPro,
+      actorScansUsed: state.actor.scansUsed || 0,
+      ipScansUsed,
+      globalScansUsed,
+      freeGuestLimit: limit,
+      dailyIpCap,
+      dailyGlobalCap,
+    });
+    const currentScansUsed = quota.actorScansUsed;
 
-    if (!isPro && currentScansUsed >= limit) {
+    if (!quota.allowed) {
+      if (quota.blockReason === 'DAILY_CAP_REACHED') {
+        return attachGuestCookie(
+          NextResponse.json(
+            {
+              error:
+                "Today's scan capacity is full. You can still add or edit your pantry manually — scanning resets tomorrow.",
+              code: 'DAILY_CAP_REACHED',
+              dailyCapReached: true,
+              scansUsed: currentScansUsed,
+              scansRemaining: quota.scansRemaining,
+              limit,
+            },
+            { status: 429 }
+          )
+        );
+      }
+      if (quota.blockReason === 'IP_DAILY_CAP_REACHED') {
+        return attachGuestCookie(
+          NextResponse.json(
+            {
+              error:
+                'Too many scans from this network today. You can still add or edit your pantry manually or try again tomorrow.',
+              code: 'IP_DAILY_CAP_REACHED',
+              ipCapReached: true,
+              scansUsed: currentScansUsed,
+              scansRemaining: quota.scansRemaining,
+              limit,
+            },
+            { status: 429 }
+          )
+        );
+      }
       return attachGuestCookie(
         NextResponse.json(
           {
@@ -271,11 +392,50 @@ export async function POST(req: NextRequest) {
             limitReached: true,
             scansUsed: currentScansUsed,
             scansRemaining: 0,
+            limit,
           },
           { status: 429 }
         )
       );
     }
+
+    if (!tryAcquireScanSlot(slotKey)) {
+      return attachGuestCookie(
+        NextResponse.json(
+          {
+            error: 'A scan is already running. Wait a moment for it to finish.',
+            code: 'SCAN_IN_PROGRESS',
+            scansUsed: currentScansUsed,
+            scansRemaining: quota.scansRemaining,
+            limit,
+          },
+          { status: 429 }
+        )
+      );
+    }
+    slotAcquired = true;
+
+    const recordSuccessfulScan = async (upstream?: {
+      scansUsed?: number;
+      ipScansUsed?: number;
+      globalScansUsed?: number;
+    }): Promise<number> => {
+      let nextActorCount = (state.actor.scansUsed || 0) + 1;
+      if (typeof upstream?.scansUsed === 'number' && Number.isFinite(upstream.scansUsed)) {
+        nextActorCount = Math.max(nextActorCount, Math.floor(upstream.scansUsed));
+      } else {
+        const updated = await patchActorKitchenState(ctx, { incrementScans: true });
+        nextActorCount = Math.max(nextActorCount, updated.actor.scansUsed || 0);
+      }
+
+      recordIpAndGlobalScan(ipHash);
+      syncCapFloors({
+        ipHash,
+        ipFloor: upstream?.ipScansUsed,
+        globalFloor: upstream?.globalScansUsed,
+      });
+      return nextActorCount;
+    };
 
     const maxItems = WEB_AI_CONFIG.scanMaxItems;
     const systemPrompt = [
@@ -296,6 +456,12 @@ export async function POST(req: NextRequest) {
           method: 'POST',
           headers: {
             ...ctx.headers,
+            ...(WEB_AI_CONFIG.internalProxySecret.length >= 16
+              ? {
+                  'X-Mama-Client-Ip': clientIp,
+                  'X-Mama-Proxy-Secret': WEB_AI_CONFIG.internalProxySecret,
+                }
+              : {}),
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
@@ -314,8 +480,51 @@ export async function POST(req: NextRequest) {
         if (upstream.status === 429) {
           const limitJson = (await upstream.json().catch(() => ({}))) as {
             error?: string;
+            code?: string;
             scansUsed?: number;
+            ipScansUsed?: number;
+            globalScansUsed?: number;
           };
+          syncCapFloors({
+            ipHash,
+            ipFloor: limitJson.ipScansUsed,
+            globalFloor: limitJson.globalScansUsed,
+          });
+          if (limitJson.code === 'DAILY_CAP_REACHED') {
+            return attachGuestCookie(
+              NextResponse.json(
+                {
+                  error:
+                    limitJson.error ||
+                    "Today's scan capacity is full. You can still edit your pantry manually — scanning resets tomorrow.",
+                  code: 'DAILY_CAP_REACHED',
+                  dailyCapReached: true,
+                  scansUsed: currentScansUsed,
+                  scansRemaining: quota.scansRemaining,
+                  limit,
+                },
+                { status: 429 }
+              )
+            );
+          }
+          if (limitJson.code === 'IP_DAILY_CAP_REACHED') {
+            return attachGuestCookie(
+              NextResponse.json(
+                {
+                  error:
+                    limitJson.error ||
+                    'Too many scans from this network today. You can still edit your pantry manually or try again tomorrow.',
+                  code: 'IP_DAILY_CAP_REACHED',
+                  ipCapReached: true,
+                  scansUsed: currentScansUsed,
+                  scansRemaining: quota.scansRemaining,
+                  limit,
+                },
+                { status: 429 }
+              )
+            );
+          }
+          const upstreamUsed = Math.max(currentScansUsed, Number(limitJson.scansUsed) || limit);
           return attachGuestCookie(
             NextResponse.json(
               {
@@ -324,8 +533,9 @@ export async function POST(req: NextRequest) {
                   `You've used all ${limit} free scans. Sign up or upgrade for more scans, or edit your pantry manually.`,
                 code: 'SCAN_LIMIT_REACHED',
                 limitReached: true,
-                scansUsed: limitJson.scansUsed ?? limit,
+                scansUsed: upstreamUsed,
                 scansRemaining: 0,
+                limit,
               },
               { status: 429 }
             )
@@ -337,6 +547,8 @@ export async function POST(req: NextRequest) {
             result?: Partial<VisionScanResult>;
             scansUsed?: number;
             scansRemaining?: number;
+            ipScansUsed?: number;
+            globalScansUsed?: number;
           };
           const r = json?.result;
           if (r && r.isFood === false) {
@@ -367,11 +579,11 @@ export async function POST(req: NextRequest) {
                 : normalized.detectedItems[0] || 'Scanned Meal';
             const dishName =
               typeof r.dishName === 'string' && r.dishName.trim() ? r.dishName.trim() : fallbackTitle;
-            const nextScansUsed =
-              typeof json.scansUsed === 'number' ? json.scansUsed : currentScansUsed + 1;
-            if (typeof json.scansUsed !== 'number') {
-              await patchActorKitchenState(ctx, { incrementScans: true });
-            }
+            const nextScansUsed = await recordSuccessfulScan({
+              scansUsed: typeof json.scansUsed === 'number' ? json.scansUsed : undefined,
+              ipScansUsed: json.ipScansUsed,
+              globalScansUsed: json.globalScansUsed,
+            });
 
             const result: VisionScanResult = {
               isFood: true,
@@ -456,8 +668,7 @@ export async function POST(req: NextRequest) {
               ? directVision.dishName.trim()
               : fallbackTitle;
 
-          const updatedState = await patchActorKitchenState(ctx, { incrementScans: true });
-          const nextScansUsed = updatedState.actor.scansUsed;
+          const nextScansUsed = await recordSuccessfulScan();
 
           return attachGuestCookie(
             NextResponse.json({
@@ -491,6 +702,7 @@ export async function POST(req: NextRequest) {
               } satisfies VisionScanResult,
               scansUsed: nextScansUsed,
               scansRemaining: isPro ? 999 : Math.max(0, limit - nextScansUsed),
+              limit,
             })
           );
         }
@@ -515,8 +727,7 @@ export async function POST(req: NextRequest) {
     if (!typed.ok) {
       return attachGuestCookie(NextResponse.json({ error: typed.reason }, { status: 422 }));
     }
-    const updatedState = await patchActorKitchenState(ctx, { incrementScans: true });
-    const nextScansUsed = updatedState.actor.scansUsed;
+    const nextScansUsed = await recordSuccessfulScan();
 
     return attachGuestCookie(
       NextResponse.json({
@@ -524,6 +735,7 @@ export async function POST(req: NextRequest) {
         result: typed.result,
         scansUsed: nextScansUsed,
         scansRemaining: isPro ? 999 : Math.max(0, limit - nextScansUsed),
+        limit,
       })
     );
   } catch {
@@ -533,5 +745,7 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       )
     );
+  } finally {
+    if (slotAcquired) releaseScanSlot(slotKey);
   }
 }

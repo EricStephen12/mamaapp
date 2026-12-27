@@ -4,13 +4,27 @@ import path from 'path';
 dotenv.config();
 dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
 
-export type VideoProviderMode = 'rapidapi_cached_proxy' | 'owned_mp4' | 'disabled';
+export type VideoProviderMode =
+  | 'rapidapi_cached_proxy'
+  | 'cache_only'
+  | 'owned_mp4'
+  | 'disabled';
 
 function parseVideoMode(raw?: string): VideoProviderMode {
-  if (raw === 'owned_mp4' || raw === 'disabled' || raw === 'rapidapi_cached_proxy') {
+  if (
+    raw === 'owned_mp4' ||
+    raw === 'disabled' ||
+    raw === 'cache_only' ||
+    raw === 'rapidapi_cached_proxy'
+  ) {
+    if (raw === 'rapidapi_cached_proxy' && process.env.ALLOW_LIVE_RAPIDAPI_SEARCH !== 'true') {
+      return 'cache_only';
+    }
     return raw;
   }
-  return 'rapidapi_cached_proxy';
+  return process.env.ALLOW_LIVE_RAPIDAPI_SEARCH === 'true'
+    ? 'rapidapi_cached_proxy'
+    : 'cache_only';
 }
 
 /**
@@ -35,6 +49,9 @@ export const AI_CONFIG = {
   scanMaxTokens: Math.max(600, Number(process.env.SCAN_MAX_TOKENS) || 1400),
   scanMaxItems: Math.max(8, Number(process.env.SCAN_MAX_ITEMS) || 18),
   freeScanLimit: Math.max(1, Number(process.env.FREE_SCAN_LIMIT) || 2),
+  dailyIpScanCap: Math.max(1, Number(process.env.DAILY_IP_SCAN_CAP) || 40),
+  dailyGlobalScanCap: Math.max(1, Number(process.env.DAILY_GLOBAL_SCAN_CAP) || 100),
+  internalProxySecret: (process.env.MAMA_INTERNAL_PROXY_SECRET || '').trim(),
 
   videoProviderMode: parseVideoMode(process.env.VIDEO_PROVIDER_MODE?.trim()),
   /**

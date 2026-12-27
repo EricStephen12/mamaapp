@@ -14,6 +14,9 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 4000;
 
+// Trust only the single reverse proxy hop (e.g. Render/Fly) so req.ip cannot be spoofed via leftmost X-Forwarded-For
+app.set('trust proxy', 1);
+
 // ─── Security Headers ──────────────────────────────────────────────────────────
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -53,7 +56,14 @@ app.use(cors((req, cb) => {
     cb(null, {
       origin: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Mama-Guest-Id', 'X-Mama-Country'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Mama-Guest-Id',
+        'X-Mama-Country',
+        'X-Mama-Client-Ip',
+        'X-Mama-Proxy-Secret',
+      ],
       credentials: true,
     });
     return;
@@ -198,6 +208,7 @@ app.all(['/api/videos/search', '/api/video/search'], async (req: Request, res: R
       goal,
       mode,
       excludeIds,
+      cacheOnly: Boolean(req.body?.cacheOnly || req.query.cacheOnly === 'true'),
     });
     res.json({
       success: !!result,

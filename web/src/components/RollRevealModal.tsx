@@ -1,9 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Dices, Flame, Smartphone, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Clock, Dices, Flame, X } from 'lucide-react';
 import type { MealItem } from '@/lib/types';
 import { formatLocalMealCost } from '@/lib/countries';
+import { isRealVideoCoverUrl } from '@/lib/placeholders';
+import { MamaPlatePlaceholder } from './MamaPlatePlaceholder';
 
 interface RollRevealModalProps {
   meal: MealItem;
@@ -200,7 +202,6 @@ export function RollRevealModal({
   meal,
   countryId,
   goalLabel,
-  pantryNames = [],
   onClose,
   onCookThis,
   onRollAgain,
@@ -209,6 +210,7 @@ export function RollRevealModal({
   const [rejecting, setRejecting] = useState(false);
   const [cycle, setCycle] = useState(0);
   const [diceConfig, setDiceConfig] = useState(VALID_DICE_CONFIGS[0]);
+  const [coverFailed, setCoverFailed] = useState(false);
 
   const rollingRef = useRef(rolling);
   rollingRef.current = rolling;
@@ -344,14 +346,7 @@ export function RollRevealModal({
     };
   }, [triggerShakeReject]);
 
-  const matchedPantry = useMemo(() => {
-    if (!pantryNames.length) return [];
-    const dishBlob = `${meal.title} ${meal.ingredients.map((i) => i[0]).join(' ')}`.toLowerCase();
-    return pantryNames.filter((name) => {
-      const clean = name.trim().toLowerCase();
-      return clean.length >= 3 && dishBlob.includes(clean);
-    });
-  }, [meal, pantryNames]);
+  const showCover = isRealVideoCoverUrl(meal.poster) && !coverFailed;
 
   return (
     <div
@@ -460,20 +455,17 @@ export function RollRevealModal({
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <div style={{ position: 'relative', height: 224, background: '#161A13' }}>
-            <img
-              src={meal.poster}
-              alt={meal.title}
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            />
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                background:
-                  'linear-gradient(180deg, rgba(10,12,9,0.42) 0%, transparent 48%, rgba(10,12,9,0.72) 100%)',
-              }}
-            />
+          <div style={{ position: 'relative', height: 220, background: '#F4EFE6' }}>
+            {showCover ? (
+              <img
+                src={meal.poster}
+                alt={meal.title}
+                onError={() => setCoverFailed(true)}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              <MamaPlatePlaceholder variant="linen" iconSize={168} />
+            )}
             <span
               style={{
                 position: 'absolute',
@@ -488,7 +480,7 @@ export function RollRevealModal({
                 fontWeight: 700,
               }}
             >
-              Mama&rsquo;s Pick · {goalLabel}
+              {goalLabel}
             </span>
             <button
               type="button"
@@ -544,34 +536,9 @@ export function RollRevealModal({
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Flame size={13} />
-                {formatLocalMealCost(meal.estCostUsd, countryId)} est.
+                {formatLocalMealCost(meal.estCostUsd, countryId)}
               </span>
             </div>
-
-            {matchedPantry.length > 0 ? (
-              <p
-                style={{
-                  margin: '0 0 14px',
-                  fontSize: 13,
-                  color: '#46522E',
-                  fontWeight: 600,
-                  lineHeight: 1.45,
-                }}
-              >
-                Uses from your pantry: {matchedPantry.slice(0, 4).join(', ')}
-              </p>
-            ) : (
-              <p
-                style={{
-                  margin: '0 0 14px',
-                  fontSize: 13,
-                  color: '#63685D',
-                  lineHeight: 1.45,
-                }}
-              >
-                Ingredients: {meal.ingredients.map((i) => i[0]).join(', ')}
-              </p>
-            )}
 
             <div style={{ display: 'flex', gap: 8 }}>
               <button
@@ -613,21 +580,6 @@ export function RollRevealModal({
               >
                 Open Recipe
               </button>
-            </div>
-
-            <div
-              style={{
-                marginTop: 11,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-                fontSize: 11.5,
-                color: '#757A6E',
-              }}
-            >
-              <Smartphone size={12} />
-              <span>Shake your phone (or press Space) to reject and roll again</span>
             </div>
           </div>
         </div>

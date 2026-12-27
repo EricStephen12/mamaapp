@@ -38,13 +38,19 @@ const videoCache = new Map<string, CacheEntry>();
 // Single-flight map: deduplicates concurrent requests for the same dish+cursor across all users
 const inFlightRequests = new Map<string, Promise<CacheEntry | null>>();
 
-// TikTok signed CDN links remain fresh for ~4-6h; 3.5h TTL prevents expired links while cutting API calls by 99%
-const CACHE_TTL_MS = 3.5 * 60 * 60 * 1000;
+// TikTok signed CDN links from tiktok-download-video1 remain playable for ~36-48h
+const CACHE_TTL_MS = 36 * 60 * 60 * 1000;
 const MAX_POOL_SIZE = 16;
 
 // Circuit breaker if RapidAPI returns 429 rate-limit / monthly quota exceeded
 let rateLimitedUntil = 0;
-let lastFailureReason: 'quota_exceeded' | 'rate_limited' | 'not_configured' | 'unavailable' | null = null;
+let lastFailureReason:
+  | 'quota_exceeded'
+  | 'rate_limited'
+  | 'not_configured'
+  | 'cache_only'
+  | 'unavailable'
+  | null = null;
 
 // Serialized outbound queue so burst requests never trip RapidAPI's 1 req/sec BASIC limit
 const MIN_RAPIDAPI_GAP_MS = 1150;
@@ -139,10 +145,14 @@ async function ensureVideoCacheTable(): Promise<boolean> {
   }
 }
 
-async function readFromDbCache(cacheKey: string): Promise<CacheEntry | null> {
+async function readFromDbCache(
+  cacheKey: string,
+  ignoreTtl: boolean = false
+): Promise<CacheEntry | null> {
   if (!(await ensureVideoCacheTable())) return null;
   try {
-    const rows = await prisma.$queryRawUnsafe<
+    const baseKey = cacheKey.split('__')[0] || cacheKey;
+    let rows = await prisma.$queryRawUnsafe<
       Array<{
         video_id: string;
         video_url: string;
@@ -158,15 +168,32 @@ async function readFromDbCache(cacheKey: string): Promise<CacheEntry | null> {
       }>
     >(
       `SELECT video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at, pool_json, next_cursor
-       FROM video_cache WHERE cache_key = $1 LIMIT 1`,
+       FROM video_cache WHERE cache_key = $1 OR cache_key LIKE $2 ORDER BY cached_at DESC LIMIT 1`,
       cacheKey,
+      `${baseKey}__%`,
     );
+
+    // Fuzzy token fallback in cache-only mode so close dish variants hit existing cached clips
+    if ((!rows || rows.length === 0) && ignoreTtl) {
+      const tokens = baseKey
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 4);
+      if (tokens.length > 0) {
+        rows = await prisma.$queryRawUnsafe(
+          `SELECT video_id, video_url, cover_url, title, duration, author_nickname, author_unique_id, author_avatar, cached_at, pool_json, next_cursor
+           FROM video_cache WHERE cache_key LIKE $1 ORDER BY cached_at DESC LIMIT 1`,
+          `%${tokens[0]}%`,
+        );
+      }
+    }
+
     const row = rows?.[0];
     if (!row) return null;
 
     const timestamp = Number(row.cached_at);
     const ageMs = Date.now() - timestamp;
-    if (ageMs >= CACHE_TTL_MS) return null;
+    if (!ignoreTtl && ageMs >= CACHE_TTL_MS) return null;
 
     let pool: VideoPoolItem[] = [];
     if (row.pool_json) {
@@ -293,12 +320,16 @@ export class VideoService {
     dishName: string,
     ingredients?: string[],
     forceRefresh: boolean = false,
-    options?: { goal?: string; mode?: string; excludeIds?: string[] },
+    options?: { goal?: string; mode?: string; excludeIds?: string[]; cacheOnly?: boolean },
   ): Promise<VideoResult | null> {
     if (AI_CONFIG.videoProviderMode === 'disabled') {
       lastFailureReason = 'not_configured';
       return null;
     }
+
+    const isCacheOnly = Boolean(
+      options?.cacheOnly || AI_CONFIG.videoProviderMode === 'cache_only'
+    );
 
     if (AI_CONFIG.videoProviderMode === 'owned_mp4') {
       const ownedBase = (process.env.OWNED_VIDEO_BASE_URL || '').trim().replace(/\/$/, '');
@@ -322,7 +353,7 @@ export class VideoService {
     const rapidApiKey = process.env.RAPIDAPI_KEY;
     const rapidApiHost = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
 
-    if (!rapidApiKey) {
+    if (!rapidApiKey && !isCacheOnly) {
       lastFailureReason = 'not_configured';
       console.warn('[VideoService] RAPIDAPI_KEY is not configured in environment.');
       return null;
@@ -337,8 +368,15 @@ export class VideoService {
     // 1. L1 In-Memory Pool Check (instant 0ms)
     let existingEntry: CacheEntry | null = null;
     const memEntry = videoCache.get(cacheKey);
-    if (memEntry && Date.now() - memEntry.timestamp < CACHE_TTL_MS && memEntry.pool.length > 0) {
+    if (
+      memEntry &&
+      (isCacheOnly || Date.now() - memEntry.timestamp < CACHE_TTL_MS) &&
+      memEntry.pool.length > 0
+    ) {
       existingEntry = memEntry;
+      if (isCacheOnly) {
+        return selectUnseenFromPool(memEntry.pool, excludeIds, 'cache').result;
+      }
       const sel = selectUnseenFromPool(memEntry.pool, excludeIds, 'cache');
       if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
         return sel.result;
@@ -346,7 +384,7 @@ export class VideoService {
     }
 
     // 2. Single-Flight Coalescing (if another request is already fetching this dish pool, wait for it)
-    const inFlightKey = `${cacheKey}::${forceRefresh ? 'fresh' : 'std'}`;
+    const inFlightKey = `${cacheKey}::${isCacheOnly ? 'cache' : forceRefresh ? 'fresh' : 'std'}`;
     const inFlight = inFlightRequests.get(inFlightKey);
     if (inFlight) {
       const entry = await inFlight;
@@ -357,15 +395,24 @@ export class VideoService {
     const job = (async (): Promise<CacheEntry | null> => {
       // 3. L2 Shared Postgres Pool Check (survives Render restarts & preserves up to 16 clips per dish)
       if (!existingEntry) {
-        const dbHit = await readFromDbCache(cacheKey);
+        const dbHit = await readFromDbCache(cacheKey, isCacheOnly);
         if (dbHit && dbHit.pool.length > 0) {
           existingEntry = dbHit;
           videoCache.set(cacheKey, dbHit);
+          if (isCacheOnly) {
+            return dbHit;
+          }
           const sel = selectUnseenFromPool(dbHit.pool, excludeIds, 'cache');
           if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
             return dbHit;
           }
         }
+      }
+
+      // Cache-only mode guard: NEVER call live RapidAPI!
+      if (isCacheOnly || !rapidApiKey) {
+        lastFailureReason = isCacheOnly ? 'cache_only' : 'not_configured';
+        return existingEntry;
       }
 
       // 4. Circuit Breaker guard if RapidAPI recently returned 429

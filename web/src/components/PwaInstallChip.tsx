@@ -23,7 +23,7 @@ function checkIsStandalone(): boolean {
   return false;
 }
 
-export function PwaInstallChip() {
+export function PwaInstallChip({ variant = 'floating' }: { variant?: 'floating' | 'inline' }) {
   const [platform, setPlatform] = useState<'android' | 'ios' | 'desktop' | null>(null);
   const [installed, setInstalled] = useState(true); // start hidden until hydrated so SSR never flickers
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -133,6 +133,103 @@ export function PwaInstallChip() {
     } catch {}
     setGuideOpen(false);
     setInstalled(true);
+  }
+
+  if (variant === 'inline') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 14px 12px' }}>
+        <button
+          type="button"
+          onClick={() => void handlePress()}
+          aria-label={label}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 11,
+            padding: '11px 14px',
+            borderRadius: 14,
+            border: '1px solid rgba(88, 103, 58, 0.24)',
+            background: 'rgba(88, 103, 58, 0.08)',
+            color: '#242820',
+            fontSize: 13.5,
+            fontWeight: 700,
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 17,
+                background: '#58673A',
+                color: '#FFFFFF',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              {isIOS ? <Plus size={16} strokeWidth={2.5} /> : <Download size={15} strokeWidth={2.4} />}
+            </span>
+            <span>{label}</span>
+          </span>
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#58673A' }}>
+            {isIOS ? 'iPhone' : 'Quick'}
+          </span>
+        </button>
+
+        {guideOpen && (
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 14,
+              background: '#FFFFFF',
+              color: '#242820',
+              border: '1px solid rgba(36, 40, 32, 0.12)',
+              boxShadow: '0 6px 18px rgba(0, 0, 0, 0.06)',
+            }}
+          >
+            {isIOS ? (
+              <div style={{ fontSize: 12, lineHeight: 1.45, color: '#52574C', marginBottom: 10 }}>
+                <div>
+                  1. Tap Safari&apos;s <Share size={12} style={{ verticalAlign: 'text-bottom' }} />{' '}
+                  <strong>Share</strong> button
+                </div>
+                <div>
+                  2. Tap <strong>Add to Home Screen</strong>
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, lineHeight: 1.45, color: '#52574C', marginBottom: 10 }}>
+                Tap your browser menu <strong>(&#8942;)</strong> and choose{' '}
+                <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={markCompleted}
+              style={{
+                width: '100%',
+                height: 32,
+                borderRadius: 16,
+                border: 'none',
+                background: '#58673A',
+                color: '#FFFFFF',
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Done, hide this button
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (

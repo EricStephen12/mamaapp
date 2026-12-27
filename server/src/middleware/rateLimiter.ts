@@ -17,10 +17,7 @@ const aiMap = new Map<string, CounterEntry>();
 const authMap = new Map<string, CounterEntry>();
 
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
+  // Rely on Express req.ip (with app.set('trust proxy', 1)) so clients cannot spoof leftmost X-Forwarded-For
   return req.ip || 'unknown';
 }
 

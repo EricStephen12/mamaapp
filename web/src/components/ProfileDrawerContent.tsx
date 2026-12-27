@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -28,6 +28,7 @@ import {
   enableWebNotifications,
   sendTestWebNudge,
 } from '@/lib/webNotifications';
+import { PwaInstallChip } from './PwaInstallChip';
 import type { GoalId, GoalOption, KitchenPassPrefs, SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
@@ -108,6 +109,17 @@ export function ProfileDrawerContent({
   const [countryQuery, setCountryQuery] = useState('');
   const [customDietInput, setCustomDietInput] = useState('');
   const [notifBusy, setNotifBusy] = useState(false);
+  const [isMobileSheet, setIsMobileSheet] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const apply = () => setIsMobileSheet(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
 
   const [draftGoal, setDraftGoal] = useState<GoalId>(goal);
   const [draftPrefs, setDraftPrefs] = useState<KitchenPassPrefs>(prefs);
@@ -286,25 +298,28 @@ export function ProfileDrawerContent({
         zIndex: 91,
         background: 'rgba(18, 20, 16, 0.54)',
         backdropFilter: 'blur(6px)',
+        WebkitBackdropFilter: 'blur(6px)',
         display: 'flex',
-        alignItems: 'center',
+        alignItems: isMobileSheet ? 'flex-end' : 'center',
         justifyContent: 'center',
-        padding: 16,
+        padding: isMobileSheet ? 0 : 16,
       }}
       onClick={onClose}
     >
       <div
         style={{
           width: '100%',
-          maxWidth: 460,
-          maxHeight: '88dvh',
+          maxWidth: isMobileSheet ? '100%' : 460,
+          maxHeight: isMobileSheet ? '90dvh' : '88dvh',
           background: '#FAF7F2',
           color: '#242820',
-          borderRadius: 28,
+          borderRadius: isMobileSheet ? '26px 26px 0 0' : 28,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          boxShadow: '0 28px 70px rgba(0, 0, 0, 0.45)',
+          boxShadow: isMobileSheet
+            ? '0 -14px 44px rgba(0, 0, 0, 0.36)'
+            : '0 28px 70px rgba(0, 0, 0, 0.45)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -676,6 +691,8 @@ export function ProfileDrawerContent({
                   </span>
                   <ChevronRight size={17} color="#9A9E93" />
                 </button>
+
+                <PwaInstallChip variant="inline" />
 
                 <div style={{ height: 1, background: 'rgba(36, 40, 32, 0.07)', marginLeft: 59 }} />
 
@@ -1214,7 +1231,9 @@ export function ProfileDrawerContent({
         {/* Sticky Save CTA matching mobile */}
         <div
           style={{
-            padding: '12px 22px 18px',
+            padding: isMobileSheet
+              ? '12px 22px max(env(safe-area-inset-bottom, 0px), 18px)'
+              : '12px 22px 18px',
             borderTop: '1px solid rgba(36, 40, 32, 0.08)',
             background: '#FAF7F2',
           }}

@@ -68,7 +68,6 @@ apiRouter.post('/user/preferences', async (req: Request, res: Response) => {
       spiceLevel,
       dietaryRestrictions,
       bodyGoal,
-      isPro,
     } = req.body;
 
     await prisma.user.update({
@@ -81,7 +80,6 @@ apiRouter.post('/user/preferences', async (req: Request, res: Response) => {
         ...(weeklyBudget !== undefined ? { weeklyBudget: Number(weeklyBudget) } : {}),
         ...(spentThisWeek !== undefined ? { spentThisWeek: Number(spentThisWeek) } : {}),
         ...(typeof bodyGoal === 'string' && bodyGoal.trim() ? { bodyGoal: bodyGoal.trim() } : {}),
-        ...(typeof isPro === 'boolean' ? { isPro } : {}),
       },
     });
 
@@ -383,6 +381,7 @@ async function buildFullKitchenState(userId: string, req: Request) {
       savedMeals: { orderBy: { savedAt: 'desc' }, take: 100 },
       mealDecisions: { orderBy: { createdAt: 'desc' }, take: 80 },
       mamaMemories: { orderBy: { createdAt: 'desc' }, take: 60 },
+      itemPrices: { orderBy: { updatedAt: 'desc' }, take: 200 },
     },
   });
   if (!user) return null;
@@ -410,6 +409,7 @@ async function buildFullKitchenState(userId: string, req: Request) {
     savedMeals: user.savedMeals,
     decisions: user.mealDecisions,
     memories: user.mamaMemories,
+    itemPrices: user.itemPrices,
   };
 }
 
@@ -444,15 +444,17 @@ apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
       calendarEntry,
       deleteCalendarId,
       memory,
+      deleteMemoryId,
+      decision,
+      deleteDecisionId,
     } = req.body || {};
 
     const userUpdate: Record<string, unknown> = {};
     if (typeof bodyGoal === 'string' && bodyGoal.trim()) {
       userUpdate.bodyGoal = bodyGoal.trim();
     }
-    if (typeof scansUsed === 'number' && Number.isFinite(scansUsed)) {
-      userUpdate.scansUsed = Math.max(0, Math.floor(scansUsed));
-    } else if (incrementScans) {
+    // Security: never allow client PATCH payloads to reset scansUsed or self-grant Pro.
+    if (incrementScans === true) {
       userUpdate.scansUsed = (user.scansUsed || 0) + 1;
     }
 
@@ -466,9 +468,6 @@ apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
       }
       if (preferences.spentThisWeek !== undefined) {
         userUpdate.spentThisWeek = Number(preferences.spentThisWeek);
-      }
-      if (typeof preferences.isPro === 'boolean') {
-        userUpdate.isPro = preferences.isPro;
       }
 
       if (
@@ -549,8 +548,18 @@ apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
           ? calendarEntry.status
           : 'planned';
       const source = calendarEntry.source === 'outside' ? 'outside' : 'home';
+      const customCalId =
+        typeof calendarEntry.id === 'string' && calendarEntry.id.trim()
+          ? calendarEntry.id.trim().slice(0, 64)
+          : undefined;
+      if (customCalId) {
+        await prisma.calendarEntry.deleteMany({
+          where: { userId: user.id, id: customCalId },
+        });
+      }
       await prisma.calendarEntry.create({
         data: {
+          ...(customCalId ? { id: customCalId } : {}),
           userId: user.id,
           dateKey: String(calendarEntry.dateKey),
           mealId: calendarEntry.mealId ? String(calendarEntry.mealId) : null,
@@ -568,21 +577,64 @@ apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
       });
     }
 
+    if (typeof deleteMemoryId === 'string' && deleteMemoryId.trim()) {
+      await prisma.mamaMemory.deleteMany({
+        where: { userId: user.id, id: deleteMemoryId.trim() },
+      });
+    }
+
     if (memory && typeof memory === 'object' && typeof memory.text === 'string' && memory.text.trim()) {
       const cleanText = memory.text.trim().slice(0, 280);
+      const customMemId =
+        typeof memory.id === 'string' && memory.id.trim()
+          ? memory.id.trim().slice(0, 64)
+          : undefined;
       const exists = await prisma.mamaMemory.findFirst({
-        where: { userId: user.id, text: cleanText },
+        where: {
+          userId: user.id,
+          ...(customMemId ? { OR: [{ id: customMemId }, { text: cleanText }] } : { text: cleanText }),
+        },
         select: { id: true },
       });
       if (!exists) {
         await prisma.mamaMemory.create({
           data: {
+            ...(customMemId ? { id: customMemId } : {}),
             userId: user.id,
             kind: typeof memory.kind === 'string' ? memory.kind : 'note',
             text: cleanText,
           },
         });
       }
+    }
+
+    if (typeof deleteDecisionId === 'string' && deleteDecisionId.trim()) {
+      await prisma.mealDecision.deleteMany({
+        where: { userId: user.id, id: deleteDecisionId.trim() },
+      });
+    }
+
+    if (decision && typeof decision === 'object' && decision.dishTitle) {
+      const customDecId =
+        typeof decision.id === 'string' && decision.id.trim()
+          ? decision.id.trim().slice(0, 64)
+          : undefined;
+      if (customDecId) {
+        await prisma.mealDecision.deleteMany({
+          where: { userId: user.id, id: customDecId },
+        });
+      }
+      await prisma.mealDecision.create({
+        data: {
+          ...(customDecId ? { id: customDecId } : {}),
+          userId: user.id,
+          dishId: decision.dishId ? String(decision.dishId) : 'dish-unknown',
+          dishTitle: String(decision.dishTitle).trim(),
+          action: decision.action ? String(decision.action) : 'cooked',
+          mealCost: Number(decision.mealCost) || 0,
+          passReason: decision.passReason ? String(decision.passReason) : null,
+        },
+      });
     }
 
     const state = await buildFullKitchenState(user.id, req);
@@ -754,6 +806,127 @@ apiRouter.post('/kitchen/memories', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[API] POST /kitchen/memories error:', error);
     res.status(500).json({ error: 'Failed to save memory' });
+  }
+});
+
+/**
+ * User-Saved Market Prices per (itemKey, unit, country, currencyCode)
+ * GET /api/kitchen/prices
+ * PUT /api/kitchen/prices
+ * DELETE /api/kitchen/prices
+ */
+apiRouter.get('/kitchen/prices', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const prices = await prisma.userItemPrice.findMany({
+      where: { userId: user.id },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+    res.json({ success: true, prices });
+  } catch (error) {
+    console.error('[API] GET /kitchen/prices error:', error);
+    res.status(500).json({ error: 'Failed to fetch saved item prices' });
+  }
+});
+
+apiRouter.put('/kitchen/prices', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const { itemKey, itemName, unit, country, currencyCode, unitPrice } = req.body || {};
+
+    const cleanKey = typeof itemKey === 'string' ? itemKey.trim().toLowerCase().slice(0, 64) : '';
+    const cleanName = typeof itemName === 'string' ? itemName.trim().slice(0, 80) : cleanKey;
+    const cleanUnit = typeof unit === 'string' ? unit.trim().toLowerCase().slice(0, 24) : 'portion';
+    const cleanCountry = typeof country === 'string' ? country.trim().toUpperCase().slice(0, 4) : '';
+    const cleanCurrency =
+      typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase().slice(0, 8) : '';
+    const numericPrice = Number(unitPrice);
+
+    if (
+      !cleanKey ||
+      !cleanCountry ||
+      !cleanCurrency ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0
+    ) {
+      res.status(400).json({
+        error: 'Valid itemKey, country, currencyCode, and positive unitPrice are required.',
+      });
+      return;
+    }
+
+    const saved = await prisma.userItemPrice.upsert({
+      where: {
+        userId_itemKey_unit_country_currencyCode: {
+          userId: user.id,
+          itemKey: cleanKey,
+          unit: cleanUnit,
+          country: cleanCountry,
+          currencyCode: cleanCurrency,
+        },
+      },
+      create: {
+        userId: user.id,
+        itemKey: cleanKey,
+        itemName: cleanName || cleanKey,
+        unit: cleanUnit,
+        country: cleanCountry,
+        currencyCode: cleanCurrency,
+        unitPrice: numericPrice,
+      },
+      update: {
+        itemName: cleanName || cleanKey,
+        unitPrice: numericPrice,
+      },
+    });
+
+    const prices = await prisma.userItemPrice.findMany({
+      where: { userId: user.id },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+
+    res.json({ success: true, saved, prices });
+  } catch (error) {
+    console.error('[API] PUT /kitchen/prices error:', error);
+    res.status(500).json({ error: 'Failed to save item price' });
+  }
+});
+
+apiRouter.delete('/kitchen/prices', async (req: Request, res: Response) => {
+  try {
+    const user = await getTargetUser(req);
+    const { itemKey, unit, country, currencyCode } = req.body || req.query || {};
+    const cleanKey = typeof itemKey === 'string' ? itemKey.trim().toLowerCase() : '';
+    const cleanCountry = typeof country === 'string' ? country.trim().toUpperCase() : '';
+
+    if (!cleanKey || !cleanCountry) {
+      res.status(400).json({ error: 'itemKey and country are required to reset a price.' });
+      return;
+    }
+
+    await prisma.userItemPrice.deleteMany({
+      where: {
+        userId: user.id,
+        itemKey: cleanKey,
+        country: cleanCountry,
+        ...(typeof unit === 'string' && unit.trim() ? { unit: unit.trim().toLowerCase() } : {}),
+        ...(typeof currencyCode === 'string' && currencyCode.trim()
+          ? { currencyCode: currencyCode.trim().toUpperCase() }
+          : {}),
+      },
+    });
+
+    const prices = await prisma.userItemPrice.findMany({
+      where: { userId: user.id },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
+    });
+    res.json({ success: true, prices });
+  } catch (error) {
+    console.error('[API] DELETE /kitchen/prices error:', error);
+    res.status(500).json({ error: 'Failed to reset saved item price' });
   }
 });
 

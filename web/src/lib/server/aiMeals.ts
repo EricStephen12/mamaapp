@@ -50,6 +50,8 @@ export async function generateLiveAiMeals(opts: {
   timeLimitMinutes?: number;
   favoriteStaples?: string[];
   dietaryRestrictions?: string[];
+  pantryItems?: string[];
+  budgetLocal?: number | null;
 }): Promise<MealItem[]> {
   const country = getCountryById(opts.countryId);
   const count = Math.max(1, Math.min(6, opts.count || 5));
@@ -93,11 +95,29 @@ export async function generateLiveAiMeals(opts: {
             : opts.period
         }).`;
 
+  const pantryClean = (opts.pantryItems || [])
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .slice(0, 18);
+
+  const budgetUsdCap =
+    typeof opts.budgetLocal === 'number' && opts.budgetLocal > 0
+      ? Number(Math.max(0.9, opts.budgetLocal / country.usdRate).toFixed(2))
+      : null;
+
+  const pantryOrBudgetInstruction =
+    budgetUsdCap !== null
+      ? `BUDGET FLOW RULE: The user has NO food right now and entered a budget of ${country.currencySymbol}${opts.budgetLocal} (${country.currencyCode}, ~US$${budgetUsdCap}). Generate affordable local meals in ${country.name} that cost AT OR UNDER ~US$${budgetUsdCap} to make using the CHEAPEST everyday ingredient mix (eggs, rice, beans/lentils, plantain/potatoes/pasta/noodles, onions, tomatoes, local greens, sardines/mackerel, chicken thighs — avoid expensive cuts like salmon/steak unless budget easily exceeds US$6). Share common low-cost staples across the dishes so their combined shopping list stays cheap.`
+      : pantryClean.length > 0
+      ? `PANTRY FLOW RULE: The user scanned these exact ingredients in their kitchen: ${pantryClean.join(', ')}. Every meal MUST be built primarily from these ingredients (different delicious ways to cook them, ranked for ${country.name} plus 1-2 cross-country ways to cook the same ingredients). At least ${Math.max(1, count - 1)} meals should use ONLY their pantry + basic oil/salt/spices, and at most 1 meal may highlight ONE extra cheap ingredient that unlocks a great dish.`
+      : '';
+
   const systemPrompt = [
     'You are Mama Dish AI, the culinary engine powering a viral TikTok-style vertical food app.',
     `Generate exactly ${count} DISTINCT, real, mouth-watering home-cooked dishes tailored to someone living in ${country.name} (${country.id}).`,
     geoInstruction,
-    'Keep dish titles clean, natural, and highly searchable on TikTok (3 to 6 words, e.g. "Honey Chipotle Chicken Bowl", "Garlic Butter Steak Bites", "Smoky Party Jollof Chicken", "Crispy Salmon Rice Bowl") so cooking video search matches 100%.',
+    pantryOrBudgetInstruction,
+    'Keep dish titles clean, natural, and highly searchable on TikTok (3 to 6 words, e.g. "Honey Chipotle Chicken Bowl", "Dodo and Peppered Eggs", "Smoky Party Jollof Chicken", "Egg Fried Rice") so cooking video search matches 100%.',
     `Goal: ${goalLabel} — ${GOAL_RULES[opts.goal]}`,
     periodInstruction,
     cuisineInstruction,

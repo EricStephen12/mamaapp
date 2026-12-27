@@ -450,13 +450,16 @@ export function resolveSharedDishFromParams(
 
   if (catalogHit) {
     const effectiveGoal = isGoalId(params.goal) ? params.goal : catalogHit.goal;
-    const ogImage = customImg || sanitizeSharedMediaUrl(catalogHit.meal.poster, origin) || `${origin}/og-banner.png`;
+    const ogImage =
+      customImg ||
+      sanitizeSharedMediaUrl(catalogHit.meal.poster, origin) ||
+      `${origin}/meal-placeholder.png`;
     return {
       goal: effectiveGoal,
       goalLabel: getGoalLabel(effectiveGoal),
       meal: {
         ...catalogHit.meal,
-        poster: customImg || catalogHit.meal.poster,
+        poster: customImg || '',
         video: customVid || catalogHit.meal.video,
       },
       ogImage,
@@ -473,7 +476,7 @@ export function resolveSharedDishFromParams(
     typeof params.tag === 'string' && params.tag.trim()
       ? params.tag.trim().slice(0, 60)
       : `${getGoalLabel(fallbackGoal)} · ${mins} min`;
-  const poster = customImg || (photoPool && photoPool[0]) || `${origin}/og-banner.png`;
+  const ogImage = customImg || `${origin}/meal-placeholder.png`;
 
   const reconstructed: MealItem = {
     id: dishId,
@@ -483,7 +486,7 @@ export function resolveSharedDishFromParams(
     estCostUsd: 3.0,
     timeOfDay: 'dinner',
     video: customVid || '',
-    poster,
+    poster: customImg || '',
     author: '',
     mamaTip: `Shared from Mama Dish (${getGoalLabel(fallbackGoal)}). Tap Ask Mama for any ingredient swaps!`,
     ingredients: [
@@ -503,7 +506,7 @@ export function resolveSharedDishFromParams(
     goal: fallbackGoal,
     goalLabel: getGoalLabel(fallbackGoal),
     meal: reconstructed,
-    ogImage: poster,
+    ogImage,
     ogVideo: customVid,
   };
 }

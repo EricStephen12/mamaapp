@@ -29,7 +29,7 @@ interface VisionScanModalProps {
   scansRemaining: number;
   isPro: boolean;
   onClose: () => void;
-  onConsumedScan: () => void;
+  onConsumedScan: (nextScansUsed?: number) => void;
   onLogScannedPlate: (result: VisionScanResult) => void;
   onApplyIngredients: (items: string[], pantryItems?: PantryItemRecord[]) => void;
 }
@@ -189,7 +189,36 @@ export function VisionScanModal({
         result?: VisionScanResult;
         error?: string;
         visionOffline?: boolean;
+        limitReached?: boolean;
+        ipCapReached?: boolean;
+        dailyCapReached?: boolean;
+        code?: string;
+        scansUsed?: number;
       };
+      if (typeof json.scansUsed === 'number') {
+        onConsumedScan(json.scansUsed);
+      }
+      if (res.status === 429) {
+        if (json.code === 'DAILY_CAP_REACHED' || json.dailyCapReached) {
+          setError(
+            json.error ||
+              "Today's scan capacity is full. You can still edit your pantry manually — scanning resets tomorrow."
+          );
+          return;
+        }
+        if (json.code === 'IP_DAILY_CAP_REACHED' || json.ipCapReached) {
+          setError(
+            json.error ||
+              'Too many scans from this network today. You can still edit your pantry manually or try again tomorrow.'
+          );
+          return;
+        }
+        setError(
+          json.error ||
+            "You've used all 2 free scans. Create a free account or upgrade to keep scanning."
+        );
+        return;
+      }
       if (!res.ok || !json.result) {
         setError(json.error || 'Could not verify food in that scan.');
         if (json.visionOffline) {
@@ -198,7 +227,6 @@ export function VisionScanModal({
         }
         return;
       }
-      onConsumedScan();
       setResult(json.result);
       setEditableItems(json.result.detectedItems || []);
     } catch {
