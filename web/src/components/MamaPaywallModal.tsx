@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Calendar, MessageCircle, ScanLine, X } from 'lucide-react';
+import { Calendar, MessageCircle, ScanLine, Sparkles, X } from 'lucide-react';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { getCountryById } from '@/lib/countries';
 import type { SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
@@ -119,11 +120,25 @@ export function MamaPaywallModal({
             <div className={styles.perksCard}>
               <div className={styles.perkRow}>
                 <div className={styles.perkIconWrap}>
+                  <Sparkles size={19} strokeWidth={2.2} />
+                </div>
+                <div className={styles.perkTextWrap}>
+                  <strong className={styles.perkTitle}>Goal-Based Meal Plans</strong>
+                  <span className={styles.perkDesc}>
+                    Clear Skin, Gym Muscle, Slim &amp; Debloat, Curves &amp; Clean Bulk plans.
+                  </span>
+                </div>
+              </div>
+
+              <div className={styles.perkDivider} />
+
+              <div className={styles.perkRow}>
+                <div className={styles.perkIconWrap}>
                   <ScanLine size={19} strokeWidth={2.2} />
                 </div>
                 <div className={styles.perkTextWrap}>
                   <strong className={styles.perkTitle}>Unlimited Plate &amp; Fridge Scans</strong>
-                  <span className={styles.perkDesc}>Snap any meal or fridge with zero daily caps.</span>
+                  <span className={styles.perkDesc}>Snap any meal or fridge with zero caps.</span>
                 </div>
               </div>
 
@@ -134,9 +149,9 @@ export function MamaPaywallModal({
                   <MessageCircle size={19} strokeWidth={2.2} />
                 </div>
                 <div className={styles.perkTextWrap}>
-                  <strong className={styles.perkTitle}>Unlimited Mama Coaching</strong>
+                  <strong className={styles.perkTitle}>Full Mama Memory &amp; Coaching</strong>
                   <span className={styles.perkDesc}>
-                    Ask for swaps, check goal fit, and steer meals anytime.
+                    Ask for swaps, check goal fit, and get progress summaries anytime.
                   </span>
                 </div>
               </div>
@@ -231,6 +246,7 @@ export function MamaPaywallModal({
               type="button"
               className={styles.ctaButton}
               onClick={() => {
+                trackFunnelEvent('paywall_cta_clicked');
                 onClose();
                 onRequireAuth();
               }}
@@ -242,6 +258,7 @@ export function MamaPaywallModal({
               type="button"
               className={styles.ctaButton}
               onClick={() => {
+                trackFunnelEvent('paywall_cta_clicked');
                 onClose();
                 onOpenGetApp?.();
               }}

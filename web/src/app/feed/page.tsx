@@ -53,11 +53,8 @@ export default async function FeedPage({
   const detectedCountry = explicitCountry || detectVisitorCountryFromHeaders(reqHeaders);
   const shared = resolveSharedDishFromParams(params, origin, photoPool);
 
-  const goal: GoalId = shared
-    ? shared.goal
-    : isGoalId(params.goal)
-    ? params.goal
-    : 'balanced';
+  // Specialized body goals require Mama Dish Pro; standard opens boot on free 'balanced' (Daily Energy)
+  const goal: GoalId = shared ? shared.goal : 'balanced';
   const period: MealPeriod = isMealPeriod(params.period) ? params.period : 'all';
   const focusQuery =
     typeof params.q === 'string' && params.q.trim() ? params.q.trim().slice(0, 48) : undefined;

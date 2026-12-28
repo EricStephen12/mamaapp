@@ -15,6 +15,7 @@ const PUBLIC_ALLOW = [
 ];
 
 const PRIVATE_DISALLOW = [
+  '/admin',
   '/api/',
   '/feed',
   '/signin',

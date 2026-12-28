@@ -53,10 +53,15 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const ctx = await getActorContext();
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-  // Security: never forward client-supplied isPro / scansUsed to backend preferences
+  const stateBefore = await loadActorKitchenState(ctx).catch(() => null);
+  const isActorPro = Boolean(stateBefore?.actor?.isPro);
+  // Security: never forward client-supplied isPro / scansUsed, and clamp non-Pro bodyGoal to 'balanced'
   const safeBody = { ...body };
   delete safeBody.isPro;
   delete safeBody.scansUsed;
+  if (!isActorPro && typeof safeBody.bodyGoal === 'string' && safeBody.bodyGoal !== 'balanced') {
+    safeBody.bodyGoal = 'balanced';
+  }
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);

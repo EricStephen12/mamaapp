@@ -674,3 +674,7 @@ export function recordFallbackDecision(
   snap.decisions = [entry, ...snap.decisions].slice(0, 80);
   return entry;
 }
+
+export function getLocalFallbackSnapshots(): KitchenStateSnapshot[] {
+  return Array.from(getFallbackMap().values());
+}

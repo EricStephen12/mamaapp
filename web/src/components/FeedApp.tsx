@@ -71,21 +71,22 @@ import {
   formatWebMarketListShareText,
 } from '@/lib/smartMarketList';
 import { checkAndFireScheduledWebNudge } from '@/lib/webNotifications';
-import type {
-  CalendarEntryRecord,
-  GoalId,
-  GoalOption,
-  KitchenFeedMode,
-  KitchenPassPrefs,
-  MamaClientAction,
-  MealItem,
-  MealPeriod,
-  PantryItemRecord,
-  PlannedMeal,
-  PlateLog,
-  SessionUser,
-  UserItemPriceRecord,
-  VisionScanResult,
+import {
+  isProOnlyGoal,
+  type CalendarEntryRecord,
+  type GoalId,
+  type GoalOption,
+  type KitchenFeedMode,
+  type KitchenPassPrefs,
+  type MamaClientAction,
+  type MealItem,
+  type MealPeriod,
+  type PantryItemRecord,
+  type PlannedMeal,
+  type PlateLog,
+  type SessionUser,
+  type UserItemPriceRecord,
+  type VisionScanResult,
 } from '@/lib/types';
 import { AuthOnboardingModal, type AuthOverlayStep } from './AuthOnboardingModal';
 import { BudgetShoppingDock } from './BudgetShoppingDock';
@@ -628,12 +629,12 @@ export function FeedApp({
                   parsed.prefs.dietaryRestrictions || effectivePrefs.dietaryRestrictions,
                 neverShowDishes:
                   parsed.prefs.neverShowDishes || effectivePrefs.neverShowDishes,
-                isPro: Boolean(parsed.prefs.isPro),
+                isPro: false,
               };
             } else if (hasExplicitCountry) {
-              effectivePrefs = { ...effectivePrefs, ...parsed.prefs };
+              effectivePrefs = { ...effectivePrefs, ...parsed.prefs, isPro: false };
             } else {
-              // Keep non-country taste settings (diet, hidden dishes, Pro) while auto-matching real geo country
+              // Keep non-country taste settings (diet, hidden dishes) while auto-matching real geo country; isPro comes strictly from server
               effectivePrefs = {
                 ...effectivePrefs,
                 cookingGear: parsed.prefs.cookingGear || effectivePrefs.cookingGear,
@@ -643,7 +644,7 @@ export function FeedApp({
                   parsed.prefs.dietaryRestrictions || effectivePrefs.dietaryRestrictions,
                 neverShowDishes:
                   parsed.prefs.neverShowDishes || effectivePrefs.neverShowDishes,
-                isPro: Boolean(parsed.prefs.isPro),
+                isPro: false,
               };
             }
           }
@@ -884,6 +885,7 @@ export function FeedApp({
               currencySymbol?: string;
               weeklyBudget?: number;
               spentThisWeek?: number;
+              bodyGoal?: string;
               scansUsed?: number;
               isPro?: boolean;
             };
@@ -911,29 +913,35 @@ export function FeedApp({
           const tp = data?.tasteProfile;
           if (!u) return;
 
-          if (!u.isGuest || tp) {
-            if (u.country && !u.isGuest) setCountryCustomized(true);
-            setPrefs((prev) => ({
-              ...prev,
-              ...(!u.isGuest && u.country ? { country: u.country } : {}),
-              ...(!u.isGuest && u.currencyCode ? { currencyCode: u.currencyCode } : {}),
-              ...(!u.isGuest && u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
-              ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0 && !u.isGuest
-                ? { weeklyBudget: u.weeklyBudget }
-                : {}),
-              ...(typeof u.spentThisWeek === 'number' && u.spentThisWeek > 0
-                ? { spentThisWeek: u.spentThisWeek }
-                : {}),
-              ...(typeof u.isPro === 'boolean' && u.isPro ? { isPro: true } : {}),
-              ...(tp?.cuisineAnchor === 'african_caribbean' ||
-              tp?.cuisineAnchor === 'weeknight_comfort' ||
-              tp?.cuisineAnchor === 'global'
-                ? { cuisineAnchor: tp.cuisineAnchor }
-                : {}),
-              ...(tp?.dietaryRestrictions?.length
-                ? { dietaryRestrictions: tp.dietaryRestrictions }
-                : {}),
-            }));
+          const serverIsPro = Boolean(u.isPro);
+          setPrefs((prev) => ({
+            ...prev,
+            isPro: serverIsPro,
+            ...(!u.isGuest && u.country ? { country: u.country } : {}),
+            ...(!u.isGuest && u.currencyCode ? { currencyCode: u.currencyCode } : {}),
+            ...(!u.isGuest && u.currencySymbol ? { currencySymbol: u.currencySymbol } : {}),
+            ...(typeof u.weeklyBudget === 'number' && u.weeklyBudget > 0 && !u.isGuest
+              ? { weeklyBudget: u.weeklyBudget }
+              : {}),
+            ...(typeof u.spentThisWeek === 'number' && u.spentThisWeek > 0
+              ? { spentThisWeek: u.spentThisWeek }
+              : {}),
+            ...(tp?.cuisineAnchor === 'african_caribbean' ||
+            tp?.cuisineAnchor === 'weeknight_comfort' ||
+            tp?.cuisineAnchor === 'global'
+              ? { cuisineAnchor: tp.cuisineAnchor }
+              : {}),
+            ...(tp?.dietaryRestrictions?.length
+              ? { dietaryRestrictions: tp.dietaryRestrictions }
+              : {}),
+          }));
+          if (!u.isGuest && u.country) {
+            setCountryCustomized(true);
+          }
+          if (serverIsPro && typeof u.bodyGoal === 'string' && goals.some((g) => g.id === u.bodyGoal)) {
+            setGoal(u.bodyGoal as GoalId);
+          } else if (!serverIsPro) {
+            setGoal((cur) => (isProOnlyGoal(cur) ? 'balanced' : cur));
           }
 
           if (typeof u.scansUsed === 'number' && u.scansUsed >= 0) {
@@ -1679,6 +1687,34 @@ export function FeedApp({
     ]
   );
 
+  const openPaywall = useCallback((reason: string) => {
+    trackFunnelEvent('paywall_viewed');
+    setPaywallReason(reason);
+  }, []);
+
+  const requestSelectGoal = useCallback(
+    (
+      nextGoal: GoalId,
+      opts?: {
+        prefsOverride?: KitchenPassPrefs;
+        extraExclude?: string[];
+        veilLabel?: string;
+      }
+    ) => {
+      const hasPro = Boolean(opts?.prefsOverride ? opts.prefsOverride.isPro : prefs.isPro);
+      if (!hasPro && isProOnlyGoal(nextGoal)) {
+        setPopoverOpen(false);
+        const targetLabel = goals.find((g) => g.id === nextGoal)?.label ?? 'Goal';
+        openPaywall(
+          `${targetLabel} meal plans are part of Mama Dish Pro. Daily Energy stays free forever.`
+        );
+        return;
+      }
+      void loadFeed(nextGoal, period, opts);
+    },
+    [prefs.isPro, goals, openPaywall, loadFeed, period]
+  );
+
   const updatePrefs = useCallback(
     (patch: Partial<KitchenPassPrefs>) => {
       if (patch.country !== undefined) {
@@ -1894,6 +1930,7 @@ export function FeedApp({
     } else {
       setSavedMeals((prev) => [...prev, { key, meal, goalLabel }]);
       showToast('Bookmarked');
+      trackFunnelEvent('meal_saved');
       fetch('/api/sync/saved-meals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1946,6 +1983,7 @@ export function FeedApp({
     servingsCount = 1
   ) {
     advanceTourIf('ate');
+    trackFunnelEvent('meal_ate');
     const matchedMeal =
       meals.find(
         (m) =>
@@ -2075,6 +2113,7 @@ export function FeedApp({
 
   function handleTapAteOnRail(meal: MealItem) {
     advanceTourIf('ate');
+    trackFunnelEvent('meal_ate');
     const titleKey = meal.title.trim().toLowerCase();
     const todayMatch = plateHistory
       .slice()
@@ -2324,7 +2363,7 @@ export function FeedApp({
             typeof act.goal === 'string' &&
             goals.some((g) => g.id === act.goal)
           ) {
-            void loadFeed(act.goal, period);
+            requestSelectGoal(act.goal);
           } else if (
             act.type === 'STEER_FEED' &&
             typeof act.query === 'string' &&
@@ -2382,11 +2421,13 @@ export function FeedApp({
     const curKey = todayKey();
     const cur = dailyUsage.dateKey === curKey ? dailyUsage : { dateKey: curKey, chats: 0, scans: 0 };
     if (!prefs.isPro && cur.chats >= FREE_DAILY_CHATS) {
-      setPaywallReason(
+      openPaywall(
         "You've used today's 5 free Mama chats. Upgrade to Mama Dish Pro for unlimited swaps & live coaching."
       );
       return;
     }
+
+    trackFunnelEvent('mama_chat');
 
     const priorHistory = mamaThread
       .filter((m) => m && typeof m.text === 'string' && m.text !== 'Thinking...')
@@ -2717,17 +2758,25 @@ export function FeedApp({
           <span className={styles.sideGoalsTitle}>
             {feedLoading ? 'Tuning feed...' : 'Goals'}
           </span>
-          {goals.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className={`${styles.sideGoalBtn} ${goal === g.id ? styles.sideGoalBtnActive : ''}`}
-              onClick={() => void loadFeed(g.id, period)}
-            >
-              <span>{g.label}</span>
-              {goal === g.id && todayPct > 0 && <span>{todayPct}%</span>}
-            </button>
-          ))}
+          {goals.map((g) => {
+            const locked = !prefs.isPro && isProOnlyGoal(g.id);
+            const active = !locked && goal === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                className={`${styles.sideGoalBtn} ${active ? styles.sideGoalBtnActive : ''}`}
+                onClick={() => requestSelectGoal(g.id)}
+              >
+                <span>{g.label}</span>
+                {locked ? (
+                  <Lock size={12.5} style={{ opacity: 0.58, flexShrink: 0 }} />
+                ) : (
+                  active && todayPct > 0 && <span>{todayPct}%</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div className={styles.sideBottom}>
@@ -3065,20 +3114,31 @@ export function FeedApp({
         {popoverOpen && (
           <div className={styles.popover}>
             <div className={styles.popoverChips}>
-              {goals.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className={`${styles.popoverChip} ${goal === g.id ? styles.popoverChipActive : ''}`}
-                  onClick={() =>
-                    void loadFeed(g.id, period, {
-                      veilLabel: `Tuning to ${g.label}...`,
-                    })
-                  }
-                >
-                  {g.shortLabel || g.label}
-                </button>
-              ))}
+              {goals.map((g) => {
+                const locked = !prefs.isPro && isProOnlyGoal(g.id);
+                const active = !locked && goal === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={`${styles.popoverChip} ${active ? styles.popoverChipActive : ''}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      opacity: locked ? 0.85 : 1,
+                    }}
+                    onClick={() =>
+                      requestSelectGoal(g.id, {
+                        veilLabel: `Tuning to ${g.label}...`,
+                      })
+                    }
+                  >
+                    <span>{g.shortLabel || g.label}</span>
+                    {locked && <Lock size={10.5} style={{ opacity: 0.75 }} />}
+                  </button>
+                );
+              })}
             </div>
             <div style={{ borderTop: '1px solid rgba(255,255,255,0.12)', paddingTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
@@ -4395,7 +4455,7 @@ export function FeedApp({
                   aria-label="Previous month"
                   onClick={() => {
                     if (!prefs.isPro && calMonthOffset <= 0) {
-                      setPaywallReason(
+                      openPaywall(
                         'Unlock your full 90-day calendar history with Mama Dish Pro.'
                       );
                       return;
@@ -5175,11 +5235,14 @@ export function FeedApp({
           streak={streak}
           prefs={prefs}
           onUpdatePrefs={updatePrefs}
-          onSelectGoal={(g) => void loadFeed(g, period)}
+          onSelectGoal={(g) => requestSelectGoal(g)}
           onOpenAuth={(st) => setAuthModalStep(st)}
           onSignOut={() => void handleSignOut()}
-          onOpenPaywall={() =>
-            setPaywallReason('Unlock unlimited scans, Mama swaps, and 90-day calendar history.')
+          onOpenPaywall={(reason) =>
+            openPaywall(
+              reason ||
+                'Unlock goal-based meal plans, unlimited scans, full Mama memory, and 90-day calendar history.'
+            )
           }
           onReplayTour={() => {
             setActiveSheet(null);
@@ -5361,9 +5424,14 @@ export function FeedApp({
             router.refresh();
           }}
           onSelectGoal={(nextGoal) => {
-            void loadFeed(nextGoal, period, {
+            requestSelectGoal(nextGoal, {
               extraExclude: rawMeals.slice(0, 6).map((m) => m.title),
             });
+          }}
+          onRequestProGoal={(proLabel) => {
+            openPaywall(
+              `${proLabel} meal plans are part of Mama Dish Pro. Daily Energy stays free forever.`
+            );
           }}
           onCompleteTuning={({
             goal: nextGoal,
@@ -5383,7 +5451,8 @@ export function FeedApp({
               dietaryRestrictions,
             };
             updatePrefs(nextPrefs);
-            void loadFeed(nextGoal, period, {
+            const allowedGoal = nextPrefs.isPro || !isProOnlyGoal(nextGoal) ? nextGoal : 'balanced';
+            void loadFeed(allowedGoal, period, {
               prefsOverride: nextPrefs,
               extraExclude: rawMeals.slice(0, 6).map((m) => m.title),
               veilLabel: 'Tuning your feed...',
@@ -5527,6 +5596,7 @@ export function FeedApp({
               });
               if (!res.ok) return false;
               setPrefs((prev) => ({ ...prev, weeklyBudget: nextWeeklyBudget }));
+              trackFunnelEvent('budget_started');
               setFeedMode('budget');
               setActiveBudgetLocal(budgetLocal);
               setPickedBudgetMeals([]);
@@ -5547,7 +5617,7 @@ export function FeedApp({
           }}
           onRequestSignup={() => setAuthModalStep('signup')}
           onRequestUpgrade={() =>
-            setPaywallReason(
+            openPaywall(
               `You've used your ${FREE_DAILY_SCANS} free scans. Upgrade for unlimited AI scans, full Mama memory, and goal plans.`
             )
           }

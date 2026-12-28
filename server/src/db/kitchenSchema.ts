@@ -130,11 +130,22 @@ export async function ensureKitchenPersistenceSchema(): Promise<void> {
           "source" TEXT NOT NULL DEFAULT '/',
           "dateKey" TEXT NOT NULL,
           "itemCount" INTEGER,
+          "country" TEXT,
+          "city" TEXT,
           "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
       `);
       await prisma.$executeRawUnsafe(
+        `ALTER TABLE "FunnelEvent" ADD COLUMN IF NOT EXISTS "country" TEXT;`
+      );
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "FunnelEvent" ADD COLUMN IF NOT EXISTS "city" TEXT;`
+      );
+      await prisma.$executeRawUnsafe(
         `CREATE INDEX IF NOT EXISTS "FunnelEvent_dateKey_event_idx" ON "FunnelEvent"("dateKey", "event");`
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "FunnelEvent_dateKey_country_idx" ON "FunnelEvent"("dateKey", "country");`
       );
 
       await prisma.$executeRawUnsafe(`

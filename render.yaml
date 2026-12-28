@@ -38,3 +38,5 @@ services:
         value: "100"
       - key: MAMA_INTERNAL_PROXY_SECRET
         sync: false   # same random 32+ char secret on both Render and web host
+      - key: MAMA_ADMIN_KEY
+        sync: false   # founder admin analytics password (same on Cloudflare & Render)

@@ -1,20 +1,26 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, MapPin, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Lock, MapPin, X } from 'lucide-react';
 import { getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
-import type { GoalId, GoalOption, KitchenPassPrefs, SessionUser } from '@/lib/types';
+import {
+  isProOnlyGoal,
+  type GoalId,
+  type GoalOption,
+  type KitchenPassPrefs,
+  type SessionUser,
+} from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
 export type AuthOverlayStep = 'signin' | 'signup' | 'forgot' | 'onboarding';
 
 const GOAL_ROWS: { id: GoalId; title: string; note: string }[] = [
+  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash · Free' },
   { id: 'clear_skin', title: 'Clear skin', note: 'Omega-rich fish, greens, low grease' },
   { id: 'reduce_weight', title: 'Slim & debloat', note: 'Light, filling, high-satiety plates' },
   { id: 'muscle_gym', title: 'Build muscle', note: 'High protein recovery meals' },
   { id: 'curves_glutes', title: 'Curves & hips', note: 'Protein paired with slow carbs' },
   { id: 'add_weight', title: 'Clean bulk', note: 'Dense real-food calories' },
-  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash' },
 ];
 
 const LOVE_ITEMS = [
@@ -47,6 +53,7 @@ interface AuthOnboardingModalProps {
   onClose: () => void;
   onAuthenticated: (user: SessionUser, isNewUser: boolean) => void;
   onSelectGoal: (goalId: GoalId) => void;
+  onRequestProGoal?: (goalLabel: string) => void;
   onCompleteTuning?: (payload: {
     goal: GoalId;
     countryId: string;
@@ -62,6 +69,7 @@ export function AuthOnboardingModal({
   onClose,
   onAuthenticated,
   onSelectGoal,
+  onRequestProGoal,
   onCompleteTuning,
 }: AuthOnboardingModalProps) {
   const [step, setStep] = useState<AuthOverlayStep>(initialStep);
@@ -77,7 +85,9 @@ export function AuthOnboardingModal({
 
   // 1-for-1 Mobile `MakeItYours` 2-step tuning state
   const [tuneStep, setTuneStep] = useState<1 | 2>(1);
-  const [selectedGoal, setSelectedGoal] = useState<GoalId>(activeGoal || 'clear_skin');
+  const [selectedGoal, setSelectedGoal] = useState<GoalId>(
+    prefs.isPro ? activeGoal || 'balanced' : 'balanced'
+  );
   const [selectedCountryId, setSelectedCountryId] = useState<string>(prefs.country || 'US');
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [countrySearch, setCountrySearch] = useState('');
@@ -510,12 +520,18 @@ export function AuthOnboardingModal({
                 }}
               >
                 {GOAL_ROWS.map((row, idx) => {
-                  const selected = row.id === selectedGoal;
+                  const locked = !prefs.isPro && isProOnlyGoal(row.id);
+                  const selected = !locked && row.id === selectedGoal;
                   return (
                     <button
                       key={row.id}
                       type="button"
                       onClick={() => {
+                        if (locked) {
+                          finishTuning('balanced');
+                          onRequestProGoal?.(row.title);
+                          return;
+                        }
                         setSelectedGoal(row.id);
                         setTuneStep(2);
                       }}
@@ -540,13 +556,31 @@ export function AuthOnboardingModal({
                       <span>
                         <strong
                           style={{
-                            display: 'block',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 7,
                             fontFamily: 'var(--font-serif), Georgia, serif',
                             fontSize: 18.5,
                             color: selected ? '#58673A' : '#242820',
                           }}
                         >
-                          {row.title}
+                          <span>{row.title}</span>
+                          {locked && (
+                            <span
+                              style={{
+                                fontFamily: 'var(--font-sans), sans-serif',
+                                fontSize: 10,
+                                fontWeight: 800,
+                                letterSpacing: '0.5px',
+                                padding: '2px 6px',
+                                borderRadius: 999,
+                                background: 'rgba(88, 103, 58, 0.12)',
+                                color: '#58673A',
+                              }}
+                            >
+                              PRO
+                            </span>
+                          )}
                         </strong>
                         <span style={{ display: 'block', fontSize: 12.5, color: '#666B5F' }}>
                           {row.note}
@@ -565,7 +599,13 @@ export function AuthOnboardingModal({
                           flexShrink: 0,
                         }}
                       >
-                        {selected ? <Check size={15} /> : <ArrowRight size={15} />}
+                        {locked ? (
+                          <Lock size={13.5} />
+                        ) : selected ? (
+                          <Check size={15} />
+                        ) : (
+                          <ArrowRight size={15} />
+                        )}
                       </span>
                     </button>
                   );

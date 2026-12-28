@@ -10,12 +10,12 @@ import type { GoalId, GoalOption, MealItem, MealPeriod } from '@/lib/types';
  * and resolves live TikTok cooking clips via /api/video.
  */
 export const GOALS: GoalOption[] = [
+  { id: 'balanced', label: 'Daily Energy', shortLabel: 'Balanced', note: 'Steady meals with zero crash' },
   { id: 'muscle_gym', label: 'Gym Muscle', shortLabel: 'Gym Muscle', note: 'High protein recovery meals' },
   { id: 'curves_glutes', label: 'Curves & Hips', shortLabel: 'Curves & Hips', note: 'Protein paired with slow carbs' },
   { id: 'reduce_weight', label: 'Slim & Debloat', shortLabel: 'Slim', note: 'Light, filling, high-satiety plates' },
   { id: 'clear_skin', label: 'Clear Skin', shortLabel: 'Clear Skin', note: 'Omega-rich fish, greens, low grease' },
   { id: 'add_weight', label: 'Clean Bulk', shortLabel: 'Clean Bulk', note: 'Dense real-food calories' },
-  { id: 'balanced', label: 'Daily Energy', shortLabel: 'Balanced', note: 'Steady meals with zero crash' },
 ];
 
 interface RegionalCatalogMeal extends Omit<MealItem, 'video' | 'poster' | 'author'> {

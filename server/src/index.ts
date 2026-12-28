@@ -4,6 +4,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { AI_CONFIG } from './config/aiConfig.js';
 import { apiRouter } from './routes/api.routes.js';
+import { adminRouter } from './routes/admin.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { mamaRouter } from './routes/mama.routes.js';
 import { requireAuthOrGuest } from './middleware/auth.middleware.js';
@@ -63,6 +64,7 @@ app.use(cors((req, cb) => {
         'X-Mama-Country',
         'X-Mama-Client-Ip',
         'X-Mama-Proxy-Secret',
+        'X-Mama-Admin-Key',
       ],
       credentials: true,
     });
@@ -80,12 +82,21 @@ app.use(rateLimiter);
 // ─── Auth Routes (public) ─────────────────────────────────────────────────────
 app.use('/api/auth', authRouter);
 
+// ─── Admin Founder Analytics Routes (protected by MAMA_ADMIN_KEY / MAMA_ADMIN_EMAIL) ─
+app.use('/api/admin', adminRouter);
+
 // ─── Public Privacy-Safe Funnel Event Endpoint (no cookies, no IPs, no PII) ───
 const ALLOWED_FUNNEL_EVENTS = new Set([
   'visit',
   'return_visit',
   'scan_started',
   'pantry_saved',
+  'budget_started',
+  'meal_ate',
+  'meal_saved',
+  'mama_chat',
+  'paywall_viewed',
+  'paywall_cta_clicked',
   'signup',
 ]);
 
@@ -102,6 +113,12 @@ app.post('/api/events', async (req: Request, res: Response) => {
       typeof req.body?.itemCount === 'number' && Number.isFinite(req.body.itemCount)
         ? Math.max(0, Math.min(200, Math.round(req.body.itemCount)))
         : null;
+    const rawCountry =
+      typeof req.body?.country === 'string' ? req.body.country.trim().toUpperCase() : '';
+    const country = /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' ? rawCountry : null;
+    const rawCity = typeof req.body?.city === 'string' ? req.body.city.trim() : '';
+    const city =
+      rawCity && /^[\p{L}\p{N}\s.'-]{2,48}$/u.test(rawCity) ? rawCity.slice(0, 48) : null;
     const dateKey = new Date().toISOString().slice(0, 10);
 
     if (process.env.DATABASE_URL) {
@@ -110,12 +127,14 @@ app.post('/api/events', async (req: Request, res: Response) => {
       await ensureKitchenPersistenceSchema();
       const id = `fe_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "FunnelEvent" ("id", "event", "source", "dateKey", "itemCount", "createdAt") VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP);`,
+        `INSERT INTO "FunnelEvent" ("id", "event", "source", "dateKey", "itemCount", "country", "city", "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP);`,
         id,
         event,
         source,
         dateKey,
-        itemCount
+        itemCount,
+        country,
+        city
       );
     }
 

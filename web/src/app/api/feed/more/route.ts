@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
       seenTitles?: string[];
     };
 
-    const goal = isGoalId(body.goal) ? body.goal : 'balanced';
+    const requestedGoal = isGoalId(body.goal) ? body.goal : 'balanced';
     const period = isMealPeriod(body.period) ? body.period : 'all';
     const countryId =
       normalizeCountryCode(body.country) || detectVisitorCountryFromHeaders(req.headers);
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
 
     const ctx = await getActorContext(countryId);
     const actorState = await loadActorKitchenState(ctx).catch(() => null);
+    const goal = actorState?.actor?.isPro ? requestedGoal : 'balanced';
 
     const built = await buildSharedKitchenFeed({
       mode,

@@ -26,7 +26,8 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
 
   const rawGoal = url.searchParams.get('goal') || state.actor.bodyGoal;
-  const goal: GoalId = isGoalId(rawGoal) ? rawGoal : 'balanced';
+  const requestedGoal: GoalId = isGoalId(rawGoal) ? rawGoal : 'balanced';
+  const goal: GoalId = state.actor.isPro ? requestedGoal : 'balanced';
   const country = getCountryById(url.searchParams.get('country') || state.actor.country || 'US');
 
   const regional = getMealsForGoal(goal, 'all', country.id);

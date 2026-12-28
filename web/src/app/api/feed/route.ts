@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   const rawDiet = sp.get('diet') || '';
   const rawExclude = sp.get('exclude') || '';
 
-  const goal = isGoalId(rawGoal) ? rawGoal : 'balanced';
+  const requestedGoal = isGoalId(rawGoal) ? rawGoal : 'balanced';
   const period = isMealPeriod(rawPeriod) ? rawPeriod : 'all';
   const countryId =
     normalizeCountryCode(rawCountry) || detectVisitorCountryFromHeaders(req.headers);
@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
 
   const ctx = await getActorContext(countryId);
   const actorState = await loadActorKitchenState(ctx).catch(() => null);
+  const goal = actorState?.actor?.isPro ? requestedGoal : 'balanced';
 
   const built = await buildSharedKitchenFeed({
     mode,

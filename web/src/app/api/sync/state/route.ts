@@ -63,9 +63,18 @@ export async function PATCH(req: NextRequest) {
   const ctx = await getActorContext();
   const raw = (await req.json().catch(() => ({}))) as KitchenStatePatchInput;
 
-  // Security: strip client-controlled quota/Pro fields before touching backend or fallback store
+  const currentState = await loadActorKitchenState(ctx).catch(() => null);
+  const isActorPro = Boolean(currentState?.actor?.isPro);
+
+  // Security: strip client-controlled quota/Pro fields and clamp non-Pro bodyGoal to 'balanced'
   const sanitizedPatch: KitchenStatePatchInput = {
     ...raw,
+    bodyGoal:
+      typeof raw?.bodyGoal === 'string'
+        ? isActorPro
+          ? raw.bodyGoal
+          : 'balanced'
+        : undefined,
     scansUsed: undefined,
     incrementScans: undefined,
     preferences: raw?.preferences

@@ -5,6 +5,12 @@ export type FunnelEventName =
   | 'return_visit'
   | 'scan_started'
   | 'pantry_saved'
+  | 'budget_started'
+  | 'meal_ate'
+  | 'meal_saved'
+  | 'mama_chat'
+  | 'paywall_viewed'
+  | 'paywall_cta_clicked'
   | 'signup';
 
 const LAST_VISIT_KEY = 'mama_seen_before_v1';
@@ -51,9 +57,16 @@ export function trackFunnelEvent(
 ): void {
   if (typeof window === 'undefined') return;
   const source = cleanSourcePath(opts?.source || getEntrySource());
-  const payload: { event: FunnelEventName; source: string; itemCount?: number } = {
+  let tz = '';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    // ignore
+  }
+  const payload: { event: FunnelEventName; source: string; itemCount?: number; tz?: string } = {
     event,
     source,
+    ...(tz ? { tz: tz.slice(0, 48) } : {}),
   };
   if (typeof opts?.itemCount === 'number' && Number.isFinite(opts.itemCount)) {
     payload.itemCount = Math.max(0, Math.min(200, Math.round(opts.itemCount)));

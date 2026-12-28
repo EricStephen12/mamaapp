@@ -30,7 +30,7 @@ const STEP_COPY: Record<
   goal: {
     index: 2,
     title: 'Goals & Food Calendar',
-    body: 'Switch your goal (Clear Skin, Gym Muscle, Slim) or open your Food Calendar & streak.',
+    body: 'Daily Energy is free — unlock Clear Skin, Gym Muscle, or Slim plans on Pro, and track your Food Calendar.',
     hint: 'Tap Goal or Calendar',
     selectors: [
       '[data-tour="goal-desktop"]',

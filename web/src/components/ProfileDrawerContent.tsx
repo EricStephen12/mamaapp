@@ -12,6 +12,7 @@ import {
   Flame,
   Hand,
   Leaf,
+  Lock,
   LogIn,
   LogOut,
   PersonStanding,
@@ -29,7 +30,13 @@ import {
   sendTestWebNudge,
 } from '@/lib/webNotifications';
 import { PwaInstallChip } from './PwaInstallChip';
-import type { GoalId, GoalOption, KitchenPassPrefs, SessionUser } from '@/lib/types';
+import {
+  isProOnlyGoal,
+  type GoalId,
+  type GoalOption,
+  type KitchenPassPrefs,
+  type SessionUser,
+} from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 
 interface ProfileDrawerContentProps {
@@ -43,7 +50,7 @@ interface ProfileDrawerContentProps {
   onSelectGoal: (g: GoalId) => void;
   onOpenAuth: (step: 'signin' | 'signup') => void;
   onSignOut: () => void;
-  onOpenPaywall: () => void;
+  onOpenPaywall: (reason?: string) => void;
   onReplayTour: () => void;
   onReplayWelcome: () => void;
   onOpenGetApp?: () => void;
@@ -995,17 +1002,27 @@ export function ProfileDrawerContent({
                 <span style={cardLabel}>GOAL</span>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   {goals.map((g) => {
-                    const active = draftGoal === g.id;
+                    const locked = !prefs.isPro && isProOnlyGoal(g.id);
+                    const active = !locked && draftGoal === g.id;
                     return (
                       <button
                         key={g.id}
                         type="button"
-                        onClick={() => setDraftGoal(g.id)}
+                        onClick={() => {
+                          if (locked) {
+                            onOpenPaywall(
+                              `${g.label} meal plans are part of Mama Dish Pro. Daily Energy stays free forever.`
+                            );
+                            return;
+                          }
+                          setDraftGoal(g.id);
+                        }}
                         style={{
                           ...pillStyle(active),
                           height: 42,
                           justifyContent: 'flex-start',
                           padding: '0 12px',
+                          opacity: locked ? 0.82 : 1,
                         }}
                       >
                         <GoalIcon id={g.id} active={active} />
@@ -1018,6 +1035,13 @@ export function ProfileDrawerContent({
                         >
                           {g.label}
                         </span>
+                        {locked && (
+                          <Lock
+                            size={12.5}
+                            color="#7A7F73"
+                            style={{ marginLeft: 'auto', flexShrink: 0 }}
+                          />
+                        )}
                       </button>
                     );
                   })}

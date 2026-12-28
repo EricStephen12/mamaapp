@@ -6,6 +6,12 @@ export type GoalId =
   | 'add_weight'
   | 'balanced';
 
+export const FREE_GOAL_ID: GoalId = 'balanced';
+
+export function isProOnlyGoal(goal: GoalId): boolean {
+  return goal !== FREE_GOAL_ID;
+}
+
 export type MealPeriod = 'all' | 'morning' | 'lunch' | 'dinner' | 'late_night';
 
 export interface GoalOption {
