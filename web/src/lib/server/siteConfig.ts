@@ -54,4 +54,4 @@ export function getEnAlternates(path: string): {
 export const BRAND_NAME = 'Mama Dish';
 export const TEAM_NAME = 'Mama Dish team';
 export const BRAND_TAGLINE = 'Scan what you have, see what you can cook, and let Mama handle the rest.';
-export const BRAND_SOCIAL_IMAGE = '/og-banner.png';
+export const BRAND_SOCIAL_IMAGE = '/og-cover.png';

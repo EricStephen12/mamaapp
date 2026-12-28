@@ -26,13 +26,13 @@ export async function generateMetadata(): Promise<Metadata> {
       description,
       url: `${origin}/ideas`,
       type: 'website',
-      images: [{ url: `${origin}/og-banner.png`, width: 1200, height: 630, alt: title }],
+      images: [{ url: `${origin}/og-cover.png`, width: 1200, height: 630, alt: title }],
     },
     twitter: {
       card: 'summary_large_image',
       title: `${title} — Mama Dish`,
       description,
-      images: [`${origin}/og-banner.png`],
+      images: [`${origin}/og-cover.png`],
     },
   };
 }
