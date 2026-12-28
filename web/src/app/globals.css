@@ -1,4 +1,6 @@
 :root {
+  --font-serif: 'Newsreader Variable', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --bg-cream: #F8F5EF;
   --bg-dark: #0F120D;
   --card-dark: #181D14;

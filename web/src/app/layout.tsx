@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
-import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import '@fontsource-variable/newsreader/index.css';
+import '@fontsource-variable/newsreader/wght-italic.css';
+import '@fontsource-variable/plus-jakarta-sans/index.css';
 import {
   BRAND_NAME,
   BRAND_SOCIAL_IMAGE,
@@ -9,21 +11,6 @@ import {
   TEAM_NAME,
 } from '@/lib/server/siteConfig';
 import './globals.css';
-
-const newsreader = Newsreader({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  style: ['normal', 'italic'],
-  variable: '--font-serif',
-  display: 'swap',
-});
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-sans',
-  display: 'swap',
-});
 
 const SITE_URL = getCanonicalSiteUrl();
 const CONTACT_EMAIL = getPublicContactEmail();
@@ -180,7 +167,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${newsreader.variable} ${plusJakarta.variable}`}>
+    <html lang="en">
       <head>
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link
