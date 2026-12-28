@@ -17,7 +17,27 @@ interface RawBackendVideo {
 
 const CACHED_SEED = cachedSeedRaw as Record<string, RawBackendVideo[]>;
 const localWebVideoCache = new Map<string, { items: RawBackendVideo[]; ts: number }>();
-const WEB_CACHE_TTL_MS = 36 * 60 * 60 * 1000;
+const WEB_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * TikTok signed CDN URLs embed their Unix expiry timestamp in hex right before `/video/`.
+ * Example: https://v19.tiktokcdn.com/<sig>/6b33bb01/video/...
+ * Reject any expired (or nearly expired) link so Cloudflare/browser never streams a 403 URL.
+ */
+function isTikTokUrlExpired(url: string): boolean {
+  if (!url) return true;
+  const match = url.match(/\/([0-9a-f]{8})\/video\//i);
+  if (!match) return false;
+  const expSec = parseInt(match[1], 16);
+  if (!Number.isFinite(expSec) || expSec < 1_700_000_000 || expSec > 2_200_000_000) {
+    return false;
+  }
+  return expSec * 1000 <= Date.now() + 5 * 60 * 1000;
+}
+
+function filterFreshVideos(list: RawBackendVideo[]): RawBackendVideo[] {
+  return list.filter((v) => Boolean(v?.videoUrl && !isTikTokUrlExpired(v.videoUrl)));
+}
 
 function normalizeDishKey(dishName: string): string {
   return (
@@ -41,10 +61,10 @@ function lookupSeedOrLocalCache(
   const norm = normalizeDishKey(dish);
   const mem = localWebVideoCache.get(norm);
   let pool: RawBackendVideo[] =
-    mem && Date.now() - mem.ts < WEB_CACHE_TTL_MS ? mem.items : [];
+    mem && Date.now() - mem.ts < WEB_CACHE_TTL_MS ? filterFreshVideos(mem.items) : [];
 
   if (allowStaticSeed && pool.length === 0 && CACHED_SEED[norm]) {
-    pool = CACHED_SEED[norm];
+    pool = filterFreshVideos(CACHED_SEED[norm]);
   }
 
   // Token-overlap match against seeded Neon video_cache entries only in cache-only mode
@@ -171,6 +191,7 @@ async function tryDirectRapidApiVideo(
         if (Array.isArray(v.images) && v.images.length > 0) return false;
         const playUrl = String(v.play || v.wmplay || '');
         if (!playUrl || /\.mp3(\?|$)/i.test(playUrl)) return false;
+        if (isTikTokUrlExpired(playUrl)) return false;
         if (typeof v.duration === 'number' && v.duration > 0 && v.duration < 4) return false;
         return true;
       })
@@ -295,10 +316,11 @@ export async function POST(req: NextRequest) {
           backendSuccess = Boolean(json?.success);
           backendReason = json?.reason || backendReason;
           usedCache = Boolean(json?.cached);
-          candidates = [
+          candidates = filterFreshVideos([
             ...(json?.video ? [json.video] : []),
             ...(Array.isArray(json?.alternates) ? json.alternates : []),
-          ];
+          ]);
+          backendSuccess = candidates.length > 0;
           if (candidates.length > 0) {
             localWebVideoCache.set(normalizeDishKey(dish), {
               items: candidates,

@@ -38,9 +38,25 @@ const videoCache = new Map<string, CacheEntry>();
 // Single-flight map: deduplicates concurrent requests for the same dish+cursor across all users
 const inFlightRequests = new Map<string, Promise<CacheEntry | null>>();
 
-// TikTok signed CDN links from tiktok-download-video1 remain playable for ~36-48h
-const CACHE_TTL_MS = 36 * 60 * 60 * 1000;
+// TikTok signed CDN links embed their exact Unix expiry in hex right before `/video/`.
+// Cap cache TTL at 12h AND explicitly reject any expired signed URL so users never hit 403.
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_POOL_SIZE = 16;
+
+function isTikTokUrlExpired(url: string): boolean {
+  if (!url) return true;
+  const match = url.match(/\/([0-9a-f]{8})\/video\//i);
+  if (!match) return false;
+  const expSec = parseInt(match[1], 16);
+  if (!Number.isFinite(expSec) || expSec < 1_700_000_000 || expSec > 2_200_000_000) {
+    return false;
+  }
+  return expSec * 1000 <= Date.now() + 5 * 60 * 1000;
+}
+
+function filterLivePool(pool: VideoPoolItem[]): VideoPoolItem[] {
+  return pool.filter((v) => v && v.videoUrl && !isTikTokUrlExpired(v.videoUrl));
+}
 
 // Circuit breaker if RapidAPI returns 429 rate-limit / monthly quota exceeded
 let rateLimitedUntil = 0;
@@ -365,7 +381,7 @@ export class VideoService {
     const cacheKey = `${baseKey}__${modeTag}_${goalTag}`;
     const excludeIds = options?.excludeIds;
 
-    // 1. L1 In-Memory Pool Check (instant 0ms)
+    // 1. L1 In-Memory Pool Check (instant 0ms) — drop expired signed TikTok CDN links
     let existingEntry: CacheEntry | null = null;
     const memEntry = videoCache.get(cacheKey);
     if (
@@ -373,13 +389,19 @@ export class VideoService {
       (isCacheOnly || Date.now() - memEntry.timestamp < CACHE_TTL_MS) &&
       memEntry.pool.length > 0
     ) {
-      existingEntry = memEntry;
-      if (isCacheOnly) {
-        return selectUnseenFromPool(memEntry.pool, excludeIds, 'cache').result;
-      }
-      const sel = selectUnseenFromPool(memEntry.pool, excludeIds, 'cache');
-      if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
-        return sel.result;
+      const freshPool = filterLivePool(memEntry.pool);
+      if (freshPool.length > 0) {
+        memEntry.pool = freshPool;
+        existingEntry = memEntry;
+        if (isCacheOnly) {
+          return selectUnseenFromPool(freshPool, excludeIds, 'cache').result;
+        }
+        const sel = selectUnseenFromPool(freshPool, excludeIds, 'cache');
+        if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
+          return sel.result;
+        }
+      } else {
+        videoCache.delete(cacheKey);
       }
     }
 
@@ -393,16 +415,18 @@ export class VideoService {
     }
 
     const job = (async (): Promise<CacheEntry | null> => {
-      // 3. L2 Shared Postgres Pool Check (survives Render restarts & preserves up to 16 clips per dish)
+      // 3. L2 Shared Postgres Pool Check — drop expired signed TikTok CDN links
       if (!existingEntry) {
         const dbHit = await readFromDbCache(cacheKey, isCacheOnly);
-        if (dbHit && dbHit.pool.length > 0) {
+        const freshDbPool = dbHit ? filterLivePool(dbHit.pool) : [];
+        if (dbHit && freshDbPool.length > 0) {
+          dbHit.pool = freshDbPool;
           existingEntry = dbHit;
           videoCache.set(cacheKey, dbHit);
           if (isCacheOnly) {
             return dbHit;
           }
-          const sel = selectUnseenFromPool(dbHit.pool, excludeIds, 'cache');
+          const sel = selectUnseenFromPool(freshDbPool, excludeIds, 'cache');
           if (!sel.allSeen && (!forceRefresh || (excludeIds && excludeIds.length > 0))) {
             return dbHit;
           }

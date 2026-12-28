@@ -468,6 +468,7 @@ export function FeedApp({
   const [videoErrorReason, setVideoErrorReason] = useState<Record<string, string>>({});
   const [getAppOpen, setGetAppOpen] = useState(false);
   const fetchedVideoKeysRef = useRef<Record<string, boolean>>({});
+  const autoRefreshedVideoKeysRef = useRef<Record<string, boolean>>({});
   const cachedPoolKeysRef = useRef<Record<string, boolean>>({});
   const videoQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pullStartRef = useRef<{ x: number; y: number; active: boolean }>({
@@ -3351,6 +3352,14 @@ export function FeedApp({
                             setLiveVideos((prev) => {
                               const list = prev[cacheKey];
                               if (!list || list.length <= 1) {
+                                const copy = { ...prev };
+                                delete copy[cacheKey];
+                                // Automatically fetch fresh live clip once if cached signed URL expired (403)
+                                if (!autoRefreshedVideoKeysRef.current[cacheKey]) {
+                                  autoRefreshedVideoKeysRef.current[cacheKey] = true;
+                                  setTimeout(() => requestLiveVideo(meal, true), 50);
+                                  return copy;
+                                }
                                 setVideoStatus((s) => ({ ...s, [cacheKey]: 'failed' }));
                                 setVideoErrorReason((r) => ({
                                   ...r,
@@ -3358,8 +3367,6 @@ export function FeedApp({
                                     ? 'cache_only'
                                     : 'unavailable',
                                 }));
-                                const copy = { ...prev };
-                                delete copy[cacheKey];
                                 return copy;
                               }
                               return { ...prev, [cacheKey]: list.slice(1) };
