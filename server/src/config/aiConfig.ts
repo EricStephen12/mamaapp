@@ -10,50 +10,81 @@ export type VideoProviderMode =
   | 'owned_mp4'
   | 'disabled';
 
-function parseVideoMode(raw?: string): VideoProviderMode {
-  if (
-    raw === 'owned_mp4' ||
-    raw === 'disabled' ||
-    raw === 'cache_only' ||
-    raw === 'rapidapi_cached_proxy'
-  ) {
-    if (raw === 'rapidapi_cached_proxy' && process.env.ALLOW_LIVE_RAPIDAPI_SEARCH !== 'true') {
-      return 'cache_only';
-    }
+function cleanEnv(val?: string): string {
+  return (val || '').trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function isTruthyEnv(val?: string): boolean {
+  const v = cleanEnv(val).toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes';
+}
+
+function isFalsyEnv(val?: string): boolean {
+  const v = cleanEnv(val).toLowerCase();
+  return v === 'false' || v === '0' || v === 'no';
+}
+
+function resolveVideoMode(): VideoProviderMode {
+  const raw = cleanEnv(process.env.VIDEO_PROVIDER_MODE).toLowerCase();
+  if (raw === 'owned_mp4' || raw === 'disabled' || raw === 'cache_only') {
     return raw;
   }
-  return process.env.ALLOW_LIVE_RAPIDAPI_SEARCH === 'true'
-    ? 'rapidapi_cached_proxy'
-    : 'cache_only';
+  const allowRaw = process.env.ALLOW_LIVE_RAPIDAPI_SEARCH;
+  if (isFalsyEnv(allowRaw)) {
+    return 'cache_only';
+  }
+  const hasRapidKey = Boolean(cleanEnv(process.env.RAPIDAPI_KEY));
+  if (isTruthyEnv(allowRaw) || raw === 'rapidapi_cached_proxy' || hasRapidKey) {
+    return 'rapidapi_cached_proxy';
+  }
+  return 'cache_only';
 }
 
 /**
  * Central Server AI & Video Configuration.
- * Keep all model slugs, token caps, and video-source switches here (overridable via env).
+ * Uses getters so live runtime env changes are always respected.
  */
 export const AI_CONFIG = {
-  visionPrimaryModel:
-    (process.env.VISION_PRIMARY_MODEL || '').trim() || 'anthropic/claude-sonnet-5.6',
-  visionFastModel:
-    (process.env.VISION_FAST_MODEL || '').trim() || 'anthropic/claude-haiku-5.5',
-  visionFallbackModel:
-    (process.env.VISION_FALLBACK_MODEL || '').trim() || 'google/gemini-2.5-flash-lite',
+  get visionPrimaryModel(): string {
+    return cleanEnv(process.env.VISION_PRIMARY_MODEL) || 'anthropic/claude-sonnet-5.6';
+  },
+  get visionFastModel(): string {
+    return cleanEnv(process.env.VISION_FAST_MODEL) || 'anthropic/claude-haiku-5.5';
+  },
+  get visionFallbackModel(): string {
+    return cleanEnv(process.env.VISION_FALLBACK_MODEL) || 'google/gemini-2.5-flash-lite';
+  },
 
-  textPrimaryModel:
-    (process.env.MAMA_CHAT_MODEL || '').trim() || 'anthropic/claude-haiku-5.5',
+  get textPrimaryModel(): string {
+    return cleanEnv(process.env.MAMA_CHAT_MODEL) || 'anthropic/claude-haiku-5.5';
+  },
   textFallbackModels: [
     'meta-llama/llama-3.3-70b-instruct',
     'google/gemini-2.5-flash-lite',
-  ],
+  ] as string[],
 
-  scanMaxTokens: Math.max(600, Number(process.env.SCAN_MAX_TOKENS) || 1400),
-  scanMaxItems: Math.max(8, Number(process.env.SCAN_MAX_ITEMS) || 18),
-  freeScanLimit: Math.max(1, Number(process.env.FREE_SCAN_LIMIT) || 2),
-  dailyIpScanCap: Math.max(1, Number(process.env.DAILY_IP_SCAN_CAP) || 40),
-  dailyGlobalScanCap: Math.max(1, Number(process.env.DAILY_GLOBAL_SCAN_CAP) || 100),
-  internalProxySecret: (process.env.MAMA_INTERNAL_PROXY_SECRET || '').trim(),
+  get scanMaxTokens(): number {
+    return Math.max(600, Number(cleanEnv(process.env.SCAN_MAX_TOKENS)) || 1400);
+  },
+  get scanMaxItems(): number {
+    return Math.max(8, Number(cleanEnv(process.env.SCAN_MAX_ITEMS)) || 18);
+  },
+  get freeScanLimit(): number {
+    return Math.max(1, Number(cleanEnv(process.env.FREE_SCAN_LIMIT)) || 2);
+  },
+  get dailyIpScanCap(): number {
+    return Math.max(1, Number(cleanEnv(process.env.DAILY_IP_SCAN_CAP)) || 40);
+  },
+  get dailyGlobalScanCap(): number {
+    return Math.max(1, Number(cleanEnv(process.env.DAILY_GLOBAL_SCAN_CAP)) || 100);
+  },
+  get internalProxySecret(): string {
+    return cleanEnv(process.env.MAMA_INTERNAL_PROXY_SECRET);
+  },
 
-  videoProviderMode: parseVideoMode(process.env.VIDEO_PROVIDER_MODE?.trim()),
+  get videoProviderMode(): VideoProviderMode {
+    return resolveVideoMode();
+  },
   /**
    * Policy guard: Never extract frames from TikTok videos.
    * Mama uses caption, ingredients, pantry, calendar, and user memory instead.
@@ -63,11 +94,13 @@ export const AI_CONFIG = {
 
 export function getVisionModelChain(): string[] {
   return Array.from(
-    new Set([
-      AI_CONFIG.visionPrimaryModel,
-      AI_CONFIG.visionFastModel,
-      AI_CONFIG.visionFallbackModel,
-    ].filter(Boolean))
+    new Set(
+      [
+        AI_CONFIG.visionPrimaryModel,
+        AI_CONFIG.visionFastModel,
+        AI_CONFIG.visionFallbackModel,
+      ].filter(Boolean)
+    )
   );
 }
 

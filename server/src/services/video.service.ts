@@ -624,6 +624,7 @@ export class VideoService {
       if (Array.isArray(v.images) && v.images.length > 0) return false;
       const playUrl = String(v.play || v.wmplay || '');
       if (!playUrl || /\.mp3(\?|$)/i.test(playUrl)) return false;
+      if (isTikTokUrlExpired(playUrl)) return false;
       if (typeof v.duration === 'number' && v.duration > 0 && v.duration < 4) return false;
       return true;
     });

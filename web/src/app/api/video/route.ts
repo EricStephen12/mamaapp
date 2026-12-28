@@ -22,6 +22,74 @@ const localWebVideoCache = new Map<
 >();
 const WEB_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
+interface EdgeCacheLike {
+  match(request: Request | string): Promise<Response | undefined>;
+  put(request: Request | string, response: Response): Promise<void>;
+}
+
+function getEdgeCache(): EdgeCacheLike | null {
+  try {
+    const c = (globalThis as unknown as { caches?: { default?: EdgeCacheLike } }).caches?.default;
+    return c && typeof c.match === 'function' && typeof c.put === 'function' ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildEdgeCacheUrl(dishKey: string): string {
+  return `https://edge-cache.mamadish.pro/video-pool/v2/${encodeURIComponent(dishKey)}`;
+}
+
+async function readEdgeVideoPool(
+  dishKey: string
+): Promise<{ items: RawBackendVideo[]; ts: number; page?: number } | null> {
+  const cache = getEdgeCache();
+  if (!cache) return null;
+  try {
+    const hit = await cache.match(buildEdgeCacheUrl(dishKey));
+    if (!hit || !hit.ok) return null;
+    const parsed = (await hit.json()) as {
+      items?: RawBackendVideo[];
+      ts?: number;
+      page?: number;
+    };
+    if (!Array.isArray(parsed?.items)) return null;
+    const fresh = filterFreshVideos(parsed.items);
+    if (fresh.length === 0) return null;
+    return {
+      items: fresh,
+      ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+      page: typeof parsed.page === 'number' ? parsed.page : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeEdgeVideoPool(
+  dishKey: string,
+  entry: { items: RawBackendVideo[]; ts: number; page?: number }
+): Promise<void> {
+  const cache = getEdgeCache();
+  if (!cache || entry.items.length === 0) return;
+  try {
+    const res = new Response(JSON.stringify(entry), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=21600',
+      },
+    });
+    await cache.put(buildEdgeCacheUrl(dishKey), res);
+  } catch {
+    // non-fatal
+  }
+}
+
+function getCleanRapidApiKey(): string {
+  return (process.env.RAPIDAPI_KEY || '').trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
 /**
  * TikTok signed CDN URLs embed their Unix expiry timestamp in hex right before `/video/`.
  * Example: https://v19.tiktokcdn.com/<sig>/6b33bb01/video/...
@@ -108,7 +176,7 @@ function lookupSeedOrLocalCache(
       }
     }
     if (bestKey) {
-      pool = CACHED_SEED[bestKey];
+      pool = filterFreshVideos(CACHED_SEED[bestKey]);
     }
   }
 
@@ -166,11 +234,13 @@ async function fetchRapidApiVideosOnce(
   page = 0,
   count = 30
 ): Promise<RawBackendVideo[]> {
-  const key = process.env.RAPIDAPI_KEY;
+  const key = getCleanRapidApiKey();
   if (!key) return [];
-  const host = process.env.RAPIDAPI_TIKTOK_HOST || 'tiktok-download-video1.p.rapidapi.com';
+  const host =
+    (process.env.RAPIDAPI_TIKTOK_HOST || '').trim().replace(/^['"]|['"]$/g, '') ||
+    'tiktok-download-video1.p.rapidapi.com';
   const searchPath =
-    process.env.RAPIDAPI_TIKTOK_SEARCH_PATH ||
+    (process.env.RAPIDAPI_TIKTOK_SEARCH_PATH || '').trim().replace(/^['"]|['"]$/g, '') ||
     (host.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
 
   let query = dish;
@@ -327,21 +397,42 @@ export async function POST(req: NextRequest) {
           .slice(-60)
       : undefined;
 
-    // 1. Instant L1 cache lookup (36h TTL). Only use old static seed when in cache_only mode so live Pro always serves fresh playable CDN links.
+    // 1. Instant L1 memory + Cloudflare Edge Cache (`caches.default`) lookup.
+    // Never fall back to expired static seed URLs that 403 on TikTok CDN.
+    const dishKey = normalizeDishKey(dish);
     const forceRefresh = !isCacheOnly && Boolean(body.forceRefresh);
+    let videoSource: 'memory_cache' | 'edge_cache' | 'backend' | 'edge_rapidapi' | 'none' = 'none';
+
+    if (!forceRefresh && !localWebVideoCache.has(dishKey)) {
+      const edgeHit = await readEdgeVideoPool(dishKey);
+      if (edgeHit) {
+        localWebVideoCache.set(dishKey, edgeHit);
+        videoSource = 'edge_cache';
+      }
+    }
+
     let candidates: RawBackendVideo[] = forceRefresh
       ? []
       : lookupSeedOrLocalCache(dish, excludeIds, isCacheOnly);
+    if (candidates.length > 0 && videoSource === 'none') {
+      videoSource = 'memory_cache';
+    }
     let usedCache = candidates.length > 0;
     let backendSuccess = candidates.length > 0;
-    let backendReason = isCacheOnly ? 'cache_only' : 'unavailable';
+    const rapidApiKey = getCleanRapidApiKey();
+    const hasEdgeRapidApi = !isCacheOnly && Boolean(rapidApiKey);
+    let backendReason = isCacheOnly
+      ? 'cache_only'
+      : hasEdgeRapidApi
+      ? 'unavailable'
+      : 'missing_rapidapi_key';
 
-    // 2. Fast DB cache check on backend (1.4s cap so sleeping Render never stalls playback!)
-    // When web has its own RAPIDAPI_KEY, ask backend for cacheOnly first so a miss jumps straight to RapidAPI Pro from the edge.
-    const hasEdgeRapidApi = !isCacheOnly && Boolean(process.env.RAPIDAPI_KEY);
+    // 2. Shared DB cache / backend check on Render.
+    // If Cloudflare has its own RAPIDAPI_KEY, cap backend cache check at 1.4s so a sleeping Render never stalls playback.
+    // If Cloudflare does NOT have RAPIDAPI_KEY yet, allow 11s so Render can wake up and fetch live.
     if (candidates.length === 0 && Date.now() >= backendCooldownUntil) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), hasEdgeRapidApi ? 1400 : 4500);
+      const timer = setTimeout(() => controller.abort(), hasEdgeRapidApi ? 1400 : 11000);
       try {
         const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
           method: 'POST',
@@ -367,8 +458,9 @@ export async function POST(req: NextRequest) {
             alternates?: RawBackendVideo[];
             reason?: string;
           };
-          backendSuccess = Boolean(json?.success);
-          backendReason = json?.reason || backendReason;
+          if (json?.reason && json.reason !== 'cache_only') {
+            backendReason = json.reason;
+          }
           usedCache = Boolean(json?.cached);
           candidates = filterFreshVideos([
             ...(json?.video ? [json.video] : []),
@@ -376,10 +468,10 @@ export async function POST(req: NextRequest) {
           ]);
           backendSuccess = candidates.length > 0;
           if (candidates.length > 0) {
-            localWebVideoCache.set(normalizeDishKey(dish), {
-              items: candidates,
-              ts: Date.now(),
-            });
+            videoSource = 'backend';
+            const entry = { items: candidates, ts: Date.now(), page: 0 };
+            localWebVideoCache.set(dishKey, entry);
+            await writeEdgeVideoPool(dishKey, entry);
           }
         } else {
           backendReason = upstream.status === 429 ? 'rate_limited' : backendReason;
@@ -391,10 +483,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Live RapidAPI Pro: first fill when empty, and AUTO-REFILL with a new page/query
-    // whenever this user has seen almost every clip in the cached pool (keeps the feed fresh, not repeated).
-    const dishKey = normalizeDishKey(dish);
-    if (!isCacheOnly && process.env.RAPIDAPI_KEY) {
+    // 3. Live RapidAPI Pro directly from Cloudflare edge: first fill when empty, and AUTO-REFILL
+    // with a new page/query whenever this user has seen almost every clip in the cached pool.
+    if (hasEdgeRapidApi) {
       const existing = localWebVideoCache.get(dishKey);
       const basePool = filterFreshVideos(existing?.items || candidates);
       const unseenCount = countUnseen(basePool, excludeIds);
@@ -404,13 +495,18 @@ export async function POST(req: NextRequest) {
         const direct = await tryDirectRapidApiVideo(dish, goal, mode, nextPage);
         if (direct.length > 0) {
           const merged = mergePools(direct, basePool);
-          localWebVideoCache.set(dishKey, { items: merged, ts: Date.now(), page: nextPage });
+          const entry = { items: merged, ts: Date.now(), page: nextPage };
+          localWebVideoCache.set(dishKey, entry);
+          await writeEdgeVideoPool(dishKey, entry);
           candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
           backendSuccess = candidates.length > 0;
           usedCache = false;
+          videoSource = 'edge_rapidapi';
         } else if (basePool.length > 0) {
           candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
           backendSuccess = candidates.length > 0;
+        } else {
+          backendReason = 'rapidapi_empty';
         }
       } else if (candidates.length === 0) {
         candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
@@ -434,6 +530,7 @@ export async function POST(req: NextRequest) {
         success: false,
         video: null,
         alternates: [],
+        source: 'none',
         reason: isCacheOnly ? 'cache_only' : backendReason,
       });
     }
@@ -443,6 +540,7 @@ export async function POST(req: NextRequest) {
       video: primary,
       alternates: alternates.slice(0, 8),
       cached: usedCache,
+      source: videoSource,
     });
   } catch (err) {
     console.error('[api/video] Unexpected error:', (err as Error)?.message || err);
