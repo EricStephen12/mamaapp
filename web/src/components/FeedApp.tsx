@@ -1768,7 +1768,8 @@ export function FeedApp({
   }, [loadingMore, goal, period, prefs, seenTitles, rawMeals]);
 
   useEffect(() => {
-    if (meals.length > 0 && safeIndex >= meals.length - 1) {
+    // Endless-scroll feel: start loading the next dishes while the user is still 4 cards away from the end
+    if (meals.length > 0 && safeIndex >= meals.length - 4) {
       const raf = requestAnimationFrame(() => {
         void loadMoreMeal();
       });

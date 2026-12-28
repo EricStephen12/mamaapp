@@ -16,7 +16,10 @@ interface RawBackendVideo {
 }
 
 const CACHED_SEED = cachedSeedRaw as Record<string, RawBackendVideo[]>;
-const localWebVideoCache = new Map<string, { items: RawBackendVideo[]; ts: number }>();
+const localWebVideoCache = new Map<
+  string,
+  { items: RawBackendVideo[]; ts: number; page?: number }
+>();
 const WEB_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
 /**
@@ -113,7 +116,31 @@ function lookupSeedOrLocalCache(
   const excludeSet = new Set(excludeIds || []);
   const unseen = pool.filter((v) => !v.id || !excludeSet.has(v.id));
   const seen = pool.filter((v) => v.id && excludeSet.has(v.id));
+  // Shuffle unseen so repeat visitors and different users don't all land on the same first clip
+  for (let i = unseen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [unseen[i], unseen[j]] = [unseen[j], unseen[i]];
+  }
   return unseen.length > 0 ? [...unseen, ...seen] : pool;
+}
+
+function countUnseen(pool: RawBackendVideo[], excludeIds?: string[]): number {
+  const excludeSet = new Set(excludeIds || []);
+  return pool.filter((v) => !v.id || !excludeSet.has(v.id)).length;
+}
+
+function mergePools(...lists: RawBackendVideo[][]): RawBackendVideo[] {
+  const seen = new Set<string>();
+  const out: RawBackendVideo[] = [];
+  for (const list of lists) {
+    for (const v of list) {
+      const key = v.id || v.videoUrl || '';
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(v);
+    }
+  }
+  return out.slice(0, 40);
 }
 
 function toSafeVideo(v: RawBackendVideo) {
@@ -135,7 +162,8 @@ function toSafeVideo(v: RawBackendVideo) {
 async function tryDirectRapidApiVideo(
   dish: string,
   goal: string,
-  mode: string
+  mode: string,
+  page = 0
 ): Promise<RawBackendVideo[]> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return [];
@@ -150,12 +178,16 @@ async function tryDirectRapidApiVideo(
   else if (goal === 'muscle_gym') query += ' high protein';
   else if (goal === 'reduce_weight') query += ' healthy low calorie';
   else query += ' recipe';
+  // Rotate query wording + paginate so each refill brings genuinely NEW clips, not the same top 12
+  const variants = ['', ' easy', ' how to make', ' homemade', ' step by step', ' quick'];
+  query += variants[page % variants.length];
+  const cursor = page * 30;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(
-      `https://${host}${searchPath}?keywords=${encodeURIComponent(query)}&count=12&cursor=0`,
+      `https://${host}${searchPath}?keywords=${encodeURIComponent(query)}&count=30&cursor=${cursor}`,
       {
         headers: {
           'x-rapidapi-key': key,
@@ -201,9 +233,6 @@ async function tryDirectRapidApiVideo(
         coverUrl: String(v.cover || v.origin_cover || ''),
         author: { unique_id: v.author?.unique_id },
       }));
-    if (mapped.length > 0) {
-      localWebVideoCache.set(normalizeDishKey(dish), { items: mapped, ts: Date.now() });
-    }
     return mapped;
   } catch (err) {
     const e = err as { message?: string; cause?: { code?: string } };
@@ -337,17 +366,30 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Live RapidAPI direct call when backend is unavailable or empty (cache result for 36h!)
-    if (!isCacheOnly && (!backendSuccess || candidates.length === 0) && process.env.RAPIDAPI_KEY) {
-      const direct = await tryDirectRapidApiVideo(dish, goal, mode);
-      if (direct.length > 0) {
-        candidates = direct;
-        backendSuccess = true;
-        usedCache = false;
-        localWebVideoCache.set(normalizeDishKey(dish), {
-          items: direct,
-          ts: Date.now(),
-        });
+    // 3. Live RapidAPI Pro: first fill when empty, and AUTO-REFILL with a new page/query
+    // whenever this user has seen almost every clip in the cached pool (keeps the feed fresh, not repeated).
+    const dishKey = normalizeDishKey(dish);
+    if (!isCacheOnly && process.env.RAPIDAPI_KEY) {
+      const existing = localWebVideoCache.get(dishKey);
+      const basePool = filterFreshVideos(existing?.items || candidates);
+      const unseenCount = countUnseen(basePool, excludeIds);
+      const needsRefill = basePool.length === 0 || unseenCount < 3 || forceRefresh;
+      if (needsRefill) {
+        const nextPage = basePool.length === 0 ? 0 : (existing?.page ?? 0) + 1;
+        const direct = await tryDirectRapidApiVideo(dish, goal, mode, nextPage);
+        if (direct.length > 0) {
+          const merged = mergePools(direct, basePool);
+          localWebVideoCache.set(dishKey, { items: merged, ts: Date.now(), page: nextPage });
+          candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
+          backendSuccess = candidates.length > 0;
+          usedCache = false;
+        } else if (basePool.length > 0) {
+          candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
+          backendSuccess = candidates.length > 0;
+        }
+      } else if (candidates.length === 0) {
+        candidates = lookupSeedOrLocalCache(dish, excludeIds, false);
+        backendSuccess = candidates.length > 0;
       }
     }
 
