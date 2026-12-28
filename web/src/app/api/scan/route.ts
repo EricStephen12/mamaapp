@@ -439,13 +439,20 @@ export async function POST(req: NextRequest) {
 
     const maxItems = WEB_AI_CONFIG.scanMaxItems;
     const systemPrompt = [
-      'You are Mama, an accurate kitchen ingredient & food vision assistant.',
+      'You are Mama, a practical kitchen, grocery, and food vision assistant.',
       `User goal: ${goalLabel}. Scan mode: ${target}.`,
-      'Recognize both global and regional West African / Caribbean / Asian staples accurately (e.g. ugu/fluted pumpkin leaves, ata rodo/scotch bonnet, ripe/unripe plantain, yam, egusi, smoked fish, palm oil, garri, beans, eggs, chicken, herbs).',
-      'CRITICAL RULE: If the image is dark, blurry, blank, a person, a wall, a screen, or does NOT clearly show real food or kitchen ingredients, you MUST return {"isFood":false,"dishName":"No food detected","detectedItems":[],"pantryItems":[],"goalFitScore":0,"goalDelta":0,"proteinEstimate":"0g","impactTag":"Not Food","quickFixTip":"Point the camera at well-lit ingredients or food.","mamaVerdict":"No clear food or ingredients spotted — turn on a light and point straight at your kitchen items."}.',
-      `Only if real food/ingredients are clearly visible, identify up to ${maxItems} distinct items and ALWAYS estimate a practical quantity for each item (e.g. "6 large", "4 medium", "1 bunch", "~500g", "half carton", "3 fingers"). Return strict JSON (no markdown fences):`,
-      '{"isFood":true,"dishName":"Kitchen Ingredients","detectedItems":["Eggs","Roma Tomatoes"],"pantryItems":[{"name":"Eggs","quantity":"6 large","category":"proteins","spoilDays":14},{"name":"Roma Tomatoes","quantity":"4 medium","category":"freshProduce","spoilDays":4}],"goalFitScore":85,"goalDelta":34,"proteinEstimate":"~32g protein","impactTag":"Strong Fit","quickFixTip":"...","mamaVerdict":"1 short sentence, zero emojis"}',
+      'Treat ALL edible food, raw produce, cooked dishes, spices, drinks, AND packaged groceries as valid food (isFood: true) — including bags, packets, sachets, boxes, cartons, tins, cans, jars, bottles, cooking oils, seasoning cubes, egg crates, wrapped bread, frozen bags, and labeled containers.',
+      'Read package labels, brand names (e.g. Indomie, Golden Penny, Peak, Titus, Gino, Maggi, Knorr, Heinz, Kellogg, Goya), shapes, and colors to identify what grocery or ingredient is inside.',
+      'Recognize both global and regional West African / Caribbean / Asian staples accurately (e.g. ugu/fluted pumpkin leaves, ata rodo/scotch bonnet, ripe/unripe plantain, yam, egusi, smoked fish, palm oil, garri, semovita, beans, eggs, chicken, rice, pasta, noodles, herbs).',
+      "IMPORTANT: Still return isFood: true even if indoor lighting is dim, slightly blurry, angled, held in a person's hand, sitting on a desk/counter/fridge/bag, or displayed on a screen — extract every food or grocery item you can reasonably identify.",
+      'ONLY return {"isFood":false,"dishName":"No food detected","detectedItems":[],"pantryItems":[],"goalFitScore":0,"goalDelta":0,"proteinEstimate":"0g","impactTag":"Not Food","quickFixTip":"Point the camera at any food, grocery pack, or ingredient.","mamaVerdict":"No food or groceries spotted — point at any ingredient, pack, tin, or dish."} when there is genuinely ZERO food, drink, spice, or grocery package anywhere in the entire image (such as a completely pitch-black frame, empty wall/ceiling, or a room with no food or groceries at all).',
+      `Identify up to ${maxItems} distinct items and ALWAYS estimate a practical quantity for each item (e.g. "6 large", "4 medium", "1 pack", "1 tin", "1 bottle", "1 bunch", "~500g", "half carton", "3 fingers"). Return strict JSON (no markdown fences):`,
+      '{"isFood":true,"dishName":"Kitchen Ingredients","detectedItems":["Eggs","Tomato Paste"],"pantryItems":[{"name":"Eggs","quantity":"6 large","category":"proteins","spoilDays":14},{"name":"Tomato Paste","quantity":"1 tin","category":"pantryStaples","spoilDays":90}],"goalFitScore":85,"goalDelta":34,"proteinEstimate":"~32g protein","impactTag":"Strong Fit","quickFixTip":"...","mamaVerdict":"1 short sentence, zero emojis"}',
     ].join(' ');
+
+    const userPromptText = hint
+      ? `Identify every food item, raw ingredient, spice, drink, or packaged grocery (packs, tins, bags, bottles, cartons) visible in this ${target} photo (user note: ${hint}) and estimate practical quantities.`
+      : `Identify every food item, raw ingredient, spice, drink, or packaged grocery (packs, tins, bags, bottles, cartons) visible in this ${target} photo and estimate practical quantities.`;
 
     if (rawImg) {
       // 1. Try primary Mama backend (Neon Postgres + server-side scan counter)
@@ -468,9 +475,7 @@ export async function POST(req: NextRequest) {
             imageBase64: rawImg,
             systemPrompt,
             maxTokens: WEB_AI_CONFIG.scanMaxTokens,
-            userPrompt: hint
-              ? `Analyze this ${target} photo (user note: ${hint}) and estimate quantities for each ingredient. Reject with isFood:false if no food is clearly visible.`
-              : `Analyze this ${target} photo and estimate quantities for each ingredient. Reject with isFood:false if dark, blank, or not food.`,
+            userPrompt: userPromptText,
           }),
           signal: controller.signal,
           cache: 'no-store',
@@ -550,14 +555,26 @@ export async function POST(req: NextRequest) {
             ipScansUsed?: number;
             globalScansUsed?: number;
           };
-          const r = json?.result;
-          if (r && r.isFood === false) {
+          const r = json?.result as (Partial<VisionScanResult> & {
+            items?: unknown;
+            ingredients?: unknown;
+          }) | undefined;
+          const upstreamNormalized = r
+            ? normalizePantryItems(
+                r.pantryItems ?? r.items ?? r.ingredients,
+                r.detectedItems,
+                maxItems
+              )
+            : { detectedItems: [], pantryItems: [] };
+          const hasDetectedItems = upstreamNormalized.pantryItems.length > 0;
+
+          if (r && r.isFood === false && !hasDetectedItems) {
             return attachGuestCookie(
               NextResponse.json(
                 {
                   error:
                     r.mamaVerdict ||
-                    'No clear food or ingredients spotted in that photo — turn on a light and point straight at your kitchen items.',
+                    'No food or groceries spotted in that photo — point closer at your ingredients, packs, or plate.',
                   notFood: true,
                   scansUsed: currentScansUsed,
                   scansRemaining: isPro ? 999 : Math.max(0, limit - currentScansUsed),
@@ -568,11 +585,10 @@ export async function POST(req: NextRequest) {
           }
           if (
             r &&
-            ((typeof r.dishName === 'string' && r.dishName.trim()) ||
-              (Array.isArray(r.pantryItems) && r.pantryItems.length > 0) ||
-              (Array.isArray(r.detectedItems) && r.detectedItems.length > 0))
+            (hasDetectedItems ||
+              (r.isFood !== false && typeof r.dishName === 'string' && r.dishName.trim()))
           ) {
-            const normalized = normalizePantryItems(r.pantryItems, r.detectedItems, maxItems);
+            const normalized = upstreamNormalized;
             const fallbackTitle =
               target === 'ingredients'
                 ? 'Kitchen Ingredients'
@@ -623,24 +639,31 @@ export async function POST(req: NextRequest) {
       const directDataUrl = rawImg.startsWith('data:')
         ? rawImg
         : `data:image/jpeg;base64,${rawImg}`;
-      const directOutcome = await callServerOpenRouterJsonDetailed<Partial<VisionScanResult>>({
+      const directOutcome = await callServerOpenRouterJsonDetailed<
+        Partial<VisionScanResult> & { items?: unknown; ingredients?: unknown }
+      >({
         systemPrompt,
-        userPrompt: hint
-          ? `Analyze this ${target} photo (user note: ${hint}) and estimate quantities for each visible ingredient. Reject with isFood:false if no food is clearly visible.`
-          : `Analyze this ${target} photo and estimate quantities for each visible ingredient. Reject with isFood:false if dark, blank, or not food.`,
+        userPrompt: userPromptText,
         imageDataUrl: directDataUrl,
         maxTokens: WEB_AI_CONFIG.scanMaxTokens,
       });
 
       const directVision = directOutcome.data;
       if (directVision) {
-        if (directVision.isFood === false) {
+        const normalized = normalizePantryItems(
+          directVision.pantryItems ?? directVision.items ?? directVision.ingredients,
+          directVision.detectedItems,
+          maxItems
+        );
+        const hasDetectedItems = normalized.pantryItems.length > 0;
+
+        if (directVision.isFood === false && !hasDetectedItems) {
           return attachGuestCookie(
             NextResponse.json(
               {
                 error:
                   directVision.mamaVerdict ||
-                  'No clear food or ingredients spotted in that photo — point your camera at well-lit food and try again.',
+                  'No food or groceries spotted in that photo — point closer at your ingredients, packs, or plate.',
                 notFood: true,
                 scansUsed: currentScansUsed,
                 scansRemaining: isPro ? 999 : Math.max(0, limit - currentScansUsed),
@@ -650,15 +673,11 @@ export async function POST(req: NextRequest) {
           );
         }
         if (
-          (typeof directVision.dishName === 'string' && directVision.dishName.trim()) ||
-          (Array.isArray(directVision.pantryItems) && directVision.pantryItems.length > 0) ||
-          (Array.isArray(directVision.detectedItems) && directVision.detectedItems.length > 0)
+          hasDetectedItems ||
+          (directVision.isFood !== false &&
+            typeof directVision.dishName === 'string' &&
+            directVision.dishName.trim())
         ) {
-          const normalized = normalizePantryItems(
-            directVision.pantryItems,
-            directVision.detectedItems,
-            maxItems
-          );
           const fallbackTitle =
             target === 'ingredients'
               ? 'Kitchen Ingredients'

@@ -55,8 +55,8 @@ async function inspectAndCompressFrame(
   const canvas = document.createElement('canvas');
   const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
-  const maxDim = 768;
-  const scale = Math.min(1, maxDim / Math.max(srcW || 768, srcH || 768));
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(srcW || 1024, srcH || 1024));
   canvas.width = Math.max(16, Math.round((srcW || 640) * scale));
   canvas.height = Math.max(16, Math.round((srcH || 480) * scale));
   const ctx = canvas.getContext('2d');
@@ -81,8 +81,8 @@ async function inspectAndCompressFrame(
         const mean = sum / samples;
         const variance = Math.max(0, sumSq / samples - mean * mean);
         const stdDev = Math.sqrt(variance);
-        if (mean < 20) tooDark = true;
-        else if (mean > 248 || stdDev < 7.5) tooBlank = true;
+        if (mean < 8) tooDark = true;
+        else if (mean > 252 || stdDev < 3.5) tooBlank = true;
       }
     } catch {
       // ignore canvas readback errors
@@ -90,7 +90,7 @@ async function inspectAndCompressFrame(
   }
 
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', 0.72),
+    dataUrl: canvas.toDataURL('image/jpeg', 0.78),
     tooDark,
     tooBlank,
   };
@@ -200,6 +200,16 @@ export function CameraHomeScreen({
     };
   }, []);
 
+  // Ensure live stream stays bound to <video> across any preview state transitions
+  useEffect(() => {
+    if (cameraActive && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive, previewUrl]);
+
   function openExistingPantryEditor() {
     setRows(toEditableRows(pantryItems));
     setOpenedFromScan(false);
@@ -305,6 +315,7 @@ export function CameraHomeScreen({
       }
 
       setRows(toEditableRows(Array.from(mergedMap.values())));
+      setPreviewUrl('');
       setOpenedFromScan(true);
       setScanNote(
         json.result.mamaVerdict ||
@@ -607,20 +618,8 @@ export function CameraHomeScreen({
           boxShadow: '0 0 80px rgba(0, 0, 0, 0.65)',
         }}
       >
-        {/* 1. LIVE CAMERA OR PREVIEW LAYER */}
-        {previewUrl ? (
-          <img
-            src={previewUrl}
-            alt="Kitchen capture"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-            }}
-          />
-        ) : cameraActive ? (
+        {/* 1. LIVE CAMERA OR PREVIEW LAYER (Keep <video> mounted so stream never detaches after a scan) */}
+        {cameraActive ? (
           <video
             ref={videoRef}
             playsInline
@@ -635,7 +634,7 @@ export function CameraHomeScreen({
               objectFit: 'cover',
             }}
           />
-        ) : (
+        ) : !previewUrl ? (
           <div
             style={{
               position: 'absolute',
@@ -663,6 +662,20 @@ export function CameraHomeScreen({
               {cameraUnavailable ? 'Scan your kitchen' : 'Opening camera...'}
             </strong>
           </div>
+        ) : null}
+
+        {previewUrl && (
+          <img
+            src={previewUrl}
+            alt="Kitchen capture"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+            }}
+          />
         )}
 
         <div

@@ -46,8 +46,8 @@ async function inspectAndCompressFrame(
   const canvas = document.createElement('canvas');
   const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
-  const maxDim = 640;
-  const scale = Math.min(1, maxDim / Math.max(srcW || 640, srcH || 640));
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(srcW || 1024, srcH || 1024));
   canvas.width = Math.max(16, Math.round((srcW || 640) * scale));
   canvas.height = Math.max(16, Math.round((srcH || 480) * scale));
   const ctx = canvas.getContext('2d');
@@ -72,8 +72,8 @@ async function inspectAndCompressFrame(
         const mean = sum / samples;
         const variance = Math.max(0, sumSq / samples - mean * mean);
         const stdDev = Math.sqrt(variance);
-        if (mean < 22) tooDark = true;
-        else if (mean > 247 || stdDev < 8.5) tooBlank = true;
+        if (mean < 8) tooDark = true;
+        else if (mean > 252 || stdDev < 3.5) tooBlank = true;
       }
     } catch {
       // ignore
@@ -81,7 +81,7 @@ async function inspectAndCompressFrame(
   }
 
   return {
-    dataUrl: canvas.toDataURL('image/jpeg', 0.64),
+    dataUrl: canvas.toDataURL('image/jpeg', 0.78),
     tooDark,
     tooBlank,
   };
@@ -169,6 +169,15 @@ export function VisionScanModal({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (cameraActive && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive, previewUrl]);
 
   async function runScan(dataUrl: string, hint: string) {
     setAnalyzing(true);
@@ -365,24 +374,13 @@ export function VisionScanModal({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 1. FULL-BLEED BACKGROUND LAYER (Photo, Live Camera, or Calm Mama Backdrop) */}
-        {previewUrl ? (
-          <img
-            src={previewUrl}
-            alt="Scanned food"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-            }}
-          />
-        ) : cameraActive ? (
+        {/* 1. FULL-BLEED BACKGROUND LAYER (Keep <video> mounted so stream stays attached across retries) */}
+        {cameraActive ? (
           <video
             ref={videoRef}
             playsInline
             muted
+            autoPlay
             onLoadedData={() => setCameraReady(true)}
             style={{
               position: 'absolute',
@@ -392,7 +390,7 @@ export function VisionScanModal({
               objectFit: 'cover',
             }}
           />
-        ) : (
+        ) : !previewUrl ? (
           <div
             style={{
               position: 'absolute',
@@ -421,6 +419,20 @@ export function VisionScanModal({
               Tap the shutter button below to snap or choose a photo of your plate.
             </span>
           </div>
+        ) : null}
+
+        {previewUrl && (
+          <img
+            src={previewUrl}
+            alt="Scanned food"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+            }}
+          />
         )}
 
         {/* Top subtle gradient for header legibility */}

@@ -3,17 +3,20 @@ import { WEB_AI_CONFIG } from '@/lib/server/aiConfig';
 import cachedSeedRaw from '@/lib/server/cachedVideoSeed.json';
 import { BACKEND_URL, isAllowedVideoUrl } from '@/lib/server/mamaBackend';
 import { isGoalId } from '@/lib/server/catalog';
+import {
+  buildTikTokSearchQueries,
+  filterAndRankByDishRelevance,
+  isTikTokUrlExpired,
+  MENU_FLUFF_REGEX,
+  type RankedBackendVideo,
+  type RawTikTokApiVideo,
+} from '@/lib/server/videoRelevance';
 
 export const dynamic = 'force-dynamic';
 
 let backendCooldownUntil = 0;
 
-interface RawBackendVideo {
-  id?: string;
-  videoUrl?: string;
-  coverUrl?: string;
-  author?: { unique_id?: string };
-}
+type RawBackendVideo = RankedBackendVideo;
 
 const CACHED_SEED = cachedSeedRaw as Record<string, RawBackendVideo[]>;
 const localWebVideoCache = new Map<
@@ -37,7 +40,8 @@ function getEdgeCache(): EdgeCacheLike | null {
 }
 
 function buildEdgeCacheUrl(dishKey: string): string {
-  return `https://edge-cache.mamadish.pro/video-pool/v2/${encodeURIComponent(dishKey)}`;
+  // v3: caption-verified food relevance pool
+  return `https://edge-cache.mamadish.pro/video-pool/v3/${encodeURIComponent(dishKey)}`;
 }
 
 async function readEdgeVideoPool(
@@ -90,22 +94,6 @@ function getCleanRapidApiKey(): string {
   return (process.env.RAPIDAPI_KEY || '').trim().replace(/^['"]|['"]$/g, '').trim();
 }
 
-/**
- * TikTok signed CDN URLs embed their Unix expiry timestamp in hex right before `/video/`.
- * Example: https://v19.tiktokcdn.com/<sig>/6b33bb01/video/...
- * Reject any expired (or nearly expired) link so Cloudflare/browser never streams a 403 URL.
- */
-function isTikTokUrlExpired(url: string): boolean {
-  if (!url) return true;
-  const match = url.match(/\/([0-9a-f]{8})\/video\//i);
-  if (!match) return false;
-  const expSec = parseInt(match[1], 16);
-  if (!Number.isFinite(expSec) || expSec < 1_700_000_000 || expSec > 2_200_000_000) {
-    return false;
-  }
-  return expSec * 1000 <= Date.now() + 5 * 60 * 1000;
-}
-
 function filterFreshVideos(list: RawBackendVideo[]): RawBackendVideo[] {
   return list.filter((v) => Boolean(v?.videoUrl && !isTikTokUrlExpired(v.videoUrl)));
 }
@@ -114,10 +102,8 @@ function normalizeDishKey(dishName: string): string {
   return (
     dishName
       .toLowerCase()
-      .replace(
-        /\b(mama'?s|smoky|party|special|ultimate|classic|quick|easy|authentic|homemade|delicious|crispy|spicy|sizzled|warm|fresh|street|style|bowl|plate|skillet|one-?pan|1-?pan|with|and)\b/gi,
-        ' '
-      )
+      .replace(MENU_FLUFF_REGEX, ' ')
+      .replace(/\b(with|and)\b/gi, ' ')
       .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim() || dishName.toLowerCase().trim()
@@ -138,7 +124,6 @@ function lookupSeedOrLocalCache(
     pool = filterFreshVideos(CACHED_SEED[norm]);
   }
 
-  // Token-overlap match against seeded Neon video_cache entries only in cache-only mode
   if (allowStaticSeed && pool.length === 0) {
     const SYNONYMS: Record<string, string[]> = {
       dodo: ['plantain'],
@@ -184,8 +169,9 @@ function lookupSeedOrLocalCache(
   const excludeSet = new Set(excludeIds || []);
   const unseen = pool.filter((v) => !v.id || !excludeSet.has(v.id));
   const seen = pool.filter((v) => v.id && excludeSet.has(v.id));
-  // Shuffle unseen so repeat visitors and different users don't all land on the same first clip
-  for (let i = unseen.length - 1; i > 0; i--) {
+  // Only shuffle within the top 5 highest-relevance unseen matches so weaker tail clips never jump ahead
+  const topWindow = Math.min(5, unseen.length);
+  for (let i = topWindow - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [unseen[i], unseen[j]] = [unseen[j], unseen[i]];
   }
@@ -208,7 +194,7 @@ function mergePools(...lists: RawBackendVideo[][]): RawBackendVideo[] {
       out.push(v);
     }
   }
-  return out.slice(0, 40);
+  return out.slice(0, 24);
 }
 
 function toSafeVideo(v: RawBackendVideo) {
@@ -227,33 +213,16 @@ function toSafeVideo(v: RawBackendVideo) {
   };
 }
 
-async function fetchRapidApiVideosOnce(
+async function fetchRapidApiQueryRaw(
+  key: string,
+  host: string,
+  searchPath: string,
+  query: string,
+  cursor: number,
+  count: number,
   dish: string,
-  goal: string,
-  mode: string,
-  page = 0,
-  count = 30
+  ingredients?: string[]
 ): Promise<RawBackendVideo[]> {
-  const key = getCleanRapidApiKey();
-  if (!key) return [];
-  const host =
-    (process.env.RAPIDAPI_TIKTOK_HOST || '').trim().replace(/^['"]|['"]$/g, '') ||
-    'tiktok-download-video1.p.rapidapi.com';
-  const searchPath =
-    (process.env.RAPIDAPI_TIKTOK_SEARCH_PATH || '').trim().replace(/^['"]|['"]$/g, '') ||
-    (host.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
-
-  let query = dish;
-  if (mode === 'outside') query += ' healthy food order';
-  else if (goal === 'clear_skin') query += ' healthy clear skin meal';
-  else if (goal === 'muscle_gym') query += ' high protein';
-  else if (goal === 'reduce_weight') query += ' healthy low calorie';
-  else query += ' recipe';
-  // Rotate query wording + paginate so each refill brings genuinely NEW clips, not the same top 12
-  const variants = ['', ' easy', ' how to make', ' homemade', ' step by step', ' quick'];
-  query += variants[page % variants.length];
-  const cursor = page * 30;
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), count > 12 ? 12000 : 9000);
   try {
@@ -271,52 +240,68 @@ async function fetchRapidApiVideosOnce(
     if (!res.ok) return [];
     const json = (await res.json()) as {
       code?: number;
-      data?: {
-        videos?: Array<{
-          video_id?: string;
-          aweme_id?: string;
-          play?: string;
-          wmplay?: string;
-          cover?: string;
-          origin_cover?: string;
-          is_ad?: boolean;
-          images?: unknown[];
-          duration?: number;
-          author?: { unique_id?: string };
-        }>;
-      };
+      data?: { videos?: RawTikTokApiVideo[] };
     };
     const list = json?.data?.videos;
     if (!Array.isArray(list)) return [];
-    const mapped = list
-      .filter((v) => {
-        if (v.is_ad) return false;
-        if (Array.isArray(v.images) && v.images.length > 0) return false;
-        const playUrl = String(v.play || v.wmplay || '');
-        if (!playUrl || /\.mp3(\?|$)/i.test(playUrl)) return false;
-        if (isTikTokUrlExpired(playUrl)) return false;
-        if (typeof v.duration === 'number' && v.duration > 0 && v.duration < 4) return false;
-        return true;
-      })
-      .map((v) => ({
-        id: String(v.video_id || v.aweme_id || ''),
-        videoUrl: String(v.play || v.wmplay || ''),
-        coverUrl: String(v.cover || v.origin_cover || ''),
-        author: { unique_id: v.author?.unique_id },
-      }));
-    return mapped;
+    return filterAndRankByDishRelevance(list, dish, ingredients);
   } catch (err) {
     const e = err as { name?: string; message?: string; cause?: { code?: string } };
     console.warn('[api/video] Direct RapidAPI failed:', e?.cause?.code || e?.message);
-    // Slow response under load: retry once with a smaller, faster page
     if (count > 12 && (e?.name === 'AbortError' || /abort/i.test(e?.message || ''))) {
       clearTimeout(timer);
-      return fetchRapidApiVideosOnce(dish, goal, mode, page, 12);
+      return fetchRapidApiQueryRaw(key, host, searchPath, query, cursor, 12, dish, ingredients);
     }
     return [];
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchRapidApiVideosOnce(
+  dish: string,
+  goal: string,
+  mode: string,
+  page = 0,
+  count = 30,
+  ingredients?: string[]
+): Promise<RawBackendVideo[]> {
+  const key = getCleanRapidApiKey();
+  if (!key) return [];
+  const host =
+    (process.env.RAPIDAPI_TIKTOK_HOST || '').trim().replace(/^['"]|['"]$/g, '') ||
+    'tiktok-download-video1.p.rapidapi.com';
+  const searchPath =
+    (process.env.RAPIDAPI_TIKTOK_SEARCH_PATH || '').trim().replace(/^['"]|['"]$/g, '') ||
+    (host.includes('tiktok-download-video1') ? '/feedSearch' : '/feed/search');
+
+  const queries = buildTikTokSearchQueries(dish, goal, mode, page);
+  const cursor = page * 30;
+
+  const first = await fetchRapidApiQueryRaw(
+    key,
+    host,
+    searchPath,
+    queries[0],
+    cursor,
+    count,
+    dish,
+    ingredients
+  );
+  if (first.length >= 4 || queries.length < 2) {
+    return first;
+  }
+  const second = await fetchRapidApiQueryRaw(
+    key,
+    host,
+    searchPath,
+    queries[1],
+    cursor,
+    count,
+    dish,
+    ingredients
+  );
+  return mergePools(first, second);
 }
 
 // Share one in-flight search per dish+page so parallel prefetches never duplicate RapidAPI calls
@@ -326,12 +311,13 @@ function tryDirectRapidApiVideo(
   dish: string,
   goal: string,
   mode: string,
-  page = 0
+  page = 0,
+  ingredients?: string[]
 ): Promise<RawBackendVideo[]> {
   const key = `${normalizeDishKey(dish)}::${goal}::${mode}::${page}`;
   const existing = rapidApiInFlight.get(key);
   if (existing) return existing;
-  const job = fetchRapidApiVideosOnce(dish, goal, mode, page).finally(() => {
+  const job = fetchRapidApiVideosOnce(dish, goal, mode, page, 30, ingredients).finally(() => {
     rapidApiInFlight.delete(key);
   });
   rapidApiInFlight.set(key, job);
@@ -351,6 +337,7 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => ({}))) as {
       dish?: string;
+      ingredients?: string[];
       goal?: string;
       mode?: string;
       forceRefresh?: boolean;
@@ -361,6 +348,12 @@ export async function POST(req: NextRequest) {
     if (!dish) {
       return NextResponse.json({ success: false, error: 'Missing dish name' }, { status: 400 });
     }
+    const ingredients = Array.isArray(body.ingredients)
+      ? body.ingredients
+          .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+          .map((s) => s.trim().slice(0, 48))
+          .slice(0, 5)
+      : undefined;
 
     if (WEB_AI_CONFIG.videoProviderMode === 'owned_mp4') {
       const ownedBase = (process.env.OWNED_VIDEO_BASE_URL || '').trim().replace(/\/$/, '');
@@ -398,7 +391,6 @@ export async function POST(req: NextRequest) {
       : undefined;
 
     // 1. Instant L1 memory + Cloudflare Edge Cache (`caches.default`) lookup.
-    // Never fall back to expired static seed URLs that 403 on TikTok CDN.
     const dishKey = normalizeDishKey(dish);
     const forceRefresh = !isCacheOnly && Boolean(body.forceRefresh);
     let videoSource: 'memory_cache' | 'edge_cache' | 'backend' | 'edge_rapidapi' | 'none' = 'none';
@@ -428,8 +420,6 @@ export async function POST(req: NextRequest) {
       : 'missing_rapidapi_key';
 
     // 2. Shared DB cache / backend check on Render.
-    // If Cloudflare has its own RAPIDAPI_KEY, cap backend cache check at 1.4s so a sleeping Render never stalls playback.
-    // If Cloudflare does NOT have RAPIDAPI_KEY yet, allow 11s so Render can wake up and fetch live.
     if (candidates.length === 0 && Date.now() >= backendCooldownUntil) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), hasEdgeRapidApi ? 1400 : 11000);
@@ -439,6 +429,7 @@ export async function POST(req: NextRequest) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             dish,
+            ingredients,
             goal,
             mode,
             forceRefresh,
@@ -492,7 +483,7 @@ export async function POST(req: NextRequest) {
       const needsRefill = basePool.length === 0 || unseenCount < 3 || forceRefresh;
       if (needsRefill) {
         const nextPage = basePool.length === 0 ? 0 : (existing?.page ?? 0) + 1;
-        const direct = await tryDirectRapidApiVideo(dish, goal, mode, nextPage);
+        const direct = await tryDirectRapidApiVideo(dish, goal, mode, nextPage, ingredients);
         if (direct.length > 0) {
           const merged = mergePools(direct, basePool);
           const entry = { items: merged, ts: Date.now(), page: nextPage };

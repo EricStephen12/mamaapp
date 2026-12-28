@@ -117,7 +117,7 @@ export async function generateLiveAiMeals(opts: {
     `Generate exactly ${count} DISTINCT, real, mouth-watering home-cooked dishes tailored to someone living in ${country.name} (${country.id}).`,
     geoInstruction,
     pantryOrBudgetInstruction,
-    'Keep dish titles clean, natural, and highly searchable on TikTok (3 to 6 words, e.g. "Honey Chipotle Chicken Bowl", "Dodo and Peppered Eggs", "Smoky Party Jollof Chicken", "Egg Fried Rice") so cooking video search matches 100%.',
+    'CRITICAL TITLE RULE: Name ONE focused, real everyday dish per card using the exact name people search on TikTok (2 to 5 words max, e.g. "Boiled Yam and Egg Sauce", "Nigerian Egg Sauce", "Asaro Yam Porridge", "Party Jollof Rice", "Crispy Fried Yam", "Egg Fried Rice", "Garlic Butter Chicken"). NEVER put meal-time filler words like "Breakfast", "Lunch", "Dinner", "Snack", or "Bowl" inside the dish title, NEVER invent artificial names like "Tatashe Egg Scramble", and NEVER mash two separate dishes together with "&".',
     `Goal: ${goalLabel} — ${GOAL_RULES[opts.goal]}`,
     periodInstruction,
     cuisineInstruction,
@@ -148,9 +148,9 @@ export async function generateLiveAiMeals(opts: {
   const parsed = await callServerOpenRouterJson<{ meals?: RawAiMeal[] }>({
     systemPrompt,
     userPrompt: `Create ${count} fresh ${goalLabel} dishes for a user in ${country.name} (seed ${Date.now() % 100000}).`,
-    maxTokens: count <= 2 ? 620 : 1350,
-    temperature: 0.9,
-    timeoutMs: 9500,
+    maxTokens: count <= 3 ? 820 : 1300,
+    temperature: 0.85,
+    timeoutMs: 12000,
   });
 
   if (!parsed || !Array.isArray(parsed.meals) || parsed.meals.length === 0) {

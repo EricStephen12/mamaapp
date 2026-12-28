@@ -527,11 +527,10 @@ export async function buildSharedKitchenFeed(
 
   scored.sort((a, b) => b.totalScore - a.totalScore);
   const matching = scored.filter((s) => s.hasMatch).map((s) => s.meal);
-  const remainder = scored.filter((s) => !s.hasMatch).map((s) => s.meal);
 
   return {
     mode: 'pantry',
     liveCount: liveMeals.length,
-    meals: matching.length > 0 ? [...matching, ...remainder.slice(0, 4)] : scored.map((s) => s.meal),
+    meals: matching.length > 0 ? matching : scored.map((s) => s.meal),
   };
 }

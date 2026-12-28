@@ -380,6 +380,8 @@ export function FeedApp({
   const seenVideoIdsRef = useRef<string[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
+  const lastPrefetchDeckLenRef = useRef<number>(-1);
   const [rawMeals, setRawMeals] = useState<MealItem[]>(initialMeals);
   const [activeIndex, setActiveIndex] = useState(() => {
     if (!initialDishId) return 0;
@@ -1181,6 +1183,7 @@ export function FeedApp({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               dish: meal.title,
+              ingredients: meal.ingredients.slice(0, 4).map(([name]) => name),
               goal,
               forceRefresh,
               excludeIds: seenVideoIdsRef.current.slice(-60),
@@ -1422,6 +1425,7 @@ export function FeedApp({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dish: meal.title,
+          ingredients: meal.ingredients.slice(0, 4).map(([name]) => name),
           goal,
           cacheOnly: true,
         }),
@@ -1643,6 +1647,7 @@ export function FeedApp({
             return nextMap;
           });
           setRawMeals(json.meals);
+          lastPrefetchDeckLenRef.current = -1;
           setActiveIndex(0);
           if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
           if (!opts?.silentEcho) {
@@ -1715,27 +1720,50 @@ export function FeedApp({
     [goal, period, loadFeed]
   );
 
+  const loadMoreCtxRef = useRef({
+    feedMode,
+    goal,
+    period,
+    prefs,
+    pantryItems,
+    activeBudgetLocal,
+    seenTitles,
+    rawMeals,
+  });
+  loadMoreCtxRef.current = {
+    feedMode,
+    goal,
+    period,
+    prefs,
+    pantryItems,
+    activeBudgetLocal,
+    seenTitles,
+    rawMeals,
+  };
+
   const loadMoreMeal = useCallback(async () => {
-    if (loadingMore) return;
+    if (loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    const snap = loadMoreCtxRef.current;
     try {
       const res = await fetch('/api/feed/more', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: feedMode,
-          goal,
-          period,
-          country: prefs.country,
-          pantryItems: pantryItems.map((p) => p.name),
-          budgetLocal: feedMode === 'budget' ? activeBudgetLocal : null,
-          cuisineAnchor: prefs.cuisineAnchor,
-          cookingGear: prefs.cookingGear,
-          timeLimitMinutes: prefs.timeLimitMinutes,
-          favoriteStaples: prefs.favoriteStaples,
-          dietaryRestrictions: prefs.dietaryRestrictions,
+          mode: snap.feedMode,
+          goal: snap.goal,
+          period: snap.period,
+          country: snap.prefs.country,
+          pantryItems: snap.pantryItems.map((p) => p.name),
+          budgetLocal: snap.feedMode === 'budget' ? snap.activeBudgetLocal : null,
+          cuisineAnchor: snap.prefs.cuisineAnchor,
+          cookingGear: snap.prefs.cookingGear,
+          timeLimitMinutes: snap.prefs.timeLimitMinutes,
+          favoriteStaples: snap.prefs.favoriteStaples,
+          dietaryRestrictions: snap.prefs.dietaryRestrictions,
           seenTitles: Array.from(
-            new Set([...seenTitles, ...rawMeals.map((m) => m.title)])
+            new Set([...snap.seenTitles, ...snap.rawMeals.map((m) => m.title)])
           ).slice(-36),
         }),
       });
@@ -1757,25 +1785,36 @@ export function FeedApp({
             existing.add(k);
             return true;
           });
-          return additions.length > 0 ? [...prev, ...additions] : prev;
+          if (additions.length > 0) {
+            lastPrefetchDeckLenRef.current = -1;
+            return [...prev, ...additions];
+          }
+          return prev;
         });
       }
     } catch {
       // silent
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [loadingMore, goal, period, prefs, seenTitles, rawMeals]);
+  }, []);
 
   useEffect(() => {
-    // Endless-scroll feel: start loading the next dishes while the user is still 4 cards away from the end
-    if (meals.length > 0 && safeIndex >= meals.length - 4) {
+    if (cameraHomeOpen || feedLoading) return;
+    // Silently prefetch when 2 cards from the end (at most once per deck length so it never loops)
+    if (
+      meals.length > 0 &&
+      safeIndex >= Math.max(0, meals.length - 2) &&
+      lastPrefetchDeckLenRef.current !== meals.length
+    ) {
+      lastPrefetchDeckLenRef.current = meals.length;
       const raf = requestAnimationFrame(() => {
         void loadMoreMeal();
       });
       return () => cancelAnimationFrame(raf);
     }
-  }, [safeIndex, meals.length, loadMoreMeal]);
+  }, [cameraHomeOpen, feedLoading, safeIndex, meals.length, loadMoreMeal]);
 
   const stepSlide = useCallback(
     (delta: number) => {
@@ -5626,7 +5665,7 @@ export function FeedApp({
         </div>
       )}
 
-      {!feedLoading && loadingMore && (
+      {!feedLoading && loadingMore && safeIndex >= Math.max(0, meals.length - 1) && (
         <div className={styles.feedLoaderOverlay}>
           <MamaMascot size={24} pose="thinking" />
           <span>Finding another plate...</span>
