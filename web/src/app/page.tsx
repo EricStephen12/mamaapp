@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
-import { cookies, headers } from 'next/headers';
+import { headers } from 'next/headers';
 import { FeedApp } from '@/components/FeedApp';
-import { LandingHome } from '@/components/LandingHome';
 import {
   getAllCatalogMeals,
+  getGoalLabel,
   getMealsForGoal,
   GOALS,
   isGoalId,
@@ -35,15 +35,78 @@ interface HomeSearchParams extends SharedDishParams {
   q?: string;
   country?: string;
   scan?: string;
-  landing?: string;
 }
 
 interface HomeProps {
   searchParams: Promise<HomeSearchParams>;
 }
 
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({ searchParams }: HomeProps): Promise<Metadata> {
+  const [params, photoPool] = await Promise.all([
+    searchParams,
+    getDynamicFoodPhotoPool(),
+  ]);
   const origin = getCanonicalSiteUrl();
+  const shared = resolveSharedDishFromParams(params, origin, photoPool);
+
+  if (shared) {
+    const title = `${shared.meal.title} (${shared.meal.time} min · ${shared.goalLabel})`;
+    const description = `Cook ${shared.meal.title} in ${shared.meal.time} mins on Mama Dish. Get ingredients, steps, local cost, and swaps.`;
+    return {
+      title,
+      description,
+      alternates: getEnAlternates('/'),
+      openGraph: {
+        siteName: BRAND_NAME,
+        title: `${title} — ${BRAND_NAME}`,
+        description,
+        url: `${origin}/?goal=${encodeURIComponent(shared.goal)}&dish=${encodeURIComponent(
+          shared.meal.id
+        )}`,
+        type: shared.ogVideo ? 'video.other' : 'article',
+        images: [{ url: shared.ogImage, width: 1200, height: 630, alt: shared.meal.title }],
+        ...(shared.ogVideo
+          ? {
+              videos: [
+                {
+                  url: shared.ogVideo,
+                  secureUrl: shared.ogVideo,
+                  type: 'video/mp4',
+                  width: 720,
+                  height: 1280,
+                },
+              ],
+            }
+          : {}),
+      },
+      twitter: {
+        card: 'summary_large_image',
+        title: `${title} — ${BRAND_NAME}`,
+        description,
+        images: [shared.ogImage],
+      },
+    };
+  }
+
+  if (isGoalId(params.goal)) {
+    const gLabel = getGoalLabel(params.goal);
+    const title = `${gLabel} Meals & Recipes`;
+    const description = `Explore ${gLabel} meal ideas matched to your kitchen ingredients and budget on Mama Dish.`;
+    return {
+      title,
+      description,
+      alternates: getEnAlternates('/'),
+      openGraph: {
+        siteName: BRAND_NAME,
+        title: `${title} — ${BRAND_NAME}`,
+        description,
+        url: `${origin}/?goal=${encodeURIComponent(params.goal)}`,
+        type: 'website',
+        images: [{ url: BRAND_SOCIAL_IMAGE, width: 1200, height: 630, alt: title }],
+      },
+    };
+  }
+
   return {
     title: 'Mama Dish — Scan What You Have, See What You Can Cook',
     description:
@@ -76,24 +139,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootPage({ searchParams }: HomeProps) {
-  const [params, cookieStore] = await Promise.all([searchParams, cookies()]);
-
-  const hasAppParams = Boolean(
-    params.dish || params.goal || params.period || params.q || params.scan === '1'
-  );
-  const hasSavedPantryCookie = cookieStore.get('mama_has_pantry')?.value === '1';
-
-  // Fast, public, server-rendered landing page for search engines & first-time visitors
-  if (params.landing === '1' || (!hasAppParams && !hasSavedPantryCookie)) {
-    return <LandingHome />;
-  }
-
-  // Returning users with a saved pantry (or deep-linked app params) go straight to their feed
-  const [reqHeaders, user, photoPool] = await Promise.all([
+  const [params, reqHeaders, user, photoPool] = await Promise.all([
+    searchParams,
     headers(),
     getSessionUser(),
     getDynamicFoodPhotoPool(),
   ]);
+
   const origin = getCanonicalSiteUrl();
   const explicitCountry = normalizeCountryCode(params.country);
   const detectedCountry = explicitCountry || detectVisitorCountryFromHeaders(reqHeaders);

@@ -21,4 +21,20 @@ services:
       - key: RAPIDAPI_KEY
         sync: false
       - key: RAPIDAPI_TIKTOK_HOST
-        value: tiktok-video-no-watermark2.p.rapidapi.com
+        value: tiktok-download-video1.p.rapidapi.com
+      - key: ALLOW_LIVE_RAPIDAPI_SEARCH
+        value: "true"
+      - key: VIDEO_PROVIDER_MODE
+        value: rapidapi_cached_proxy
+      - key: RAPIDAPI_MIN_GAP_MS
+        value: "250"
+      - key: APP_ORIGIN
+        value: https://mamadish.pro
+      - key: FREE_SCAN_LIMIT
+        value: "2"
+      - key: DAILY_IP_SCAN_CAP
+        value: "40"
+      - key: DAILY_GLOBAL_SCAN_CAP
+        value: "100"
+      - key: MAMA_INTERNAL_PROXY_SECRET
+        sync: false   # same random 32+ char secret on both Render and web host
