@@ -16,7 +16,7 @@ function buildCopyHeaders(upstream: Response): Headers {
   if (!headers.get('content-type')) {
     headers.set('Content-Type', 'video/mp4');
   }
-  headers.set('Cache-Control', 'public, max-age=600');
+  headers.set('Cache-Control', 'public, max-age=3600');
   return headers;
 }
 
@@ -38,11 +38,14 @@ export async function GET(req: NextRequest) {
     };
     if (range) directHeaders.Range = range;
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
     const direct = await fetch(target.toString(), {
       method: 'GET',
       headers: directHeaders,
+      signal: controller.signal,
       cache: 'no-store',
-    });
+    }).finally(() => clearTimeout(timer));
 
     if ((direct.ok || direct.status === 206) && direct.body) {
       return new NextResponse(direct.body, {

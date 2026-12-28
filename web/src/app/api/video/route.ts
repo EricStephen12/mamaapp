@@ -185,7 +185,8 @@ async function tryDirectRapidApiVideo(
     }
     return mapped;
   } catch (err) {
-    console.warn('[api/video] Direct RapidAPI fallback failed:', (err as Error)?.message);
+    const e = err as { message?: string; cause?: { code?: string } };
+    console.warn('[api/video] Direct RapidAPI failed:', e?.cause?.code || e?.message);
     return [];
   } finally {
     clearTimeout(timer);
@@ -260,10 +261,12 @@ export async function POST(req: NextRequest) {
     let backendSuccess = candidates.length > 0;
     let backendReason = isCacheOnly ? 'cache_only' : 'unavailable';
 
-    // 2. If not in local cache, check Mama backend (passes cacheOnly so backend NEVER calls live RapidAPI in cache_only mode)
+    // 2. Fast DB cache check on backend (1.4s cap so sleeping Render never stalls playback!)
+    // When web has its own RAPIDAPI_KEY, ask backend for cacheOnly first so a miss jumps straight to RapidAPI Pro from the edge.
+    const hasEdgeRapidApi = !isCacheOnly && Boolean(process.env.RAPIDAPI_KEY);
     if (candidates.length === 0 && Date.now() >= backendCooldownUntil) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
+      const timer = setTimeout(() => controller.abort(), hasEdgeRapidApi ? 1400 : 4500);
       try {
         const upstream = await fetch(`${BACKEND_URL}/api/videos/search`, {
           method: 'POST',
@@ -274,7 +277,7 @@ export async function POST(req: NextRequest) {
             mode,
             forceRefresh,
             excludeIds,
-            cacheOnly: isCacheOnly,
+            cacheOnly: isCacheOnly || hasEdgeRapidApi,
           }),
           signal: controller.signal,
           cache: 'no-store',
@@ -306,7 +309,7 @@ export async function POST(req: NextRequest) {
           backendReason = upstream.status === 429 ? 'rate_limited' : backendReason;
         }
       } catch {
-        backendCooldownUntil = Date.now() + 90_000;
+        backendCooldownUntil = Date.now() + 30_000;
       } finally {
         clearTimeout(timer);
       }

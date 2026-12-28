@@ -1158,8 +1158,7 @@ export function FeedApp({
     return () => clearInterval(id);
   }, [stepTimer?.running, stepTimer?.remaining, showToast]);
 
-  // Sequentially fetch live TikTok clip + alternates (active card FIRST, then 1 ahead)
-  // Prevents RapidAPI 1 req/sec burst 429s and automatically retries transient failures
+  // Parallel fetch tuned for RapidAPI Pro (300 req/min): active card + next 2 preload immediately
   const requestLiveVideo = useCallback(
     (meal: MealItem, forceRefresh = false) => {
       const cacheKey = `${meal.id}::${goal}`;
@@ -1174,7 +1173,7 @@ export function FeedApp({
         return copy;
       });
 
-      const run = async () => {
+      void (async () => {
         try {
           const r = await fetch('/api/video', {
             method: 'POST',
@@ -1210,7 +1209,6 @@ export function FeedApp({
             const reason = json?.reason || 'unavailable';
             setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'failed' }));
             setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: reason }));
-            // Allow transient failures (rate_limited / unavailable) to retry on revisit
             if (reason !== 'quota_exceeded' && reason !== 'cache_only') {
               delete fetchedVideoKeysRef.current[cacheKey];
             }
@@ -1220,9 +1218,7 @@ export function FeedApp({
           setVideoErrorReason((prev) => ({ ...prev, [cacheKey]: 'unavailable' }));
           delete fetchedVideoKeysRef.current[cacheKey];
         }
-      };
-
-      videoQueueRef.current = videoQueueRef.current.then(run, run);
+      })();
     },
     [goal]
   );
@@ -1231,8 +1227,10 @@ export function FeedApp({
     if (cameraHomeOpen) return;
     const active = meals[safeIndex];
     if (active) requestLiveVideo(active, false);
-    const next = meals[safeIndex + 1];
-    if (next) requestLiveVideo(next, false);
+    const next1 = meals[safeIndex + 1];
+    if (next1) requestLiveVideo(next1, false);
+    const next2 = meals[safeIndex + 2];
+    if (next2) requestLiveVideo(next2, false);
   }, [cameraHomeOpen, meals, safeIndex, requestLiveVideo]);
 
   const getDatePct = useCallback(
@@ -3333,7 +3331,9 @@ export function FeedApp({
                           loop
                           muted
                           playsInline
-                          preload={Math.abs(idx - safeIndex) <= 1 ? 'auto' : 'metadata'}
+                          preload={
+                            idx >= safeIndex && idx <= safeIndex + 2 ? 'auto' : 'metadata'
+                          }
                           onLoadStart={() =>
                             setBufferingIdx((prev) => ({ ...prev, [idx]: true }))
                           }
