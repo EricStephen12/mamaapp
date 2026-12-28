@@ -159,11 +159,12 @@ function toSafeVideo(v: RawBackendVideo) {
   };
 }
 
-async function tryDirectRapidApiVideo(
+async function fetchRapidApiVideosOnce(
   dish: string,
   goal: string,
   mode: string,
-  page = 0
+  page = 0,
+  count = 30
 ): Promise<RawBackendVideo[]> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return [];
@@ -184,10 +185,10 @@ async function tryDirectRapidApiVideo(
   const cursor = page * 30;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), count > 12 ? 12000 : 9000);
   try {
     const res = await fetch(
-      `https://${host}${searchPath}?keywords=${encodeURIComponent(query)}&count=30&cursor=${cursor}`,
+      `https://${host}${searchPath}?keywords=${encodeURIComponent(query)}&count=${count}&cursor=${cursor}`,
       {
         headers: {
           'x-rapidapi-key': key,
@@ -235,12 +236,36 @@ async function tryDirectRapidApiVideo(
       }));
     return mapped;
   } catch (err) {
-    const e = err as { message?: string; cause?: { code?: string } };
+    const e = err as { name?: string; message?: string; cause?: { code?: string } };
     console.warn('[api/video] Direct RapidAPI failed:', e?.cause?.code || e?.message);
+    // Slow response under load: retry once with a smaller, faster page
+    if (count > 12 && (e?.name === 'AbortError' || /abort/i.test(e?.message || ''))) {
+      clearTimeout(timer);
+      return fetchRapidApiVideosOnce(dish, goal, mode, page, 12);
+    }
     return [];
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Share one in-flight search per dish+page so parallel prefetches never duplicate RapidAPI calls
+const rapidApiInFlight = new Map<string, Promise<RawBackendVideo[]>>();
+
+function tryDirectRapidApiVideo(
+  dish: string,
+  goal: string,
+  mode: string,
+  page = 0
+): Promise<RawBackendVideo[]> {
+  const key = `${normalizeDishKey(dish)}::${goal}::${mode}::${page}`;
+  const existing = rapidApiInFlight.get(key);
+  if (existing) return existing;
+  const job = fetchRapidApiVideosOnce(dish, goal, mode, page).finally(() => {
+    rapidApiInFlight.delete(key);
+  });
+  rapidApiInFlight.set(key, job);
+  return job;
 }
 
 export async function POST(req: NextRequest) {

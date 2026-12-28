@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
       favoriteStaples: body.favoriteStaples,
       dietaryRestrictions: body.dietaryRestrictions,
       excludeTitles: seen,
-      count: 5,
+      count: 3,
     });
 
     const seenSet = new Set(seen.map((s) => s.toLowerCase()));
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: Boolean(primary),
       meal: primary,
-      extraMeals: fresh.slice(1, 5),
+      extraMeals: fresh.slice(1, 3),
     });
   } catch {
     return NextResponse.json({ success: false, meal: null });

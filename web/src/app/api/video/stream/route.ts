@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     if (range) directHeaders.Range = range;
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
+    const timer = setTimeout(() => controller.abort(), 4000);
     const direct = await fetch(target.toString(), {
       method: 'GET',
       headers: directHeaders,
@@ -53,22 +53,29 @@ export async function GET(req: NextRequest) {
         headers: buildCopyHeaders(direct),
       });
     }
+    // Link is dead/expired: fail fast so the app jumps to the next clip instead of waiting on a proxy
+    if (direct.status === 403 || direct.status === 404 || direct.status === 410) {
+      return new NextResponse(null, { status: direct.status });
+    }
   } catch {
     // Fall through to Render proxy
   }
 
-  // 2. Fallback to Render backend streaming proxy
+  // 2. Fallback to Render backend streaming proxy (short cap so a dead proxy never stalls playback)
   try {
     const upstreamHeaders: Record<string, string> = {};
     if (range) upstreamHeaders.Range = range;
 
+    const proxyController = new AbortController();
+    const proxyTimer = setTimeout(() => proxyController.abort(), 4000);
     const upstream = await fetch(
       `${BACKEND_URL}/api/videos/stream?url=${encodeURIComponent(target.toString())}`,
       {
         headers: upstreamHeaders,
+        signal: proxyController.signal,
         cache: 'no-store',
       }
-    );
+    ).finally(() => clearTimeout(proxyTimer));
 
     if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
       return new NextResponse(null, { status: upstream.status || 502 });
