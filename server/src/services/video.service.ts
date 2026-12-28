@@ -52,8 +52,8 @@ let lastFailureReason:
   | 'unavailable'
   | null = null;
 
-// Serialized outbound queue so burst requests never trip RapidAPI's 1 req/sec BASIC limit
-const MIN_RAPIDAPI_GAP_MS = 1150;
+// Serialized outbound queue tuned for RapidAPI Pro (300 req/min); override with RAPIDAPI_MIN_GAP_MS
+const MIN_RAPIDAPI_GAP_MS = Math.max(100, Number(process.env.RAPIDAPI_MIN_GAP_MS) || 250);
 let lastRapidApiCallAt = 0;
 let rapidApiQueue: Promise<unknown> = Promise.resolve();
 

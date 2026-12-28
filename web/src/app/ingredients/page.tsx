@@ -1,143 +1,73 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
 import Link from 'next/link';
-import { ArrowRight, ScanLine } from 'lucide-react';
+import { ScanLine } from 'lucide-react';
+import { FunnelTracker } from '@/components/FunnelTracker';
+import { GuideCardGrid } from '@/components/GuideCardGrid';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
-import { INGREDIENT_HUBS } from '@/lib/server/programmaticSeo';
-import { getRequestSiteOrigin } from '@/lib/server/seo';
+import { COOK_GUIDES } from '@/lib/server/cookGuides';
+import { BRAND_SOCIAL_IMAGE, getCanonicalSiteUrl, getEnAlternates } from '@/lib/server/siteConfig';
 
-export async function generateMetadata(): Promise<Metadata> {
-  const reqHeaders = await headers();
-  const origin = getRequestSiteOrigin(reqHeaders);
-  const title = 'Cook With What You Have — 36 Pantry & Fridge Ingredient Recipe Hubs';
-  const description =
-    'Pick any ingredient in your kitchen — eggs, chicken breast, salmon, canned tuna, ground beef, plantain, rice, sweet potato, tofu, chickpeas — and get 15-minute video recipes.';
+export const metadata: Metadata = {
+  title: 'Cook With Ingredients You Have — Recipe Guides',
+  description:
+    'Find practical recipes by what is already in your kitchen: yam and eggs, eggs and rice, chicken and rice, potatoes and eggs, tofu and broccoli, and more.',
+  alternates: getEnAlternates('/ingredients'),
+  openGraph: {
+    siteName: 'Mama Dish',
+    title: 'Cook With Ingredients You Have — Mama Dish',
+    description: 'Simple recipes matched to everyday fridge and pantry pairings.',
+    url: `${getCanonicalSiteUrl()}/ingredients`,
+    type: 'website',
+    images: [{ url: BRAND_SOCIAL_IMAGE, width: 1200, height: 630, alt: 'Cook with what you have' }],
+  },
+};
 
-  return {
-    metadataBase: new URL(origin),
-    title,
-    description,
-    alternates: { canonical: `${origin}/ingredients` },
-    openGraph: {
-      siteName: 'Mama Dish',
-      title: `${title} — Mama Dish`,
-      description,
-      url: `${origin}/ingredients`,
-      type: 'website',
-      images: [{ url: `${origin}/og-banner.png`, width: 1200, height: 630, alt: title }],
-    },
-    twitter: {
-      card: 'summary_large_image',
-      title: `${title} — Mama Dish`,
-      description,
-      images: [`${origin}/og-banner.png`],
-    },
-  };
-}
-
-export default async function IngredientsIndexPage() {
-  const reqHeaders = await headers();
-  const origin = getRequestSiteOrigin(reqHeaders);
-
-  const itemListSchema = {
+export default function IngredientsHubPage() {
+  const origin = getCanonicalSiteUrl();
+  const primary = COOK_GUIDES.filter((g) => g.intent === 'ingredients');
+  const others = COOK_GUIDES.filter((g) => g.intent !== 'ingredients');
+  const breadcrumbLd = {
     '@context': 'https://schema.org',
-    '@type': 'ItemList',
-    name: 'Cook by Ingredient — Mama Dish',
-    itemListElement: INGREDIENT_HUBS.map((hub, idx) => ({
-      '@type': 'ListItem',
-      position: idx + 1,
-      name: `${hub.name} Recipes & Quick Meal Ideas`,
-      url: `${origin}/ingredients/${hub.slug}`,
-    })),
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+      { '@type': 'ListItem', position: 2, name: 'Ingredients', item: `${origin}/ingredients` },
+    ],
   };
 
   return (
-    <div className="doc-shell">
+    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
       />
-      <SiteHeader active="explore" />
+      <FunnelTracker source="/ingredients" />
+      <SiteHeader active="ingredients" />
 
-      <main className="doc-main" style={{ maxWidth: 940 }}>
-        <div className="doc-about-head">
-          <p className="doc-eyebrow">Pantry &amp; Fridge Finder &middot; Zero Food Waste</p>
-          <h1 className="doc-h1">What’s sitting in your kitchen right now?</h1>
-          <p className="doc-lead">
-            Tap any staple below to see fast 10-to-20 minute recipes, macro notes, and best flavor pairings — or point Mama’s AI camera straight at your fridge shelves.
-          </p>
-          <div className="doc-actions">
-            <Link href="/" className="doc-btn-primary" style={{ gap: 6 }}>
-              <ScanLine size={15} />
-              <span>Open Feed &amp; Scan My Fridge</span>
-            </Link>
-            <Link href="/ideas" className="doc-btn-ghost">
-              Trending Meal Ideas
-            </Link>
-          </div>
+      <main className="doc-main" style={{ maxWidth: 960, paddingTop: 32, paddingBottom: 64 }}>
+        <p className="doc-eyebrow">Cook what you have</p>
+        <h1 className="doc-h1">Recipes by ingredient pairing</h1>
+        <p className="doc-lead">
+          Start with two items sitting in your kitchen right now. Every guide uses plain pantry seasoning, clear steps, and easy swaps — or scan your shelf directly.
+        </p>
+        <div className="doc-actions" style={{ marginBottom: 32 }}>
+          <Link href="/feed?scan=1" className="doc-btn-primary" style={{ gap: 7 }}>
+            <ScanLine size={16} />
+            <span>Scan your kitchen</span>
+          </Link>
+          <Link href="/cook" className="doc-btn-ghost">All 20 guides</Link>
         </div>
 
-        <hr className="doc-hr" />
+        <h2 style={{ fontFamily: 'var(--font-serif), Georgia, serif', fontSize: 22, marginBottom: 14 }}>
+          Featured pantry pairings
+        </h2>
+        <GuideCardGrid guides={primary} />
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
-            gap: 13,
-          }}
-        >
-          {INGREDIENT_HUBS.map((hub) => (
-            <Link
-              key={hub.slug}
-              href={`/ingredients/${hub.slug}`}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 8,
-                padding: 17,
-                borderRadius: 18,
-                background: '#FFFFFF',
-                border: '1px solid rgba(36, 40, 32, 0.08)',
-                textDecoration: 'none',
-                color: '#242820',
-              }}
-            >
-              <div>
-                <strong
-                  style={{
-                    display: 'block',
-                    fontFamily: 'var(--font-serif), Georgia, serif',
-                    fontSize: 20,
-                    marginBottom: 4,
-                  }}
-                >
-                  {hub.name}
-                </strong>
-                <span style={{ display: 'block', fontSize: 12.5, color: '#58673A', fontWeight: 700, marginBottom: 6 }}>
-                  {hub.proteinNote}
-                </span>
-                <p style={{ margin: 0, fontSize: 13, color: '#666B5F', lineHeight: 1.45 }}>
-                  {hub.pairings.slice(0, 2).join(' · ')}
-                </p>
-              </div>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: 12.5,
-                  fontWeight: 800,
-                  color: '#58673A',
-                }}
-              >
-                <span>View {hub.name} recipes</span>
-                <ArrowRight size={13} />
-              </span>
-            </Link>
-          ))}
-        </div>
+        <h2 style={{ fontFamily: 'var(--font-serif), Georgia, serif', fontSize: 22, margin: '36px 0 14px' }}>
+          More everyday ingredient guides
+        </h2>
+        <GuideCardGrid guides={others} />
       </main>
 
       <SiteFooter />

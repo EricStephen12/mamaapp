@@ -70,7 +70,7 @@ export async function callServerOpenRouterJsonDetailed<T>(opts: {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': 'https://mamadish.app',
+          'HTTP-Referer': 'https://mamadish.pro',
           'X-Title': 'Mama Dish',
         },
         body: JSON.stringify({

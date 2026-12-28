@@ -124,6 +124,20 @@ export async function ensureKitchenPersistenceSchema(): Promise<void> {
       `);
 
       await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "FunnelEvent" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "event" TEXT NOT NULL,
+          "source" TEXT NOT NULL DEFAULT '/',
+          "dateKey" TEXT NOT NULL,
+          "itemCount" INTEGER,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "FunnelEvent_dateKey_event_idx" ON "FunnelEvent"("dateKey", "event");`
+      );
+
+      await prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS "UserItemPrice" (
           "id" TEXT NOT NULL PRIMARY KEY,
           "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE,

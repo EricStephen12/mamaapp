@@ -1,50 +1,53 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
-import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { SiteHeader } from '@/components/SiteHeader';
+import { getEnAlternates, getPublicContactEmail, TEAM_NAME } from '@/lib/server/siteConfig';
 
-export const metadata = {
-  title: 'Terms of Service — Mama Dish',
-  description: 'Terms governing your use of Mama Dish.',
+export const metadata: Metadata = {
+  title: 'Terms of Use',
+  description: 'Simple terms for using Mama Dish.',
+  alternates: getEnAlternates('/terms'),
 };
 
 export default function TermsPage() {
+  const contactEmail = getPublicContactEmail();
+
   return (
-    <div className="doc-shell">
+    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
       <SiteHeader active="terms" />
 
-      <main className="doc-main">
-        <p className="doc-eyebrow">Effective November 25, 2026</p>
-        <h1 className="doc-h1">Terms of Service</h1>
+      <main className="doc-main" style={{ maxWidth: 740, paddingTop: 36, paddingBottom: 64 }}>
+        <p className="doc-eyebrow">Updated December 27, 2026</p>
+        <h1 className="doc-h1">Terms of Use</h1>
         <p className="doc-lead">
-          By using Mama Dish on web or mobile, you agree to these terms and our{' '}
-          <Link href="/privacy">Privacy Policy</Link>.
+          By using Mama Dish, operated by the {TEAM_NAME}, you agree to these simple, fair terms.
         </p>
 
         <article className="doc-prose">
-          <h2>Not medical advice</h2>
+          <h2>General cooking information</h2>
           <p>
-            Mama Dish suggests everyday meals, cost estimates, and general wellness goals. It is not medical or clinical nutrition advice. Always check real food labels for allergens and follow safe cooking guidelines.
+            Recipes, estimated prices, and AI suggestions are provided for convenience and general cooking guidance only. Always double-check allergens, food temperatures, and local food safety standards yourself.
           </p>
-
-          <h2>Accounts</h2>
+          <h2>Draft guides</h2>
           <p>
-            You can browse as a guest or create an account to sync across web and mobile. Keep your password secure. You may permanently delete your account anytime in-app or on our{' '}
-            <Link href="/delete-account">Account Deletion page</Link>.
+            Public cooking guides marked &ldquo;Draft guide&rdquo; are still under review by the {TEAM_NAME}. Measurements, cooking times, and outcomes may vary by stove, cookware, and ingredient size.
           </p>
-
-          <h2>Subscriptions</h2>
+          <h2>Fair use &amp; scan limits</h2>
           <p>
-            Optional <em>Mama Dish Pro</em> plans are billed through Google Play or the App Store and auto-renew unless canceled at least 24 hours before renewal. Deleting your Mama Dish account does not cancel an active store subscription—cancel it in your store settings.
+            Free guest scans are limited to prevent abuse and manage AI costs. Automated scraping, spamming scan endpoints, or bypassing limits is not permitted.
           </p>
-
-          <h2>Fair use</h2>
-          <p>
-            Do not abuse, scrape, overload, or bypass rate limits on Mama Dish services. Mama Dish is provided &ldquo;as is&rdquo; to the fullest extent permitted by law.
-          </p>
-
           <h2>Contact</h2>
           <p>
-            Questions? Email <a href="mailto:support@mamadish.app">support@mamadish.app</a>.
+            {contactEmail ? (
+              <>
+                Questions? Email <a href={`mailto:${contactEmail}`}>{contactEmail}</a>.
+              </>
+            ) : (
+              <>
+                Visit our <Link href="/contact">Contact page</Link> for support details.
+              </>
+            )}
           </p>
         </article>
       </main>

@@ -33,18 +33,22 @@ function normalizeDishKey(dishName: string): string {
   );
 }
 
-function lookupSeedOrLocalCache(dish: string, excludeIds?: string[]): RawBackendVideo[] {
+function lookupSeedOrLocalCache(
+  dish: string,
+  excludeIds?: string[],
+  allowStaticSeed = true
+): RawBackendVideo[] {
   const norm = normalizeDishKey(dish);
   const mem = localWebVideoCache.get(norm);
   let pool: RawBackendVideo[] =
     mem && Date.now() - mem.ts < WEB_CACHE_TTL_MS ? mem.items : [];
 
-  if (pool.length === 0 && CACHED_SEED[norm]) {
+  if (allowStaticSeed && pool.length === 0 && CACHED_SEED[norm]) {
     pool = CACHED_SEED[norm];
   }
 
-  // Token-overlap match against seeded Neon video_cache entries (e.g. "plantain eggs" -> "dodo peppered eggs" / "sweet plantain 3 egg scramble")
-  if (pool.length === 0) {
+  // Token-overlap match against seeded Neon video_cache entries only in cache-only mode
+  if (allowStaticSeed && pool.length === 0) {
     const SYNONYMS: Record<string, string[]> = {
       dodo: ['plantain'],
       plantain: ['dodo', 'plantain'],
@@ -247,12 +251,16 @@ export async function POST(req: NextRequest) {
           .slice(-60)
       : undefined;
 
-    // 1. Instant cached pool lookup (Neon seed + L1 web cache — 0ms, 0 RapidAPI calls!)
-    let candidates: RawBackendVideo[] = lookupSeedOrLocalCache(dish, excludeIds);
+    // 1. Instant L1 cache lookup (36h TTL). Only use old static seed when in cache_only mode so live Pro always serves fresh playable CDN links.
+    const forceRefresh = !isCacheOnly && Boolean(body.forceRefresh);
+    let candidates: RawBackendVideo[] = forceRefresh
+      ? []
+      : lookupSeedOrLocalCache(dish, excludeIds, isCacheOnly);
+    let usedCache = candidates.length > 0;
     let backendSuccess = candidates.length > 0;
     let backendReason = isCacheOnly ? 'cache_only' : 'unavailable';
 
-    // 2. If not in local seed, check Mama backend cache (passes cacheOnly so backend NEVER calls live RapidAPI in cache_only mode)
+    // 2. If not in local cache, check Mama backend (passes cacheOnly so backend NEVER calls live RapidAPI in cache_only mode)
     if (candidates.length === 0 && Date.now() >= backendCooldownUntil) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4500);
@@ -264,7 +272,7 @@ export async function POST(req: NextRequest) {
             dish,
             goal,
             mode,
-            forceRefresh: !isCacheOnly && Boolean(body.forceRefresh),
+            forceRefresh,
             excludeIds,
             cacheOnly: isCacheOnly,
           }),
@@ -276,12 +284,14 @@ export async function POST(req: NextRequest) {
           backendCooldownUntil = 0;
           const json = (await upstream.json()) as {
             success?: boolean;
+            cached?: boolean;
             video?: RawBackendVideo | null;
             alternates?: RawBackendVideo[];
             reason?: string;
           };
           backendSuccess = Boolean(json?.success);
           backendReason = json?.reason || backendReason;
+          usedCache = Boolean(json?.cached);
           candidates = [
             ...(json?.video ? [json.video] : []),
             ...(Array.isArray(json?.alternates) ? json.alternates : []),
@@ -302,12 +312,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Live RapidAPI fallback ONLY when NOT in cache_only mode
+    // 3. Live RapidAPI direct call when backend is unavailable or empty (cache result for 36h!)
     if (!isCacheOnly && (!backendSuccess || candidates.length === 0) && process.env.RAPIDAPI_KEY) {
       const direct = await tryDirectRapidApiVideo(dish, goal, mode);
       if (direct.length > 0) {
         candidates = direct;
         backendSuccess = true;
+        usedCache = false;
+        localWebVideoCache.set(normalizeDishKey(dish), {
+          items: direct,
+          ts: Date.now(),
+        });
       }
     }
 
@@ -335,7 +350,7 @@ export async function POST(req: NextRequest) {
       success: true,
       video: primary,
       alternates: alternates.slice(0, 8),
-      cached: true,
+      cached: usedCache,
     });
   } catch (err) {
     console.error('[api/video] Unexpected error:', (err as Error)?.message || err);

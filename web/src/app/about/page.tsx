@@ -1,40 +1,43 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
-import { SiteHeader } from '@/components/SiteHeader';
+import { ScanLine } from 'lucide-react';
 import { SiteFooter } from '@/components/SiteFooter';
+import { SiteHeader } from '@/components/SiteHeader';
+import { BRAND_TAGLINE, getEnAlternates, TEAM_NAME } from '@/lib/server/siteConfig';
 
-export const metadata = {
-  title: 'About — Mama Dish',
+export const metadata: Metadata = {
+  title: 'About Mama Dish',
   description:
-    'Decide what to eat for your goal in 10 seconds — your local food, whether you cook or order out.',
+    'Learn who is behind Mama Dish and how our kitchen companion helps households worldwide decide what to cook using what they already have.',
+  alternates: getEnAlternates('/about'),
 };
 
 export default function AboutPage() {
   return (
-    <div className="doc-shell">
+    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
       <SiteHeader active="about" />
 
-      <main className="doc-main">
+      <main className="doc-main" style={{ maxWidth: 760, paddingTop: 36, paddingBottom: 64 }}>
         <div className="doc-about-head">
           <img
             src="/assets/mama-mascot.svg"
-            alt="Mama Dish"
+            alt="Mama Dish logo"
             width={56}
             height={56}
             className="doc-mascot"
           />
-          <p className="doc-eyebrow">Your goal &middot; Your local food &middot; Cook or order out</p>
-          <h1 className="doc-h1">Decide what to eat for your goal in 10 seconds.</h1>
+          <p className="doc-eyebrow">Built by the {TEAM_NAME}</p>
+          <h1 className="doc-h1">{BRAND_TAGLINE}</h1>
           <p className="doc-lead">
-            Mama knows your local food, whether you cook in 15 minutes or order out. Scroll real clips, tap Pick when you can&rsquo;t decide, and snap or log your plate to keep your streak alive.
+            Mama Dish is built by the {TEAM_NAME} for everyday kitchens around the world. Our goal is practical: cut down daily food decision fatigue by starting with the ingredients you already own, supporting local budgets and currencies, and keeping planning simple.
           </p>
           <div className="doc-actions">
-            <Link href="/" className="doc-btn-primary" style={{ gap: 6 }}>
-              <span>Open the feed</span>
-              <ArrowRight size={15} />
+            <Link href="/feed?scan=1" className="doc-btn-primary" style={{ gap: 7 }}>
+              <ScanLine size={16} />
+              <span>Scan your kitchen</span>
             </Link>
-            <Link href="/explore" className="doc-btn-ghost">
-              Explore Recipes &amp; Meal Guides
+            <Link href="/contact" className="doc-btn-ghost">
+              Contact us
             </Link>
           </div>
         </div>
@@ -43,20 +46,20 @@ export default function AboutPage() {
 
         <div className="doc-list-grid">
           <div>
-            <h2>Before you eat</h2>
-            <p>Short food videos tuned to your goal, country, and budget — or tap Pick to decide in seconds.</p>
+            <h2>Start with what you have</h2>
+            <p>Scan or enter your ingredients, edit quantities anytime, and keep one shared pantry across the app.</p>
           </div>
           <div>
-            <h2>Cook or order out</h2>
-            <p>Open any dish for a 15-minute recipe or quiet Order out notes that still fit your goal.</p>
+            <h2>Global, not one-country</h2>
+            <p>Supports local currencies and everyday food pairings from West African, Caribbean, Asian, European, Middle Eastern, and Americas kitchens.</p>
           </div>
           <div>
-            <h2>After you eat</h2>
-            <p>Snap your plate in 3 seconds or tap &ldquo;Ate This&rdquo; to move your daily ring and streak.</p>
+            <h2>Draft guides &amp; transparency</h2>
+            <p>Our 20 public cooking guides are currently marked as drafts awaiting kitchen review by the {TEAM_NAME}. We do not publish fake ratings or invented reviews.</p>
           </div>
           <div>
-            <h2>One account everywhere</h2>
-            <p>Your account, saved dishes, and streak sync across the web and mobile app.</p>
+            <h2>General food information</h2>
+            <p>Mama Dish provides everyday cooking suggestions and pantry organization, not medical or nutritional diagnosis.</p>
           </div>
         </div>
       </main>

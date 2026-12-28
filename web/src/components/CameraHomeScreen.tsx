@@ -14,6 +14,7 @@ import {
 import { getCountryById, SUPPORTED_COUNTRIES } from '@/lib/countries';
 import type { GoalId, PantryItemRecord, VisionScanResult } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
+import { trackFunnelEvent } from '@/lib/analytics';
 
 interface EditableRow {
   rowId: string;
@@ -330,6 +331,7 @@ export function CameraHomeScreen({
       return;
     }
     setLimitHit(false);
+    trackFunnelEvent('scan_started');
 
     if (cameraActive && cameraReady && videoRef.current && !previewUrl) {
       const vid = videoRef.current;

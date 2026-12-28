@@ -1,45 +1,38 @@
 import type { MetadataRoute } from 'next';
-import { headers } from 'next/headers';
-import { getRequestSiteOrigin } from '@/lib/server/seo';
+import { getCanonicalSiteUrl } from '@/lib/server/siteConfig';
 
 const PUBLIC_ALLOW = [
   '/',
-  '/explore',
-  '/ideas',
+  '/cook',
   '/ingredients',
+  '/meal-time',
+  '/budget',
   '/cuisines',
-  '/recipe',
   '/about',
+  '/contact',
   '/privacy',
   '/terms',
 ];
 
-const PRIVATE_DISALLOW = ['/api/', '/delete-account'];
+const PRIVATE_DISALLOW = [
+  '/api/',
+  '/feed',
+  '/signin',
+  '/signup',
+  '/forgot-password',
+  '/delete-account',
+  '/explore',
+  '/ideas',
+  '/recipe',
+];
 
-export default async function robots(): Promise<MetadataRoute.Robots> {
-  const reqHeaders = await headers();
-  const origin = getRequestSiteOrigin(reqHeaders);
+export default function robots(): MetadataRoute.Robots {
+  const origin = getCanonicalSiteUrl();
 
   return {
     rules: [
       {
         userAgent: '*',
-        allow: PUBLIC_ALLOW,
-        disallow: PRIVATE_DISALLOW,
-      },
-      {
-        userAgent: [
-          'Googlebot',
-          'Googlebot-Image',
-          'Googlebot-Video',
-          'Bingbot',
-          'Applebot',
-          'OAI-SearchBot',
-          'ChatGPT-User',
-          'PerplexityBot',
-          'ClaudeBot',
-          'Google-Extended',
-        ],
         allow: PUBLIC_ALLOW,
         disallow: PRIVATE_DISALLOW,
       },

@@ -101,14 +101,25 @@ async function handleSavePantry(req: NextRequest) {
     }
 
     const saved = await replaceActorPantry(ctx, sanitized);
-    return attachGuestCookie(
-      NextResponse.json({
-        success: true,
-        synced: true,
-        items: saved.items,
-        storageSource: saved.storageSource,
-      })
-    );
+    const res = NextResponse.json({
+      success: true,
+      synced: true,
+      items: saved.items,
+      storageSource: saved.storageSource,
+    });
+    // Lightweight boolean cookie (no pantry contents) so `/` routes returning users straight to their feed server-side
+    if (saved.items.length > 0) {
+      res.cookies.set('mama_has_pantry', '1', {
+        httpOnly: false,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 180,
+      });
+    } else {
+      res.cookies.delete('mama_has_pantry');
+    }
+    return attachGuestCookie(res);
   } catch {
     return attachGuestCookie(
       NextResponse.json(

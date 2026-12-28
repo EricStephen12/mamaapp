@@ -4,6 +4,7 @@ import { useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
+import { trackFunnelEvent } from '@/lib/analytics';
 
 interface AuthCardProps {
   mode: 'signin' | 'signup';
@@ -45,7 +46,10 @@ export function AuthCard({ mode }: AuthCardProps) {
         setLoading(false);
         return;
       }
-      router.push('/');
+      if (isSignup) {
+        trackFunnelEvent('signup');
+      }
+      router.push('/feed');
       router.refresh();
     } catch {
       setError('Could not reach the server. Please try again.');

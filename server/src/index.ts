@@ -80,6 +80,52 @@ app.use(rateLimiter);
 // ─── Auth Routes (public) ─────────────────────────────────────────────────────
 app.use('/api/auth', authRouter);
 
+// ─── Public Privacy-Safe Funnel Event Endpoint (no cookies, no IPs, no PII) ───
+const ALLOWED_FUNNEL_EVENTS = new Set([
+  'visit',
+  'return_visit',
+  'scan_started',
+  'pantry_saved',
+  'signup',
+]);
+
+app.post('/api/events', async (req: Request, res: Response) => {
+  try {
+    const event = typeof req.body?.event === 'string' ? req.body.event.trim() : '';
+    if (!ALLOWED_FUNNEL_EVENTS.has(event)) {
+      res.status(400).json({ error: 'Invalid event name' });
+      return;
+    }
+    const rawSource = typeof req.body?.source === 'string' ? req.body.source.trim() : '/';
+    const source = /^\/[a-zA-Z0-9/_-]{0,79}$/.test(rawSource) ? rawSource : '/';
+    const itemCount =
+      typeof req.body?.itemCount === 'number' && Number.isFinite(req.body.itemCount)
+        ? Math.max(0, Math.min(200, Math.round(req.body.itemCount)))
+        : null;
+    const dateKey = new Date().toISOString().slice(0, 10);
+
+    if (process.env.DATABASE_URL) {
+      const { prisma } = await import('./db/prisma.js');
+      const { ensureKitchenPersistenceSchema } = await import('./db/kitchenSchema.js');
+      await ensureKitchenPersistenceSchema();
+      const id = `fe_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "FunnelEvent" ("id", "event", "source", "dateKey", "itemCount", "createdAt") VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP);`,
+        id,
+        event,
+        source,
+        dateKey,
+        itemCount
+      );
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[API] POST /api/events error:', err);
+    res.status(500).json({ error: 'Failed to record event' });
+  }
+});
+
 // ─── Living Mama Unified Turn Endpoint ────────────────────────────────────────
 app.use('/api/mama', mamaRouter);
 

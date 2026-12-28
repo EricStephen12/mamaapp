@@ -1,148 +1,63 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
 import Link from 'next/link';
-import { ArrowRight, MapPin } from 'lucide-react';
+import { ScanLine } from 'lucide-react';
+import { FunnelTracker } from '@/components/FunnelTracker';
+import { GuideCardGrid } from '@/components/GuideCardGrid';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
-import { getAllCountrySeoHubs } from '@/lib/server/programmaticSeo';
-import { getRequestSiteOrigin } from '@/lib/server/seo';
+import { COOK_GUIDES } from '@/lib/server/cookGuides';
+import { BRAND_SOCIAL_IMAGE, getCanonicalSiteUrl, getEnAlternates } from '@/lib/server/siteConfig';
 
-export async function generateMetadata(): Promise<Metadata> {
-  const reqHeaders = await headers();
-  const origin = getRequestSiteOrigin(reqHeaders);
-  const title = 'Local Meal Planners & Home Cooking Budgets Across 34 Countries';
-  const description =
-    'Explore Mama Dish regional food video feeds and weekly grocery budget planners in 34 countries and currencies — USA, Nigeria, UK, Canada, Ghana, Kenya, South Africa, India, Jamaica, Australia & more.';
+export const metadata: Metadata = {
+  title: 'Global Kitchen Guides — Everyday Meals Across Regions',
+  description:
+    'Cook simple dishes inspired by West African, Caribbean, East Asian, Mediterranean, Middle Eastern, and global everyday home kitchens.',
+  alternates: getEnAlternates('/cuisines'),
+  openGraph: {
+    siteName: 'Mama Dish',
+    title: 'Global Kitchen Guides — Mama Dish',
+    description: 'Practical home-cooked meals across global kitchens using everyday ingredients.',
+    url: `${getCanonicalSiteUrl()}/cuisines`,
+    type: 'website',
+    images: [{ url: BRAND_SOCIAL_IMAGE, width: 1200, height: 630, alt: 'Global kitchen guides' }],
+  },
+};
 
-  return {
-    metadataBase: new URL(origin),
-    title,
-    description,
-    alternates: { canonical: `${origin}/cuisines` },
-    openGraph: {
-      siteName: 'Mama Dish',
-      title: `${title} — Mama Dish`,
-      description,
-      url: `${origin}/cuisines`,
-      type: 'website',
-      images: [{ url: `${origin}/og-banner.png`, width: 1200, height: 630, alt: title }],
-    },
-    twitter: {
-      card: 'summary_large_image',
-      title: `${title} — Mama Dish`,
-      description,
-      images: [`${origin}/og-banner.png`],
-    },
-  };
-}
-
-export default async function CuisinesIndexPage() {
-  const reqHeaders = await headers();
-  const origin = getRequestSiteOrigin(reqHeaders);
-  const hubs = getAllCountrySeoHubs();
-
-  const itemListSchema = {
+export default function CuisinesHubPage() {
+  const origin = getCanonicalSiteUrl();
+  const regional = COOK_GUIDES.filter((g) => g.intent === 'cuisine' || g.regionLabel !== 'Global Quick Meal');
+  const breadcrumbLd = {
     '@context': 'https://schema.org',
-    '@type': 'ItemList',
-    name: 'Mama Dish Local Meal Planners by Country',
-    itemListElement: hubs.map((h, idx) => ({
-      '@type': 'ListItem',
-      position: idx + 1,
-      name: `${h.country.name} Meal Planner & Recipes (${h.country.currencyCode})`,
-      url: `${origin}/cuisines/${h.slug}`,
-    })),
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+      { '@type': 'ListItem', position: 2, name: 'Global cuisines', item: `${origin}/cuisines` },
+    ],
   };
 
   return (
-    <div className="doc-shell">
+    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
       />
-      <SiteHeader active="explore" />
+      <FunnelTracker source="/cuisines" />
+      <SiteHeader active="cuisines" />
 
-      <main className="doc-main" style={{ maxWidth: 940 }}>
-        <div className="doc-about-head">
-          <p className="doc-eyebrow">34 Countries &middot; Local Currencies &middot; Local Dishes</p>
-          <h1 className="doc-h1">Local food &amp; budget meal planners worldwide</h1>
-          <p className="doc-lead">
-            Mama Dish automatically tunes your cooking videos, supermarket ingredients, and per-plate grocery costs to your country and local currency.
-          </p>
-          <div className="doc-actions">
-            <Link href="/" className="doc-btn-primary" style={{ gap: 6 }}>
-              <span>Open My Local Video Feed</span>
-              <ArrowRight size={15} />
-            </Link>
-            <Link href="/ideas" className="doc-btn-ghost">
-              Trending Meal Searches
-            </Link>
-          </div>
+      <main className="doc-main" style={{ maxWidth: 960, paddingTop: 32, paddingBottom: 64 }}>
+        <p className="doc-eyebrow">Global kitchens</p>
+        <h1 className="doc-h1">Everyday food across global regions</h1>
+        <p className="doc-lead">
+          Same kitchen staples, different flavors. Mama Dish is built for kitchens worldwide — not just one country or diet style.
+        </p>
+        <div className="doc-actions" style={{ marginBottom: 32 }}>
+          <Link href="/feed?scan=1" className="doc-btn-primary" style={{ gap: 7 }}>
+            <ScanLine size={16} />
+            <span>Scan your kitchen</span>
+          </Link>
         </div>
 
-        <hr className="doc-hr" />
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-            gap: 13,
-          }}
-        >
-          {hubs.map((h) => (
-            <Link
-              key={h.country.id}
-              href={`/cuisines/${h.slug}`}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 8,
-                padding: 16,
-                borderRadius: 18,
-                background: '#FFFFFF',
-                border: '1px solid rgba(36, 40, 32, 0.08)',
-                textDecoration: 'none',
-                color: '#242820',
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <strong style={{ fontFamily: 'var(--font-serif), Georgia, serif', fontSize: 19 }}>
-                    {h.country.name}
-                  </strong>
-                  <span
-                    style={{
-                      padding: '3px 9px',
-                      borderRadius: 999,
-                      background: 'rgba(88, 103, 58, 0.12)',
-                      color: '#58673A',
-                      fontSize: 11.5,
-                      fontWeight: 800,
-                    }}
-                  >
-                    {h.country.currencySymbol} {h.country.currencyCode}
-                  </span>
-                </div>
-                <p style={{ margin: 0, fontSize: 13, color: '#666B5F', lineHeight: 1.45 }}>
-                  Avg home plate ~{h.homeMealAvgCost} vs {h.typicalDeliveryCost} on {h.deliveryApp}
-                </p>
-              </div>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  fontSize: 12.5,
-                  fontWeight: 800,
-                  color: '#58673A',
-                }}
-              >
-                <MapPin size={12.5} />
-                <span>Open {h.country.name} recipes</span>
-              </span>
-            </Link>
-          ))}
-        </div>
+        <GuideCardGrid guides={regional} />
       </main>
 
       <SiteFooter />

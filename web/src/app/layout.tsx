@@ -1,5 +1,13 @@
 import type { Metadata, Viewport } from 'next';
 import { Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import {
+  BRAND_NAME,
+  BRAND_SOCIAL_IMAGE,
+  BRAND_TAGLINE,
+  getCanonicalSiteUrl,
+  getPublicContactEmail,
+  TEAM_NAME,
+} from '@/lib/server/siteConfig';
 import './globals.css';
 
 const newsreader = Newsreader({
@@ -17,43 +25,31 @@ const plusJakarta = Plus_Jakarta_Sans({
   display: 'swap',
 });
 
-const DEFAULT_SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://mamadish.app';
+const SITE_URL = getCanonicalSiteUrl();
+const CONTACT_EMAIL = getPublicContactEmail();
+
+const verification: Metadata['verification'] = {};
+if (process.env.GOOGLE_SITE_VERIFICATION?.trim()) {
+  verification.google = process.env.GOOGLE_SITE_VERIFICATION.trim();
+}
+if (process.env.BING_SITE_VERIFICATION?.trim()) {
+  verification.other = {
+    'msvalidate.01': process.env.BING_SITE_VERIFICATION.trim(),
+  };
+}
 
 export const metadata: Metadata = {
-  metadataBase: new URL(DEFAULT_SITE_URL),
-  applicationName: 'Mama Dish',
+  metadataBase: new URL(SITE_URL),
+  applicationName: BRAND_NAME,
   title: {
-    default: 'Mama Dish — Food Video Feed, AI Fridge Scanner & Budget Meal Planner',
+    default: 'Mama Dish — Scan What You Have, See What You Can Cook',
     template: '%s | Mama Dish',
   },
   description:
-    'Breakfast, Lunch, Dinner decided in ten seconds. Swipe food TikTok-style cooking videos tuned to your goal & budget, scan your fridge or plate with AI, get 1-screen recipes, and track your daily streak.',
-  keywords: [
-    'Mama Dish',
-    'what to eat tonight',
-    'what should I cook for dinner',
-    'food TikTok app',
-    'food video recipe app',
-    'meal planner app',
-    'weekly budget meal planner',
-    'AI fridge scanner recipes',
-    'cook with what I have',
-    'AI food plate scanner',
-    'high protein meal ideas',
-    'gym muscle meals',
-    'weight loss meal planner',
-    'slim and debloat recipes',
-    'curves and glutes meal plan',
-    'clear skin diet meals',
-    '15 minute dinner ideas',
-    'one pan recipes',
-    'cheap student meals',
-    'Nigerian meal planner',
-    'African and Caribbean recipes',
-  ],
-  authors: [{ name: 'Mama Dish' }],
-  creator: 'Mama Dish',
-  publisher: 'Mama Dish',
+    'Scan your kitchen ingredients, get practical meal ideas from what you already own, log what you eat, and plan the next three days. Works worldwide.',
+  authors: [{ name: TEAM_NAME }],
+  creator: TEAM_NAME,
+  publisher: BRAND_NAME,
   category: 'Food & Drink',
   manifest: '/manifest.webmanifest',
   icons: {
@@ -64,14 +60,12 @@ export const metadata: Metadata = {
       { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],
     shortcut: ['/favicon.png'],
-    apple: [
-      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Mama Dish',
+    title: BRAND_NAME,
   },
   robots: {
     index: true,
@@ -85,31 +79,37 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    siteName: 'Mama Dish',
-    title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+    siteName: BRAND_NAME,
+    title: `Mama Dish — ${BRAND_TAGLINE}`,
     description:
-      'Swipe goal-tuned food videos, scan your fridge or plate with AI, get instant recipes in your local budget, and track your streak.',
+      'Scan your kitchen ingredients, see what you can cook with what you already have, and let Mama handle your meal plan.',
     type: 'website',
     locale: 'en_US',
+    url: `${SITE_URL}/`,
     images: [
       {
-        url: '/og-banner.png',
+        url: BRAND_SOCIAL_IMAGE,
         width: 1200,
         height: 630,
-        alt: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+        alt: 'Mama Dish — Scan what you have, see what you can cook',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+    title: `Mama Dish — ${BRAND_TAGLINE}`,
     description:
-      'Swipe food videos tuned to your goal & budget, scan your fridge with AI, and cook in minutes.',
-    images: ['/og-banner.png'],
+      'Scan your kitchen ingredients, see what you can cook right now, and plan the next three days.',
+    images: [BRAND_SOCIAL_IMAGE],
   },
   alternates: {
-    canonical: '/',
+    canonical: `${SITE_URL}/`,
+    languages: {
+      en: `${SITE_URL}/`,
+      'x-default': `${SITE_URL}/`,
+    },
   },
+  ...(Object.keys(verification).length > 0 ? { verification } : {}),
 };
 
 export const viewport: Viewport = {
@@ -123,35 +123,52 @@ const ROOT_JSON_LD = {
   '@context': 'https://schema.org',
   '@graph': [
     {
+      '@type': 'Organization',
+      '@id': `${SITE_URL}/#organization`,
+      name: BRAND_NAME,
+      url: SITE_URL,
+      logo: `${SITE_URL}/icon-512.png`,
+      description: BRAND_TAGLINE,
+      ...(CONTACT_EMAIL
+        ? {
+            contactPoint: {
+              '@type': 'ContactPoint',
+              email: CONTACT_EMAIL,
+              contactType: 'customer support',
+            },
+          }
+        : {}),
+    },
+    {
       '@type': 'WebSite',
-      name: 'Mama Dish',
-      alternateName: ['Mama Kitchen', 'Mama Dish App', 'Mama Food Feed'],
-      url: DEFAULT_SITE_URL,
-      description:
-        'Breakfast, Lunch, Dinner decided in ten seconds. Goal-tuned food video feed, AI fridge & plate scanner, budget meal planner, and cooking assistant.',
-      potentialAction: {
-        '@type': 'SearchAction',
-        target: `${DEFAULT_SITE_URL}/?q={search_term_string}`,
-        'query-input': 'required name=search_term_string',
-      },
+      '@id': `${SITE_URL}/#website`,
+      name: BRAND_NAME,
+      url: SITE_URL,
+      description: BRAND_TAGLINE,
+      inLanguage: 'en',
+      publisher: { '@id': `${SITE_URL}/#organization` },
     },
     {
       '@type': 'SoftwareApplication',
-      name: 'Mama Dish',
-      applicationCategory: 'FoodEstablishmentReservation, HealthApplication, LifestyleApplication',
+      '@id': `${SITE_URL}/#app`,
+      name: BRAND_NAME,
+      url: SITE_URL,
+      applicationCategory: 'LifestyleApplication',
       operatingSystem: 'Web, Android, iOS',
+      description:
+        'Scan kitchen ingredients, see practical meal ideas from what you have, track your pantry, and plan meals across the next three days.',
       offers: {
         '@type': 'Offer',
         price: '0',
         priceCurrency: 'USD',
       },
-      installUrl: 'https://play.google.com/store/apps/details?id=com.mamakitchen.app',
+      publisher: { '@id': `${SITE_URL}/#organization` },
       featureList: [
-        'Goal-tuned vertical food video feed (Gym Muscle, Curves & Hips, Slim & Debloat, Clear Skin, Clean Bulk, Daily Energy)',
-        'AI Fridge & Plate Camera Scanner',
-        'Localized weekly food budget tracker across 34 countries',
-        'Ask Mama live ingredient swap assistant',
-        '1-tap Pick For Me meal decider dice',
+        'Kitchen ingredient camera scan and editable pantry',
+        'Meals matched to your pantry, location, and time of day',
+        'Budget meal mode with shopping list and editable local item prices',
+        'Three-day meal suggestions from your pantry',
+        'One-tap meal logging with pantry updates and undo',
       ],
     },
   ],
@@ -166,7 +183,11 @@ export default function RootLayout({
     <html lang="en" className={`${newsreader.variable} ${plusJakarta.variable}`}>
       <head>
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-        <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png" />
+        <link
+          rel="apple-touch-icon-precomposed"
+          sizes="180x180"
+          href="/apple-touch-icon-precomposed.png"
+        />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(ROOT_JSON_LD) }}

@@ -381,7 +381,7 @@ export function getRequestSiteOrigin(reqHeaders: Headers): string {
         : reqHeaders.get('x-forwarded-proto')?.split(',')[0].trim() || 'https';
     return `${proto}://${cleanHost}`;
   }
-  return 'https://mamadish.app';
+  return 'https://mamadish.pro';
 }
 
 const SAFE_MEDIA_HOST_SUFFIXES = [
@@ -394,7 +394,7 @@ const SAFE_MEDIA_HOST_SUFFIXES = [
   '.ibytedtos.com',
   '.byteoversea.com',
   '.tikwm.com',
-  '.mamadish.app',
+  '.mamadish.pro',
   '.workers.dev',
 ];
 

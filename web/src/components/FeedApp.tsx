@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { trackFunnelEvent, trackPageVisitOnce } from '@/lib/analytics';
 import {
   Activity,
   ArrowDown,
@@ -115,6 +116,7 @@ interface FeedAppProps {
   initialMeals: MealItem[];
   initialDishId?: string;
   initialUser: SessionUser | null;
+  initialOpenScan?: boolean;
 }
 
 interface StoredState {
@@ -355,6 +357,7 @@ export function FeedApp({
   initialMeals,
   initialDishId,
   initialUser,
+  initialOpenScan = false,
 }: FeedAppProps) {
   const router = useRouter();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -399,11 +402,11 @@ export function FeedApp({
   const [canNativeShare, setCanNativeShare] = useState(false);
   const [authModalStep, setAuthModalStep] = useState<AuthOverlayStep | null>(null);
 
-  // Camera-First Home Stage: only open on camera when there is NO saved pantry (and not deep-linked)
-  const [cameraHomeOpen, setCameraHomeOpen] = useState<boolean>(false);
+  // Camera-First Home Stage: only open on camera when explicitly requested (?scan=1) or no saved pantry
+  const [cameraHomeOpen, setCameraHomeOpen] = useState<boolean>(() => Boolean(initialOpenScan));
   const [hasEnteredFeedOnce, setHasEnteredFeedOnce] = useState<boolean>(() => Boolean(initialDishId));
   const [pantryNudgeDismissed, setPantryNudgeDismissed] = useState<boolean>(false);
-  const userOpenedCameraRef = useRef<boolean>(false);
+  const userOpenedCameraRef = useRef<boolean>(Boolean(initialOpenScan));
   const [feedMode, setFeedMode] = useState<KitchenFeedMode>('pantry');
   const [activeBudgetLocal, setActiveBudgetLocal] = useState<number | null>(null);
   const [pickedBudgetMeals, setPickedBudgetMeals] = useState<MealItem[]>([]);
@@ -707,14 +710,20 @@ export function FeedApp({
 
       const hasLocalSavedPantry = localPantryList.length > 0;
       const shouldOpenFeedOnLoad =
-        Boolean(initialDishId || initialFocusQuery) || hasLocalSavedPantry || Boolean(localActiveBudget);
+        !initialOpenScan &&
+        (Boolean(initialDishId || initialFocusQuery) || hasLocalSavedPantry || Boolean(localActiveBudget));
 
-      if (shouldOpenFeedOnLoad) {
+      if (initialOpenScan) {
+        userOpenedCameraRef.current = true;
+        setCameraHomeOpen(true);
+        trackFunnelEvent('scan_started');
+      } else if (shouldOpenFeedOnLoad) {
         setHasEnteredFeedOnce(true);
         setCameraHomeOpen(false);
       } else if (!userOpenedCameraRef.current) {
         setCameraHomeOpen(true);
       }
+      trackPageVisitOnce('/feed');
 
       setPrefs(effectivePrefs);
       setCountryCustomized(hasExplicitCountry);
@@ -2149,6 +2158,7 @@ export function FeedApp({
   function openScanModal() {
     advanceTourIf('scan');
     userOpenedCameraRef.current = true;
+    trackFunnelEvent('scan_started');
     setCameraHomeOpen(true);
   }
 
@@ -5278,6 +5288,7 @@ export function FeedApp({
             setUser(nextUser);
             showToast(isNew ? `Welcome, ${nextUser.name}!` : `Signed in as ${nextUser.name}`);
             if (isNew) {
+              trackFunnelEvent('signup');
               const c = getCountryById(prefs.country);
               fetch('/api/sync/preferences', {
                 method: 'POST',
@@ -5431,6 +5442,7 @@ export function FeedApp({
           onPantryConfirmed={(savedList) => {
             userOpenedCameraRef.current = false;
             setPantryItems(savedList);
+            trackFunnelEvent('pantry_saved', { itemCount: savedList.length });
             setFeedMode('pantry');
             setActiveBudgetLocal(null);
             setPickedBudgetMeals([]);

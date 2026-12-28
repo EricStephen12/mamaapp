@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { FeedApp } from '@/components/FeedApp';
+import { LandingHome } from '@/components/LandingHome';
 import {
   getAllCatalogMeals,
-  getGoalLabel,
   getMealsForGoal,
   GOALS,
   isGoalId,
@@ -16,10 +16,16 @@ import {
 } from '@/lib/server/geo';
 import { getSessionUser } from '@/lib/server/mamaBackend';
 import {
-  getRequestSiteOrigin,
   resolveSharedDishFromParams,
   type SharedDishParams,
 } from '@/lib/server/seo';
+import {
+  BRAND_NAME,
+  BRAND_SOCIAL_IMAGE,
+  BRAND_TAGLINE,
+  getCanonicalSiteUrl,
+  getEnAlternates,
+} from '@/lib/server/siteConfig';
 import type { GoalId, MealItem, MealPeriod } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -28,155 +34,67 @@ interface HomeSearchParams extends SharedDishParams {
   period?: string;
   q?: string;
   country?: string;
+  scan?: string;
+  landing?: string;
 }
 
-interface HomeFeedProps {
+interface HomeProps {
   searchParams: Promise<HomeSearchParams>;
 }
 
-export async function generateMetadata({ searchParams }: HomeFeedProps): Promise<Metadata> {
-  const [params, reqHeaders, photoPool] = await Promise.all([
-    searchParams,
-    headers(),
-    getDynamicFoodPhotoPool(),
-  ]);
-  const origin = getRequestSiteOrigin(reqHeaders);
-  const shared = resolveSharedDishFromParams(params, origin, photoPool);
-
-  if (shared) {
-    const title = `${shared.meal.title} (${shared.meal.time} min · ${shared.goalLabel})`;
-    const description = `Watch & cook ${shared.meal.title} in ${shared.meal.time} mins on Mama Dish (${shared.meal.tag}). Get exact ingredients, step timers, local grocery cost, and live Mama swaps.`;
-    return {
-      metadataBase: new URL(origin),
-      title,
-      description,
-      openGraph: {
-        siteName: 'Mama Dish',
-        title: `${title} — Mama Dish`,
-        description,
-        url: `${origin}/?goal=${encodeURIComponent(shared.goal)}&dish=${encodeURIComponent(
-          shared.meal.id
-        )}`,
-        type: shared.ogVideo ? 'video.other' : 'article',
-        images: [
-          {
-            url: shared.ogImage,
-            width: 1200,
-            height: 630,
-            alt: shared.meal.title,
-          },
-        ],
-        ...(shared.ogVideo
-          ? {
-              videos: [
-                {
-                  url: shared.ogVideo,
-                  secureUrl: shared.ogVideo,
-                  type: 'video/mp4',
-                  width: 720,
-                  height: 1280,
-                },
-              ],
-            }
-          : {}),
-      },
-      twitter: {
-        card: 'summary_large_image',
-        title: `${title} — Mama Dish`,
-        description,
-        images: [shared.ogImage],
-      },
-    };
-  }
-
-  if (typeof params.q === 'string' && params.q.trim()) {
-    const cleanQ = params.q.trim().slice(0, 48);
-    const title = `${cleanQ.charAt(0).toUpperCase() + cleanQ.slice(1)} Video Recipes & Quick Meal Ideas`;
-    const description = `Swipe short cooking videos and 15-minute recipes featuring ${cleanQ} on Mama Dish.`;
-    return {
-      metadataBase: new URL(origin),
-      title,
-      description,
-      openGraph: {
-        siteName: 'Mama Dish',
-        title: `${title} — Mama Dish`,
-        description,
-        url: `${origin}/?q=${encodeURIComponent(cleanQ)}`,
-        type: 'website',
-        images: [{ url: `${origin}/og-banner.png`, width: 1200, height: 630, alt: title }],
-      },
-      twitter: {
-        card: 'summary_large_image',
-        title: `${title} — Mama Dish`,
-        description,
-        images: [`${origin}/og-banner.png`],
-      },
-    };
-  }
-
-  if (isGoalId(params.goal)) {
-    const gLabel = getGoalLabel(params.goal);
-    const title = `${gLabel} Food Video Feed & Easy Recipes`;
-    const description = `Swipe short cooking videos tuned for ${gLabel} on Mama Dish. Instant 1-screen recipes, local budget tracking, and AI fridge scanner.`;
-    return {
-      metadataBase: new URL(origin),
-      title,
-      description,
-      openGraph: {
-        siteName: 'Mama Dish',
-        title: `${title} — Mama Dish`,
-        description,
-        url: `${origin}/?goal=${encodeURIComponent(params.goal)}`,
-        type: 'website',
-        images: [{ url: `${origin}/og-banner.png`, width: 1200, height: 630, alt: title }],
-      },
-      twitter: {
-        card: 'summary_large_image',
-        title: `${title} — Mama Dish`,
-        description,
-        images: [`${origin}/og-banner.png`],
-      },
-    };
-  }
-
+export async function generateMetadata(): Promise<Metadata> {
+  const origin = getCanonicalSiteUrl();
   return {
-    metadataBase: new URL(origin),
-    alternates: { canonical: `${origin}/` },
+    title: 'Mama Dish — Scan What You Have, See What You Can Cook',
+    description:
+      'Scan your kitchen ingredients, get practical meal ideas from what you already own, track your pantry, and plan the next three days. Works worldwide.',
+    alternates: getEnAlternates('/'),
     openGraph: {
-      siteName: 'Mama Dish',
-      title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+      siteName: BRAND_NAME,
+      title: `Mama Dish — ${BRAND_TAGLINE}`,
       description:
-        'Swipe food videos tuned to your goal & budget, scan your fridge or plate with AI, get instant recipes, and track your streak.',
+        'Scan your kitchen ingredients, see what you can cook with what you already have, and let Mama handle your meal plan.',
       url: `${origin}/`,
       type: 'website',
       images: [
         {
-          url: `${origin}/og-banner.png`,
+          url: BRAND_SOCIAL_IMAGE,
           width: 1200,
           height: 630,
-          alt: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+          alt: `Mama Dish — ${BRAND_TAGLINE}`,
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
-      title: 'Mama Dish — Breakfast, Lunch, Dinner decided in ten seconds.',
+      title: `Mama Dish — ${BRAND_TAGLINE}`,
       description:
-        'Swipe food videos tuned to your goal & budget, scan your fridge with AI, and cook in minutes.',
-      images: [`${origin}/og-banner.png`],
+        'Scan your kitchen ingredients, see what you can cook right now, and plan the next three days.',
+      images: [BRAND_SOCIAL_IMAGE],
     },
   };
 }
 
-export default async function HomeFeedPage({ searchParams }: HomeFeedProps) {
-  const [params, reqHeaders, user, photoPool] = await Promise.all([
-    searchParams,
+export default async function RootPage({ searchParams }: HomeProps) {
+  const [params, cookieStore] = await Promise.all([searchParams, cookies()]);
+
+  const hasAppParams = Boolean(
+    params.dish || params.goal || params.period || params.q || params.scan === '1'
+  );
+  const hasSavedPantryCookie = cookieStore.get('mama_has_pantry')?.value === '1';
+
+  // Fast, public, server-rendered landing page for search engines & first-time visitors
+  if (params.landing === '1' || (!hasAppParams && !hasSavedPantryCookie)) {
+    return <LandingHome />;
+  }
+
+  // Returning users with a saved pantry (or deep-linked app params) go straight to their feed
+  const [reqHeaders, user, photoPool] = await Promise.all([
     headers(),
     getSessionUser(),
     getDynamicFoodPhotoPool(),
   ]);
-
-  const origin = getRequestSiteOrigin(reqHeaders);
+  const origin = getCanonicalSiteUrl();
   const explicitCountry = normalizeCountryCode(params.country);
   const detectedCountry = explicitCountry || detectVisitorCountryFromHeaders(reqHeaders);
   const shared = resolveSharedDishFromParams(params, origin, photoPool);
@@ -186,7 +104,6 @@ export default async function HomeFeedPage({ searchParams }: HomeFeedProps) {
     : isGoalId(params.goal)
     ? params.goal
     : 'balanced';
-
   const period: MealPeriod = isMealPeriod(params.period) ? params.period : 'all';
   const focusQuery =
     typeof params.q === 'string' && params.q.trim() ? params.q.trim().slice(0, 48) : undefined;
@@ -239,6 +156,7 @@ export default async function HomeFeedPage({ searchParams }: HomeFeedProps) {
       initialMeals={meals}
       initialDishId={dishId}
       initialUser={user}
+      initialOpenScan={params.scan === '1'}
     />
   );
 }
