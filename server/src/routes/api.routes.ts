@@ -79,7 +79,9 @@ apiRouter.post('/user/preferences', async (req: Request, res: Response) => {
         ...(currencySymbol ? { currencySymbol } : {}),
         ...(weeklyBudget !== undefined ? { weeklyBudget: Number(weeklyBudget) } : {}),
         ...(spentThisWeek !== undefined ? { spentThisWeek: Number(spentThisWeek) } : {}),
-        ...(typeof bodyGoal === 'string' && bodyGoal.trim() ? { bodyGoal: bodyGoal.trim() } : {}),
+        ...(typeof bodyGoal === 'string' && bodyGoal.trim()
+          ? { bodyGoal: user.isPro ? bodyGoal.trim() : 'balanced' }
+          : {}),
       },
     });
 
@@ -451,7 +453,7 @@ apiRouter.patch('/kitchen/state', async (req: Request, res: Response) => {
 
     const userUpdate: Record<string, unknown> = {};
     if (typeof bodyGoal === 'string' && bodyGoal.trim()) {
-      userUpdate.bodyGoal = bodyGoal.trim();
+      userUpdate.bodyGoal = user.isPro ? bodyGoal.trim() : 'balanced';
     }
     // Security: never allow client PATCH payloads to reset scansUsed or self-grant Pro.
     if (incrementScans === true) {

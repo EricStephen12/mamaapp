@@ -502,9 +502,10 @@ export async function POST(req: NextRequest) {
     const ctx = await getActorContext();
     const persisted = await loadActorKitchenState(ctx).catch(() => null);
 
-    // Optional goal — always defaults cleanly to 'balanced'
+    // Optional goal — free plan stays on 'balanced'; Pro unlocks specialized goals
     const rawGoal = body.goal || persisted?.actor?.bodyGoal;
-    const goal: GoalId = isGoalId(rawGoal) ? rawGoal : 'balanced';
+    const requestedGoal: GoalId = isGoalId(rawGoal) ? rawGoal : 'balanced';
+    const goal: GoalId = persisted?.actor?.isPro ? requestedGoal : 'balanced';
     const goalName = getGoalLabel(goal);
 
     // Resolve dish on screen from live client payload FIRST (works for AI & budget meals too), then catalog

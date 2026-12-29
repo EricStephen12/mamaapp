@@ -19,6 +19,8 @@ import {
   preferencesStore,
   BodyGoal,
   BODY_GOAL_CONFIG,
+  FREE_GOAL_ID,
+  isProOnlyGoal,
   SUPPORTED_COUNTRIES,
   SUPPORTED_CURRENCIES,
   SupportedCountry,
@@ -100,12 +102,12 @@ const BODY_GOAL_OPTIONS: {
     | 'barbell-outline'
     | 'water-outline';
 }[] = [
+  { id: 'balanced', title: 'Daily Energy', icon: 'fitness-outline' },
   { id: 'muscle_gym', title: 'Gym Muscle', icon: 'barbell-outline' },
   { id: 'curves_glutes', title: 'Curves & Hips', icon: 'body-outline' },
   { id: 'reduce_weight', title: 'Slim & Debloat', icon: 'leaf-outline' },
   { id: 'clear_skin', title: 'Clear Skin', icon: 'water-outline' },
   { id: 'add_weight', title: 'Clean Bulk', icon: 'restaurant-outline' },
-  { id: 'balanced', title: 'Daily Energy', icon: 'fitness-outline' },
 ];
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
@@ -148,6 +150,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
   const [hiddenDishes, setHiddenDishes] = useState<string[]>(currentPass.neverShowDishes || []);
   const [isPlusActive, setIsPlusActive] = useState<boolean>(preferencesStore.isMamaPlus());
   const [showPaywall, setShowPaywall] = useState<boolean>(false);
+  const [paywallReason, setPaywallReason] = useState<string | undefined>(undefined);
   const [shakeEnabled, setShakeEnabled] = useState<boolean>(
     currentPass.shakeToRollEnabled !== false
   );
@@ -181,12 +184,18 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
           ? pass.dietaryRestrictions
           : ['none']
       );
-      setSelectedGoal(pass.bodyGoal || 'balanced');
+      const plusNow = pass.planTier === 'plus';
+      setSelectedGoal(
+        plusNow || !isProOnlyGoal(pass.bodyGoal || FREE_GOAL_ID)
+          ? pass.bodyGoal || FREE_GOAL_ID
+          : FREE_GOAL_ID
+      );
       setHiddenDishes(pass.neverShowDishes || []);
-      setIsPlusActive(pass.planTier === 'plus');
+      setIsPlusActive(plusNow);
       setShakeEnabled(pass.shakeToRollEnabled !== false);
       setNotificationsEnabled(Boolean(pass.notificationsEnabled));
       setShowPaywall(false);
+      setPaywallReason(undefined);
     }
   }, [visible, initialTab]);
 
@@ -266,7 +275,9 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
     const chosenTime =
       TIME_OPTIONS.find((t) => t.minutes === selectedTimeMinutes) || TIME_OPTIONS[0];
     const chosenFlavor = FLAVOR_OPTIONS.find((f) => f.id === selectedFlavorId);
-    const chosenGoal = BODY_GOAL_OPTIONS.find((g) => g.id === selectedGoal);
+    const chosenGoalId: BodyGoal =
+      isPlusActive || !isProOnlyGoal(selectedGoal) ? selectedGoal : FREE_GOAL_ID;
+    const chosenGoal = BODY_GOAL_OPTIONS.find((g) => g.id === chosenGoalId);
 
     const baseDiets = selectedDiets.filter((d) => d !== 'none');
     const pendingCustomDiet = customDietInput.trim();
@@ -302,8 +313,8 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
       cuisineAnchor: selectedFlavorId,
       cuisineLabel: chosenFlavor ? chosenFlavor.fullTitle : 'African & Caribbean',
       dietaryRestrictions: finalDiets,
-      bodyGoal: selectedGoal,
-      bodyGoalLabel: chosenGoal ? chosenGoal.title : 'Balanced',
+      bodyGoal: chosenGoalId,
+      bodyGoalLabel: chosenGoal ? chosenGoal.title : 'Daily Energy',
       shakeToRollEnabled: shakeEnabled,
     });
 
@@ -368,6 +379,7 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
     }
 
     // Always open our branded editorial MamaPaywallContent (connected to live Play Billing / RevenueCat packages)
+    setPaywallReason(undefined);
     setShowPaywall(true);
   };
 
@@ -394,10 +406,15 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
     >
       {showPaywall ? (
         <MamaPaywallContent
-          onClose={() => setShowPaywall(false)}
+          reasonLabel={paywallReason}
+          onClose={() => {
+            setShowPaywall(false);
+            setPaywallReason(undefined);
+          }}
           onSubscribed={() => {
             setIsPlusActive(true);
             setShowPaywall(false);
+            setPaywallReason(undefined);
           }}
         />
       ) : (
@@ -780,13 +797,25 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                     <Text style={styles.cardLabel}>GOAL</Text>
                     <View style={styles.twoColGrid}>
                       {BODY_GOAL_OPTIONS.map((goal) => {
-                        const active = selectedGoal === goal.id;
+                        const locked = !isPlusActive && isProOnlyGoal(goal.id);
+                        const active = !locked && selectedGoal === goal.id;
                         return (
                           <TouchableOpacity
                             key={goal.id}
-                            style={[styles.gridTile, active && styles.chipActive]}
+                            style={[
+                              styles.gridTile,
+                              active && styles.chipActive,
+                              locked && { opacity: 0.78 },
+                            ]}
                             onPress={() => {
                               Haptics.selectionAsync().catch(() => {});
+                              if (locked) {
+                                setPaywallReason(
+                                  `${goal.title} meal plans are part of Mama Dish Pro. Daily Energy stays free forever.`
+                                );
+                                setShowPaywall(true);
+                                return;
+                              }
                               setSelectedGoal(goal.id);
                             }}
                             activeOpacity={0.82}
@@ -797,11 +826,18 @@ export const KitchenPassModal: React.FC<KitchenPassModalProps> = ({
                               color={active ? '#FFFFFF' : colors.primary}
                             />
                             <Text
-                              style={[styles.chipText, active && styles.chipTextActive]}
+                              style={[styles.chipText, active && styles.chipTextActive, { flexShrink: 1 }]}
                               numberOfLines={1}
                             >
                               {goal.title}
                             </Text>
+                            {locked ? (
+                              <Ionicons
+                                name="lock-closed"
+                                size={12}
+                                color={colors.text.muted}
+                              />
+                            ) : null}
                           </TouchableOpacity>
                         );
                       })}

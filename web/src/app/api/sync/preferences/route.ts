@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
   }
 
   const updated = await patchActorKitchenState(ctx, {
-    bodyGoal: typeof body.bodyGoal === 'string' ? body.bodyGoal : undefined,
+    bodyGoal: typeof safeBody.bodyGoal === 'string' ? safeBody.bodyGoal : undefined,
     preferences: {
       country: typeof body.country === 'string' ? body.country : undefined,
       countryName: typeof body.countryName === 'string' ? body.countryName : undefined,

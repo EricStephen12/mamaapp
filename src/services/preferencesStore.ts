@@ -461,6 +461,12 @@ export type BodyGoal =
   | 'clear_skin'
   | 'add_weight';
 
+export const FREE_GOAL_ID: BodyGoal = 'balanced';
+
+export function isProOnlyGoal(goal: BodyGoal): boolean {
+  return goal !== FREE_GOAL_ID;
+}
+
 export const BODY_GOAL_CONFIG: Record<
   BodyGoal,
   { label: string; shortLabel: string; description: string; emphasis: string }
@@ -1103,10 +1109,12 @@ export const preferencesStore = {
   },
 
   setBodyGoal(goal: BodyGoal): UserKitchenPass {
-    const config = BODY_GOAL_CONFIG[goal];
+    const allowedGoal: BodyGoal =
+      currentKitchenPass.planTier === 'plus' || !isProOnlyGoal(goal) ? goal : FREE_GOAL_ID;
+    const config = BODY_GOAL_CONFIG[allowedGoal];
     return this.updateKitchenPass({
-      bodyGoal: goal,
-      bodyGoalLabel: config ? config.label : 'Balanced Energy',
+      bodyGoal: allowedGoal,
+      bodyGoalLabel: config ? config.label : 'Clean Daily Energy',
     });
   },
 

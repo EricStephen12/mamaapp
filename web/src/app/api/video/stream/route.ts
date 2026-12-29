@@ -29,45 +29,48 @@ export async function GET(req: NextRequest) {
 
   const range = req.headers.get('range');
 
-  // 1. Try direct fetch to TikTok CDN from edge first (avoids Render sleep/proxy bottleneck)
-  try {
-    const directHeaders: Record<string, string> = {
-      Referer: 'https://www.tiktok.com/',
-      'User-Agent':
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
-    };
-    if (range) directHeaders.Range = range;
+  // 1. Try direct fetch to TikTok CDN from edge first (avoids Render sleep/proxy bottleneck),
+  //    with 1 quick retry so a transient Range hiccup mid-watch never forces the player to drop a clip.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const directHeaders: Record<string, string> = {
+        Referer: 'https://www.tiktok.com/',
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      };
+      if (range) directHeaders.Range = range;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const direct = await fetch(target.toString(), {
-      method: 'GET',
-      headers: directHeaders,
-      signal: controller.signal,
-      cache: 'no-store',
-    }).finally(() => clearTimeout(timer));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const direct = await fetch(target.toString(), {
+        method: 'GET',
+        headers: directHeaders,
+        signal: controller.signal,
+        cache: 'no-store',
+      }).finally(() => clearTimeout(timer));
 
-    if ((direct.ok || direct.status === 206) && direct.body) {
-      return new NextResponse(direct.body, {
-        status: direct.status,
-        headers: buildCopyHeaders(direct),
-      });
+      if ((direct.ok || direct.status === 206) && direct.body) {
+        return new NextResponse(direct.body, {
+          status: direct.status,
+          headers: buildCopyHeaders(direct),
+        });
+      }
+      // Link is genuinely dead/expired: fail fast so unloaded cards move to the next clip
+      if (direct.status === 403 || direct.status === 404 || direct.status === 410) {
+        return new NextResponse(null, { status: direct.status });
+      }
+    } catch {
+      if (attempt === 0) continue;
     }
-    // Link is dead/expired: fail fast so the app jumps to the next clip instead of waiting on a proxy
-    if (direct.status === 403 || direct.status === 404 || direct.status === 410) {
-      return new NextResponse(null, { status: direct.status });
-    }
-  } catch {
-    // Fall through to Render proxy
   }
 
-  // 2. Fallback to Render backend streaming proxy (short cap so a dead proxy never stalls playback)
+  // 2. Fallback to Render backend streaming proxy
   try {
     const upstreamHeaders: Record<string, string> = {};
     if (range) upstreamHeaders.Range = range;
 
     const proxyController = new AbortController();
-    const proxyTimer = setTimeout(() => proxyController.abort(), 4000);
+    const proxyTimer = setTimeout(() => proxyController.abort(), 8000);
     const upstream = await fetch(
       `${BACKEND_URL}/api/videos/stream?url=${encodeURIComponent(target.toString())}`,
       {

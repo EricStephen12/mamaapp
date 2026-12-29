@@ -473,6 +473,12 @@ export function FeedApp({
   const fetchedVideoKeysRef = useRef<Record<string, boolean>>({});
   const autoRefreshedVideoKeysRef = useRef<Record<string, boolean>>({});
   const cachedPoolKeysRef = useRef<Record<string, boolean>>({});
+  const startedPlaybackKeysRef = useRef<Record<string, boolean>>({});
+  const sameUrlRetryKeysRef = useRef<Record<string, number>>({});
+  const liveVideosRef = useRef<Record<string, LiveVideoData[]>>({});
+  useEffect(() => {
+    liveVideosRef.current = liveVideos;
+  }, [liveVideos]);
   const videoQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pullStartRef = useRef<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -793,14 +799,23 @@ export function FeedApp({
             if (cancelled || !Array.isArray(json?.meals) || json.meals.length === 0) return;
             const freshMeals = json.meals;
             setRawMeals((prev) => {
-              // If user hasn't scrolled past card 0 (or browser timezone detected a new country), show fresh AI deck right from card 0
+              const curCard = prev[activeIndexRef.current];
+              const curKey = curCard ? `${curCard.id}::${initialGoal}` : '';
+              const curAlreadyHasVideo = Boolean(
+                curCard &&
+                  (curCard.video ||
+                    (curKey && (liveVideosRef.current[curKey]?.length || 0) > 0) ||
+                    (curKey && startedPlaybackKeysRef.current[curKey]))
+              );
+              // Only swap card 0 if user is still on card 0 AND no video has started/loaded for it yet
               if (
                 activeIndexRef.current === 0 &&
+                !curAlreadyHasVideo &&
                 (effectivePrefs.country !== initialCountry || (json.liveCount || 0) > 0)
               ) {
                 return freshMeals;
               }
-              // If user already scrolled down, preserve watched cards up to current index and place fresh AI cards right next
+              // Preserve the card the user is watching (and earlier cards); place fresh AI cards right next
               const head = prev.slice(0, activeIndexRef.current + 1);
               const headTitles = new Set(head.map((m) => m.title.toLowerCase()));
               const tail = freshMeals.filter((m) => !headTitles.has(m.title.toLowerCase()));
@@ -1209,13 +1224,19 @@ export function FeedApp({
             if (json.cached) {
               cachedPoolKeysRef.current[cacheKey] = true;
             }
-            setLiveVideos((prev) => ({
-              ...prev,
-              [cacheKey]: [
-                json.video!,
-                ...(Array.isArray(json.alternates) ? json.alternates : []),
-              ],
-            }));
+            setLiveVideos((prev) => {
+              // Never overwrite a video that's already loaded unless explicitly force-refreshed
+              if (!forceRefresh && prev[cacheKey]?.length > 0) {
+                return prev;
+              }
+              return {
+                ...prev,
+                [cacheKey]: [
+                  json.video!,
+                  ...(Array.isArray(json.alternates) ? json.alternates : []),
+                ],
+              };
+            });
             setVideoStatus((prev) => ({ ...prev, [cacheKey]: 'ready' }));
           } else {
             const reason = json?.reason || 'unavailable';
@@ -3444,36 +3465,85 @@ export function FeedApp({
                           onCanPlay={() =>
                             setBufferingIdx((prev) => ({ ...prev, [idx]: false }))
                           }
-                          onPlaying={() =>
-                            setBufferingIdx((prev) => ({ ...prev, [idx]: false }))
-                          }
-                          onError={() => {
+                          onPlaying={() => {
+                            startedPlaybackKeysRef.current[cacheKey] = true;
+                            sameUrlRetryKeysRef.current[cacheKey] = 0;
                             setBufferingIdx((prev) => ({ ...prev, [idx]: false }));
-                            setLiveVideos((prev) => {
-                              const list = prev[cacheKey];
-                              if (!list || list.length <= 1) {
-                                const copy = { ...prev };
-                                delete copy[cacheKey];
-                                // Automatically fetch fresh live clip once if cached signed URL expired (403)
-                                if (!autoRefreshedVideoKeysRef.current[cacheKey]) {
-                                  autoRefreshedVideoKeysRef.current[cacheKey] = true;
-                                  setTimeout(() => requestLiveVideo(meal, true), 50);
-                                  return copy;
-                                }
-                                setVideoStatus((s) => ({ ...s, [cacheKey]: 'failed' }));
-                                setVideoErrorReason((r) => ({
-                                  ...r,
-                                  [cacheKey]: cachedPoolKeysRef.current[cacheKey]
-                                    ? 'cache_only'
-                                    : 'unavailable',
-                                }));
-                                return copy;
+                          }}
+                          onError={(e) => {
+                            const vidEl = e.currentTarget;
+                            const hadStarted =
+                              Boolean(startedPlaybackKeysRef.current[cacheKey]) ||
+                              vidEl.currentTime > 0.25;
+
+                            // Never rip away or swap a video the user is already mid-watch on.
+                            // Quietly retry the SAME clip URL at the same timestamp on transient drops.
+                            if (hadStarted) {
+                              const retries = sameUrlRetryKeysRef.current[cacheKey] || 0;
+                              if (retries < 2) {
+                                sameUrlRetryKeysRef.current[cacheKey] = retries + 1;
+                                const resumeAt = vidEl.currentTime;
+                                setBufferingIdx((prev) => ({ ...prev, [idx]: true }));
+                                const delayMs = retries === 0 ? 450 : 1200;
+                                window.setTimeout(() => {
+                                  const el = videoRefs.current[idx];
+                                  if (!el) return;
+                                  const restore = () => {
+                                    if (resumeAt > 0 && Number.isFinite(resumeAt)) {
+                                      try {
+                                        el.currentTime = resumeAt;
+                                      } catch {}
+                                    }
+                                    if (activeIndexRef.current === idx && !isModalBlockingVideo) {
+                                      el.play().catch(() => {});
+                                    }
+                                  };
+                                  el.addEventListener('loadedmetadata', restore, { once: true });
+                                  el.load();
+                                }, delayMs);
+                              } else {
+                                setBufferingIdx((prev) => ({ ...prev, [idx]: false }));
                               }
-                              return { ...prev, [cacheKey]: list.slice(1) };
+                              return;
+                            }
+
+                            // Clip never started playing (e.g., expired signed URL on initial load):
+                            // swap to next alternate or fetch a fresh live URL once (outside state updater!).
+                            setBufferingIdx((prev) => ({ ...prev, [idx]: false }));
+                            const currentList = liveVideosRef.current[cacheKey];
+                            if (currentList && currentList.length > 1) {
+                              setLiveVideos((prev) => {
+                                const list = prev[cacheKey];
+                                if (!list || list.length <= 1) return prev;
+                                return { ...prev, [cacheKey]: list.slice(1) };
+                              });
+                              return;
+                            }
+
+                            setLiveVideos((prev) => {
+                              if (!(cacheKey in prev)) return prev;
+                              const copy = { ...prev };
+                              delete copy[cacheKey];
+                              return copy;
                             });
+                            if (!autoRefreshedVideoKeysRef.current[cacheKey]) {
+                              autoRefreshedVideoKeysRef.current[cacheKey] = true;
+                              requestLiveVideo(meal, true);
+                              return;
+                            }
+                            setVideoStatus((s) => ({ ...s, [cacheKey]: 'failed' }));
+                            setVideoErrorReason((r) => ({
+                              ...r,
+                              [cacheKey]: cachedPoolKeysRef.current[cacheKey]
+                                ? 'cache_only'
+                                : 'unavailable',
+                            }));
                           }}
                           onTimeUpdate={(e) => {
                             const v = e.currentTarget;
+                            if (v.currentTime > 0.25) {
+                              startedPlaybackKeysRef.current[cacheKey] = true;
+                            }
                             if (!v.duration || !Number.isFinite(v.duration)) return;
                             const pct = Math.min(100, (v.currentTime / v.duration) * 100);
                             setProgressMap((prev) => ({ ...prev, [idx]: pct }));

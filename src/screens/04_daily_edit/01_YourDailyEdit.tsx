@@ -34,6 +34,8 @@ import {
   UserKitchenPass,
   BodyGoal,
   BODY_GOAL_CONFIG,
+  FREE_GOAL_ID,
+  isProOnlyGoal,
   convertMealCost,
 } from '../../services/preferencesStore';
 import { KitchenPassModal, KitchenPassInitialTab } from '../../components/common/KitchenPassModal';
@@ -85,12 +87,12 @@ type Props = NativeStackScreenProps<RootStackParamList, 'YourDailyEdit'>;
 const INITIAL_WINDOW = Dimensions.get('window');
 
 const GOAL_CHIP_ORDER: BodyGoal[] = [
+  'balanced',
   'muscle_gym',
   'curves_glutes',
   'reduce_weight',
   'clear_skin',
   'add_weight',
-  'balanced',
 ];
 
 const MEAL_PERIOD_OPTIONS: {
@@ -737,10 +739,16 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     (nextGoal: BodyGoal) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => { });
       setGoalPickerOpen(false);
+      const cfg = BODY_GOAL_CONFIG[nextGoal];
+      if (kitchenPass.planTier !== 'plus' && isProOnlyGoal(nextGoal)) {
+        openPaywall(
+          `${cfg.shortLabel} meal plans are part of Mama Dish Pro. Daily Energy stays free forever.`
+        );
+        return;
+      }
       if (nextGoal === kitchenPass.bodyGoal) return;
 
       const updatedPass = preferencesStore.setBodyGoal(nextGoal);
-      const cfg = BODY_GOAL_CONFIG[nextGoal];
       const currentShown = activeMeal ? [activeMeal.title] : [];
 
       // Clear per-goal video lookup caches so each category loads its own goal-intent clips cleanly
@@ -765,10 +773,12 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     },
     [
       kitchenPass.bodyGoal,
+      kitchenPass.planTier,
       activeMeal,
       eatingMode,
       mealPeriod,
       pantryItems,
+      openPaywall,
       runHumanCategorySwitch,
     ]
   );
@@ -1318,9 +1328,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
     ]
   );
 
+  const effectiveGoal: BodyGoal =
+    kitchenPass.planTier === 'plus' || !isProOnlyGoal(kitchenPass.bodyGoal)
+      ? kitchenPass.bodyGoal
+      : FREE_GOAL_ID;
   const activeGoalCfg =
-    BODY_GOAL_CONFIG[kitchenPass.bodyGoal] || BODY_GOAL_CONFIG.balanced;
-  const goalIcon = getGoalIconName(kitchenPass.bodyGoal);
+    BODY_GOAL_CONFIG[effectiveGoal] || BODY_GOAL_CONFIG.balanced;
+  const goalIcon = getGoalIconName(effectiveGoal);
   const isAudioDucked = mamaState === 'listening' || mamaState === 'talking' || talkSheetVisible;
   const activeVidId = activeMeal ? deckVideos[activeMeal.title]?.id : undefined;
   const isActiveSaved = activeMeal
@@ -1866,11 +1880,16 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
           <View style={styles.goalChipsWrap}>
             {GOAL_CHIP_ORDER.map((gId) => {
               const cfg = BODY_GOAL_CONFIG[gId];
-              const selected = kitchenPass.bodyGoal === gId;
+              const locked = kitchenPass.planTier !== 'plus' && isProOnlyGoal(gId);
+              const selected = !locked && effectiveGoal === gId;
               return (
                 <TouchableOpacity
                   key={gId}
-                  style={[styles.goalSelectChip, selected && styles.goalSelectChipActive]}
+                  style={[
+                    styles.goalSelectChip,
+                    selected && styles.goalSelectChipActive,
+                    locked && { opacity: 0.78 },
+                  ]}
                   onPress={() => handleSelectGoal(gId)}
                 >
                   <Text
@@ -1881,6 +1900,13 @@ export const YourDailyEdit: React.FC<Props> = ({ navigation, route }) => {
                   >
                     {cfg.shortLabel}
                   </Text>
+                  {locked ? (
+                    <Ionicons
+                      name="lock-closed"
+                      size={10.5}
+                      color="rgba(248, 245, 239, 0.72)"
+                    />
+                  ) : null}
                 </TouchableOpacity>
               );
             })}
@@ -2734,6 +2760,9 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   goalSelectChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 15,

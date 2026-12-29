@@ -304,8 +304,7 @@ export async function POST(req: NextRequest) {
       scanTarget?: string;
     };
 
-    const goal = isGoalId(body.goal) ? body.goal : 'balanced';
-    const goalLabel = getGoalLabel(goal);
+    const requestedGoal = isGoalId(body.goal) ? body.goal : 'balanced';
     const target: VisionScanTarget =
       body.scanTarget === 'plate' ? 'plate' : 'ingredients';
     const hint = typeof body.textHint === 'string' ? body.textHint.trim().slice(0, 220) : '';
@@ -338,6 +337,8 @@ export async function POST(req: NextRequest) {
     const dailyIpCap = WEB_AI_CONFIG.dailyIpScanCap;
     const dailyGlobalCap = WEB_AI_CONFIG.dailyGlobalScanCap;
     const isPro = Boolean(state.actor.isPro);
+    const goal = isPro ? requestedGoal : 'balanced';
+    const goalLabel = getGoalLabel(goal);
     const ipScansUsed = getIpDailyScansUsed(ipHash);
     const globalScansUsed = getGlobalDailyScansUsed();
     const quota = evaluateScanQuota({

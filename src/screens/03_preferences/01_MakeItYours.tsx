@@ -21,12 +21,15 @@ import {
   SUPPORTED_COUNTRIES,
   BodyGoal,
   BODY_GOAL_CONFIG,
+  FREE_GOAL_ID,
+  isProOnlyGoal,
 } from '../../services/preferencesStore';
 import { pantryService } from '../../services/api/pantryService';
 import { getCurrentTimeOfDay, rollService } from '../../services/api/rollService';
 import { livingMamaService } from '../../services/livingMamaService';
 import { KitchenAtmosphere } from '../../components/signature/KitchenAtmosphere';
 import { MamaCharacter } from '../../components/common/MamaCharacter';
+import { MamaPaywallModal } from '../../components/common/MamaPaywallModal';
 import { playRevealThudHaptics } from '../../utils/mamaHaptics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'MakeItYours'>;
@@ -76,12 +79,12 @@ const GOAL_ROWS: {
   title: string;
   note: string;
 }[] = [
-  { id: 'clear_skin', title: 'Clear skin', note: 'Omega-rich fish, greens, low grease' },
-  { id: 'reduce_weight', title: 'Slim & debloat', note: 'Light, filling, high-satiety plates' },
+  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash' },
   { id: 'muscle_gym', title: 'Build muscle', note: 'High protein recovery meals' },
   { id: 'curves_glutes', title: 'Curves & hips', note: 'Protein paired with slow carbs' },
+  { id: 'reduce_weight', title: 'Slim & debloat', note: 'Light, filling, high-satiety plates' },
+  { id: 'clear_skin', title: 'Clear skin', note: 'Omega-rich fish, greens, low grease' },
   { id: 'add_weight', title: 'Clean bulk', note: 'Dense real-food calories' },
-  { id: 'balanced', title: 'Daily energy', note: 'Steady meals with zero crash' },
 ];
 
 const LOVE_ITEMS = [
@@ -109,8 +112,10 @@ const SKIP_ITEMS = [
 export const MakeItYours: React.FC<Props> = ({ navigation }) => {
   const existingPass = preferencesStore.getKitchenPass();
   const [step, setStep] = useState<1 | 2>(1);
+  const [isPro, setIsPro] = useState<boolean>(preferencesStore.isMamaPlus());
+  const [paywallReason, setPaywallReason] = useState<string | null>(null);
   const [selectedGoal, setSelectedGoal] = useState<BodyGoal>(
-    existingPass.bodyGoal || 'clear_skin'
+    preferencesStore.isMamaPlus() && existingPass.bodyGoal ? existingPass.bodyGoal : FREE_GOAL_ID
   );
   const [selectedCountryId, setSelectedCountryId] = useState<string>(() =>
     detectDefaultCountryId(existingPass.country)
@@ -162,7 +167,9 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
       hasLaunchedRef.current = true;
       playRevealThudHaptics();
 
-      const finalGoal = overrideGoal || selectedGoal;
+      const requestedGoal = overrideGoal || selectedGoal;
+      const finalGoal: BodyGoal =
+        isPro || !isProOnlyGoal(requestedGoal) ? requestedGoal : FREE_GOAL_ID;
       const goalCfg = BODY_GOAL_CONFIG[finalGoal] || BODY_GOAL_CONFIG.balanced;
       const staples = selectedStaples.length > 0 ? selectedStaples : ['Eggs', 'Chicken', 'Fish'];
 
@@ -183,11 +190,18 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
 
       navigation.replace('YourDailyEdit');
     },
-    [selectedGoal, selectedCountryId, selectedStaples, selectedDiets, navigation]
+    [selectedGoal, isPro, selectedCountryId, selectedStaples, selectedDiets, navigation]
   );
 
   const handlePickGoal = (goalId: BodyGoal) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (!isPro && isProOnlyGoal(goalId)) {
+      const label = GOAL_ROWS.find((r) => r.id === goalId)?.title || 'Goal';
+      setPaywallReason(
+        `${label} meal plans are part of Mama Dish Pro. Daily energy stays free forever.`
+      );
+      return;
+    }
     setSelectedGoal(goalId);
     transitionToStep(2);
   };
@@ -342,7 +356,8 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
             /* Tactile Printed-Menu Paper Card (warm, calm, unmistakably Mama) */
             <View style={styles.menuCard}>
               {GOAL_ROWS.map((row, idx) => {
-                const selected = row.id === selectedGoal;
+                const locked = !isPro && isProOnlyGoal(row.id);
+                const selected = !locked && row.id === selectedGoal;
                 const isLast = idx === GOAL_ROWS.length - 1;
                 return (
                   <TouchableOpacity
@@ -351,6 +366,7 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
                       styles.menuRow,
                       !isLast && styles.menuRowDivider,
                       selected && styles.menuRowSelected,
+                      locked && { opacity: 0.78 },
                     ]}
                     onPress={() => handlePickGoal(row.id)}
                     activeOpacity={0.78}
@@ -368,8 +384,8 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
                       ]}
                     >
                       <Ionicons
-                        name={selected ? 'checkmark' : 'arrow-forward'}
-                        size={15}
+                        name={locked ? 'lock-closed' : selected ? 'checkmark' : 'arrow-forward'}
+                        size={locked ? 13 : 15}
                         color={selected ? '#FFFFFF' : colors.primary}
                       />
                     </View>
@@ -439,6 +455,16 @@ export const MakeItYours: React.FC<Props> = ({ navigation }) => {
           </TouchableOpacity>
         </View>
       ) : null}
+
+      <MamaPaywallModal
+        visible={Boolean(paywallReason)}
+        reasonLabel={paywallReason || undefined}
+        onClose={() => setPaywallReason(null)}
+        onSubscribed={() => {
+          setIsPro(true);
+          setPaywallReason(null);
+        }}
+      />
     </SafeAreaView>
   );
 };
