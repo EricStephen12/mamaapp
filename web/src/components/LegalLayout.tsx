@@ -23,7 +23,8 @@ interface LegalLayoutProps {
   children: ReactNode;
 }
 
-const FOOTER_LINKS: { key: LegalDocKey; href: string; label: string }[] = [
+const FOOTER_LINKS: { key: LegalDocKey | 'pricing'; href: string; label: string }[] = [
+  { key: 'pricing', href: '/pricing', label: 'Pricing' },
   { key: 'terms', href: '/terms', label: 'Terms of Service' },
   { key: 'privacy', href: '/privacy', label: 'Privacy Policy' },
   { key: 'refund', href: '/refund', label: 'Refund Policy' },

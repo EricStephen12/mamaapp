@@ -14,6 +14,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${origin}/cuisines`, lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
     { url: `${origin}/cook`, lastModified: now, changeFrequency: 'weekly', priority: 0.85 },
     { url: `${origin}/about`, lastModified: now, changeFrequency: 'monthly', priority: 0.6 },
+    { url: `${origin}/pricing`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
     { url: `${origin}/contact`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
     { url: `${origin}/privacy`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
     { url: `${origin}/terms`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
