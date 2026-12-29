@@ -44,6 +44,14 @@ export interface AdminAnalyticsPayload {
     estMonthlyVariableAiUsd: number;
     rapidApiMonthlyUsd: number;
     estNetMonthlyUsd: number;
+    actualRevenue?: {
+      todayUsd: number;
+      weekUsd: number;
+      monthUsd: number;
+      yearUsd: number;
+      lifetimeUsd: number;
+      completedPayments: number;
+    };
   };
   users: {
     totalRegistered: number;

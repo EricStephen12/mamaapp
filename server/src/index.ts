@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { AI_CONFIG } from './config/aiConfig.js';
 import { apiRouter } from './routes/api.routes.js';
 import { adminRouter } from './routes/admin.routes.js';
+import { paddleInternalRouter } from './routes/paddle.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { mamaRouter } from './routes/mama.routes.js';
 import { requireAuthOrGuest } from './middleware/auth.middleware.js';
@@ -84,6 +85,9 @@ app.use('/api/auth', authRouter);
 
 // ─── Admin Founder Analytics Routes (protected by MAMA_ADMIN_KEY / MAMA_ADMIN_EMAIL) ─
 app.use('/api/admin', adminRouter);
+
+// ─── Internal Paddle Billing Webhook Sync (authenticated via X-Mama-Admin-Key) ─
+app.use('/api/internal/paddle', paddleInternalRouter);
 
 // ─── Public Privacy-Safe Funnel Event Endpoint (no cookies, no IPs, no PII) ───
 const ALLOWED_FUNNEL_EVENTS = new Set([

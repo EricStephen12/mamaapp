@@ -54,6 +54,38 @@ export async function ensureKitchenPersistenceSchema(): Promise<void> {
       await prisma.$executeRawUnsafe(
         `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isPro" BOOLEAN NOT NULL DEFAULT false;`
       );
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "paddleCustomerId" TEXT;`
+      );
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "paddleSubscriptionId" TEXT;`
+      );
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "proPlan" TEXT;`
+      );
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "proExpiresAt" TIMESTAMP(3);`
+      );
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "PaymentEvent" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "userId" TEXT REFERENCES "User"("id") ON DELETE SET NULL,
+          "email" TEXT,
+          "provider" TEXT NOT NULL DEFAULT 'paddle',
+          "plan" TEXT,
+          "amountMinor" INTEGER NOT NULL DEFAULT 0,
+          "amountUsd" DOUBLE PRECISION NOT NULL DEFAULT 0,
+          "currency" TEXT NOT NULL DEFAULT 'USD',
+          "status" TEXT NOT NULL DEFAULT 'completed',
+          "dateKey" TEXT NOT NULL,
+          "paddleCustomerId" TEXT,
+          "paddleSubscriptionId" TEXT,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "PaymentEvent_dateKey_idx" ON "PaymentEvent"("dateKey");`
+      );
 
       await prisma.$executeRawUnsafe(
         `ALTER TABLE "PantryItem" ADD COLUMN IF NOT EXISTS "unit" TEXT;`

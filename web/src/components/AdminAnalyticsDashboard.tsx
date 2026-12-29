@@ -738,17 +738,42 @@ export function AdminAnalyticsDashboard({
 
             <div className={styles.kpiCard}>
               <div className={styles.kpiHeader}>
-                <span className={styles.kpiLabel}>Est. Monthly Revenue</span>
+                <span className={styles.kpiLabel}>
+                  {(rev?.actualRevenue?.completedPayments ?? 0) > 0
+                    ? 'Verified Revenue (Paddle)'
+                    : 'Est. Monthly Revenue'}
+                </span>
                 <span className={styles.kpiIconBadge}>
                   <DollarSign size={16} />
                 </span>
               </div>
               <div className={styles.kpiBodyRow}>
-                <div className={styles.kpiValue}>${(rev?.estMrrUsd ?? 0).toFixed(2)}</div>
+                <div className={styles.kpiValue}>
+                  $
+                  {(
+                    (rev?.actualRevenue?.completedPayments ?? 0) > 0
+                      ? range === 'daily'
+                        ? rev?.actualRevenue?.todayUsd ?? 0
+                        : range === 'weekly'
+                        ? rev?.actualRevenue?.weekUsd ?? 0
+                        : range === 'yearly'
+                        ? rev?.actualRevenue?.yearUsd ?? 0
+                        : range === 'lifetime'
+                        ? rev?.actualRevenue?.lifetimeUsd ?? 0
+                        : rev?.actualRevenue?.monthUsd ?? 0
+                      : rev?.estMrrUsd ?? 0
+                  ).toFixed(2)}
+                </div>
                 <MiniSparkline values={sparkPaywall} color="#C8923B" />
               </div>
               <div className={styles.kpiFoot}>
-                <span>~₦{(rev?.estMrrNgn ?? 0).toLocaleString()}/mo</span>
+                <span>
+                  {(rev?.actualRevenue?.completedPayments ?? 0) > 0
+                    ? `${rev?.actualRevenue?.completedPayments} paid · Est. MRR $${(
+                        rev?.estMrrUsd ?? 0
+                      ).toFixed(2)}`
+                    : `~₦${(rev?.estMrrNgn ?? 0).toLocaleString()}/mo`}
+                </span>
                 <span className={styles.deltaPill}>{totalPro} Pro active</span>
               </div>
             </div>

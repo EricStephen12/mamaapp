@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, MessageCircle, ScanLine, Sparkles, X } from 'lucide-react';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { getCountryById } from '@/lib/countries';
+import { loadPaddle, PADDLE_CONFIG, setPaddleEventCallback } from '@/lib/paddleConfig';
 import type { SessionUser } from '@/lib/types';
 import { MamaMascot } from './MamaMascot';
 import styles from './MamaPaywallModal.module.css';
@@ -13,29 +14,29 @@ interface MamaPaywallModalProps {
   countryId: string;
   user: SessionUser | null;
   reasonLabel?: string;
+  initialPlan?: 'monthly' | 'yearly';
   onClose: () => void;
   onRequireAuth: () => void;
+  onCheckoutCompleted?: () => void;
   onOpenGetApp?: () => void;
 }
 
 /**
- * 1-for-1 Web replica of mobile `src/components/common/MamaPaywallModal.tsx`:
- * - Full-bleed steaming kitchen hero banner (`paywall-hero.jpg`) fading into `#F8F5EF`
- * - Floating dark-glass Close & Sign-in/Restore buttons pinned above the banner
- * - Straddling circular Mama mascot avatar stage with olive `PRO` badge
- * - Grouped white editorial perks card with olive icon tiles & hairline dividers
- * - Clean vertical radio selector (`Monthly Pass · POPULAR` / `Yearly Pass · SAVE 17%`)
- * - Sticky bottom CTA matching mobile spacing & button geometry
+ * Mama Dish Pro paywall wired directly to Paddle Billing v2 overlay checkout.
  */
 export function MamaPaywallModal({
   countryId,
   user,
   reasonLabel,
+  initialPlan = 'monthly',
   onClose,
   onRequireAuth,
-  onOpenGetApp,
+  onCheckoutCompleted,
 }: MamaPaywallModalProps) {
-  const [plan, setPlan] = useState<'monthly' | 'yearly'>('monthly');
+  const [plan, setPlan] = useState<'monthly' | 'yearly'>(initialPlan);
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checkoutDone, setCheckoutDone] = useState(false);
   const country = getCountryById(countryId);
 
   const monthlyPrice = country.proMonthly.includes('/')
@@ -45,10 +46,69 @@ export function MamaPaywallModal({
     ? country.proYearly
     : `${country.proYearly}/yr`;
 
-  const ctaLabel =
-    plan === 'monthly'
-      ? `Unlock Mama Pro (${monthlyPrice})`
-      : `Unlock Yearly (${yearlyPrice})`;
+  const ctaLabel = busy
+    ? 'Opening secure checkout...'
+    : checkoutDone
+    ? 'Activating Mama Pro...'
+    : plan === 'monthly'
+    ? `Unlock Mama Pro (${monthlyPrice})`
+    : `Unlock Yearly (${yearlyPrice})`;
+
+  useEffect(() => {
+    setPaddleEventCallback((ev) => {
+      if (ev?.name === 'checkout.completed') {
+        setCheckoutDone(true);
+        setBusy(false);
+        setErrorMsg(null);
+        onCheckoutCompleted?.();
+      } else if (ev?.name === 'checkout.closed') {
+        setBusy(false);
+      } else if (ev?.name === 'checkout.error') {
+        setBusy(false);
+        setErrorMsg('Checkout could not start yet. Please try again in a moment.');
+      }
+    });
+    return () => {
+      setPaddleEventCallback(null);
+    };
+  }, [onCheckoutCompleted]);
+
+  async function handleCheckout() {
+    trackFunnelEvent('paywall_cta_clicked');
+    if (!user) {
+      onClose();
+      onRequireAuth();
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const paddle = await loadPaddle();
+      const priceId = plan === 'yearly' ? PADDLE_CONFIG.prices.yearly : PADDLE_CONFIG.prices.monthly;
+      paddle.Checkout.open({
+        items: [{ priceId, quantity: 1 }],
+        customer: user.email ? { email: user.email } : undefined,
+        customData: {
+          ...(user.id ? { userId: user.id } : {}),
+          ...(user.email ? { email: user.email } : {}),
+          plan,
+        },
+        settings: {
+          displayMode: 'overlay',
+          theme: 'light',
+          successUrl: `${window.location.origin}/?upgraded=1`,
+        },
+      });
+    } catch (err) {
+      setBusy(false);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not open checkout. Please try again.'
+      );
+    }
+  }
 
   return (
     <div className={styles.overlay} onClick={onClose} role="dialog" aria-modal="true" aria-label="Mama Dish Pro">
@@ -80,8 +140,8 @@ export function MamaPaywallModal({
               type="button"
               className={styles.glassPillBtn}
               onClick={() => {
+                onCheckoutCompleted?.();
                 onClose();
-                onOpenGetApp?.();
               }}
             >
               Restore
@@ -91,7 +151,6 @@ export function MamaPaywallModal({
 
         {/* Scrollable Editorial Body */}
         <div className={styles.scrollArea}>
-          {/* Full-Bleed Kitchen Hero Banner fading into Warm Cream */}
           <div className={styles.heroBanner}>
             <img
               src="/assets/paywall-hero.jpg"
@@ -102,7 +161,6 @@ export function MamaPaywallModal({
           </div>
 
           <div className={styles.bodyPadding}>
-            {/* Avatar Stage Straddling the Banner */}
             <div className={styles.heroSection}>
               <div className={styles.avatarStage}>
                 <MamaMascot size={86} pose="happy" />
@@ -116,7 +174,6 @@ export function MamaPaywallModal({
               </p>
             </div>
 
-            {/* Clean Editorial Perks Card */}
             <div className={styles.perksCard}>
               <div className={styles.perkRow}>
                 <div className={styles.perkIconWrap}>
@@ -171,7 +228,6 @@ export function MamaPaywallModal({
               </div>
             </div>
 
-            {/* Radio Plan Selector */}
             <div className={styles.sectionHeader}>CHOOSE YOUR PASS</div>
 
             <button
@@ -224,6 +280,24 @@ export function MamaPaywallModal({
               <span className={styles.planPrice}>{yearlyPrice}</span>
             </button>
 
+            {errorMsg && (
+              <p
+                role="alert"
+                style={{
+                  margin: '10px 0 4px',
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                }}
+              >
+                {errorMsg}
+              </p>
+            )}
+
             <p className={styles.legalNote}>
               Auto-renews until canceled. Web orders are processed by Paddle.com; mobile orders by Google Play or App Store. Cancel anytime.
             </p>
@@ -243,33 +317,16 @@ export function MamaPaywallModal({
           </div>
         </div>
 
-        {/* Sticky Bottom CTA Bar */}
         <div className={styles.bottomBar}>
-          {!user ? (
-            <button
-              type="button"
-              className={styles.ctaButton}
-              onClick={() => {
-                trackFunnelEvent('paywall_cta_clicked');
-                onClose();
-                onRequireAuth();
-              }}
-            >
-              {ctaLabel}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={styles.ctaButton}
-              onClick={() => {
-                trackFunnelEvent('paywall_cta_clicked');
-                onClose();
-                onOpenGetApp?.();
-              }}
-            >
-              {ctaLabel}
-            </button>
-          )}
+          <button
+            type="button"
+            className={styles.ctaButton}
+            disabled={busy || checkoutDone}
+            onClick={() => void handleCheckout()}
+            style={busy || checkoutDone ? { opacity: 0.72, cursor: 'wait' } : undefined}
+          >
+            {ctaLabel}
+          </button>
 
           <button type="button" className={styles.continueFreeBtn} onClick={onClose}>
             {user ? `Continue free · ${user.email}` : 'Continue with free plan'}

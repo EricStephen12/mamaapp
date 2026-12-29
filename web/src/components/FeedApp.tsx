@@ -429,6 +429,7 @@ export function FeedApp({
     afterPct: number;
   } | null>(null);
   const [paywallReason, setPaywallReason] = useState<string | null>(null);
+  const [paywallPlan, setPaywallPlan] = useState<'monthly' | 'yearly'>('monthly');
   const [ateConfirm, setAteConfirm] = useState<AteConfirmationState | null>(null);
   const [quantityEditorCtx, setQuantityEditorCtx] = useState<{
     dishTitle: string;
@@ -754,6 +755,19 @@ export function FeedApp({
       }
 
       setHydrated(true);
+
+      // Handle /pricing upgrade deep-links (`/?upgrade=monthly|yearly`) and post-checkout confirmation (`/?upgraded=1`)
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        const upg = sp.get('upgrade');
+        if (upg === 'monthly' || upg === 'yearly') {
+          setPaywallPlan(upg);
+          setPaywallReason('');
+          trackFunnelEvent('paywall_viewed');
+        } else if (sp.get('upgraded') === '1') {
+          showToast('Payment received — unlocking Mama Pro...');
+        }
+      } catch {}
 
       // Default to the visitor's CURRENT location (IP) unless they picked a country themselves
       if (!hasExplicitCountry) {
@@ -5774,9 +5788,28 @@ export function FeedApp({
         <MamaPaywallModal
           countryId={prefs.country}
           user={user}
+          initialPlan={paywallPlan}
           reasonLabel={paywallReason || undefined}
           onClose={() => setPaywallReason(null)}
           onRequireAuth={() => setAuthModalStep('signup')}
+          onCheckoutCompleted={() => {
+            showToast('Payment received — activating Mama Pro...');
+            const poll = (attempt: number) => {
+              fetch('/api/sync/state', { cache: 'no-store' })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d: { actor?: { isPro?: boolean } } | null) => {
+                  if (d?.actor?.isPro) {
+                    setPrefs((prev) => ({ ...prev, isPro: true }));
+                    setPaywallReason(null);
+                    showToast('Welcome to Mama Dish Pro!');
+                  } else if (attempt < 6) {
+                    window.setTimeout(() => poll(attempt + 1), 1500);
+                  }
+                })
+                .catch(() => {});
+            };
+            poll(0);
+          }}
           onOpenGetApp={() => setGetAppOpen(true)}
         />
       )}

@@ -605,6 +605,33 @@ adminRouter.get('/analytics', async (req: Request, res: Response) => {
 
     const orderedTimelineKeys = Array.from(timelineMap.keys()).sort();
 
+    const actualRevenueRow = await prisma
+      .$queryRawUnsafe<
+        Array<{
+          today_usd: number | null;
+          week_usd: number | null;
+          month_usd: number | null;
+          year_usd: number | null;
+          lifetime_usd: number | null;
+          txn_count: bigint | number;
+        }>
+      >(
+        `SELECT
+           COALESCE(SUM("amountUsd") FILTER (WHERE "dateKey" = $1), 0) AS today_usd,
+           COALESCE(SUM("amountUsd") FILTER (WHERE "dateKey" >= $2), 0) AS week_usd,
+           COALESCE(SUM("amountUsd") FILTER (WHERE "dateKey" >= $3), 0) AS month_usd,
+           COALESCE(SUM("amountUsd") FILTER (WHERE "dateKey" >= $4), 0) AS year_usd,
+           COALESCE(SUM("amountUsd"), 0) AS lifetime_usd,
+           COUNT(*) FILTER (WHERE "status" = 'completed') AS txn_count
+         FROM "PaymentEvent";`,
+        todayKey,
+        weekMinKey,
+        monthMinKey,
+        yearMinKey
+      )
+      .catch(() => []);
+    const revRow = actualRevenueRow[0];
+
     res.json({
       ok: true,
       storageSource: 'postgres',
@@ -623,6 +650,14 @@ adminRouter.get('/analytics', async (req: Request, res: Response) => {
         estMonthlyVariableAiUsd,
         rapidApiMonthlyUsd,
         estNetMonthlyUsd,
+        actualRevenue: {
+          todayUsd: Number((Number(revRow?.today_usd) || 0).toFixed(2)),
+          weekUsd: Number((Number(revRow?.week_usd) || 0).toFixed(2)),
+          monthUsd: Number((Number(revRow?.month_usd) || 0).toFixed(2)),
+          yearUsd: Number((Number(revRow?.year_usd) || 0).toFixed(2)),
+          lifetimeUsd: Number((Number(revRow?.lifetime_usd) || 0).toFixed(2)),
+          completedPayments: Number(revRow?.txn_count) || 0,
+        },
       },
       users: {
         totalRegistered: Number(u?.total_registered) || 0,
