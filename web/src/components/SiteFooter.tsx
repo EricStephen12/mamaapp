@@ -19,6 +19,7 @@ export function SiteFooter() {
           <Link href="/contact">Contact</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
+          <Link href="/refund">Refunds</Link>
           {contactEmail && <a href={`mailto:${contactEmail}`}>{contactEmail}</a>}
         </div>
       </div>

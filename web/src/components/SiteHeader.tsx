@@ -3,7 +3,7 @@ import { ScanLine } from 'lucide-react';
 import { BRAND_NAME } from '@/lib/server/siteConfig';
 
 interface SiteHeaderProps {
-  active?: 'home' | 'explore' | 'ingredients' | 'meal-time' | 'budget' | 'cuisines' | 'cook' | 'about' | 'contact' | 'privacy' | 'terms' | 'delete';
+  active?: 'home' | 'explore' | 'ingredients' | 'meal-time' | 'budget' | 'cuisines' | 'cook' | 'about' | 'contact' | 'privacy' | 'terms' | 'refund' | 'delete';
 }
 
 export function SiteHeader({ active }: SiteHeaderProps) {

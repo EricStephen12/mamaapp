@@ -1,10 +1,10 @@
 import 'server-only';
 
 /**
- * Single source of truth for canonical domain, brand identity, and public contact gating.
- * Never exposes support@mamadish.pro until NEXT_PUBLIC_CONTACT_EMAIL is explicitly set.
+ * Single source of truth for canonical domain, brand identity, and public support email.
  */
 export const CANONICAL_SITE_URL = 'https://mamadish.pro';
+export const DEFAULT_CONTACT_EMAIL = 'support@mamadish.pro';
 
 export function getCanonicalSiteUrl(): string {
   const raw = (process.env.NEXT_PUBLIC_SITE_URL || '').trim();
@@ -15,12 +15,12 @@ export function getCanonicalSiteUrl(): string {
 }
 
 /**
- * Gated contact email — stays empty/hidden until your support inbox is confirmed working.
+ * Public support email (defaults to support@mamadish.pro; override via NEXT_PUBLIC_CONTACT_EMAIL).
  */
-export function getPublicContactEmail(): string | null {
+export function getPublicContactEmail(): string {
   const raw = (process.env.NEXT_PUBLIC_CONTACT_EMAIL || '').trim();
-  if (!raw || !raw.includes('@')) return null;
-  return raw;
+  if (raw && raw.includes('@')) return raw;
+  return DEFAULT_CONTACT_EMAIL;
 }
 
 /**

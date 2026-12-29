@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ScanLine } from 'lucide-react';
-import { SiteFooter } from '@/components/SiteFooter';
-import { SiteHeader } from '@/components/SiteHeader';
-import { BRAND_TAGLINE, getEnAlternates, TEAM_NAME } from '@/lib/server/siteConfig';
+import { LegalLayout, type LegalSection } from '@/components/LegalLayout';
+import {
+  BRAND_NAME,
+  BRAND_TAGLINE,
+  getEnAlternates,
+  TEAM_NAME,
+} from '@/lib/server/siteConfig';
 
 export const metadata: Metadata = {
   title: 'About Mama Dish',
@@ -12,59 +15,41 @@ export const metadata: Metadata = {
   alternates: getEnAlternates('/about'),
 };
 
+const SECTIONS: LegalSection[] = [
+  { id: 'mission', title: '1. What we do' },
+  { id: 'global', title: '2. Built for every kitchen' },
+  { id: 'pricing', title: '3. Free and Pro plans' },
+  { id: 'transparency', title: '4. Transparency' },
+];
+
 export default function AboutPage() {
   return (
-    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
-      <SiteHeader active="about" />
+    <LegalLayout
+      active="about"
+      title={`About ${BRAND_NAME}`}
+      lastUpdated="December 29, 2026"
+      intro={`${BRAND_TAGLINE} ${BRAND_NAME} is built by the ${TEAM_NAME} to remove daily food decision fatigue using what is already in your kitchen.`}
+      sections={SECTIONS}
+    >
+      <h2 id="mission">1. What we do</h2>
+      <p>
+        Open the camera, scan what you have in your fridge, pantry, or basket, and {BRAND_NAME} matches real cooking videos and simple meal ideas to your ingredients, time, and budget in seconds.
+      </p>
 
-      <main className="doc-main" style={{ maxWidth: 760, paddingTop: 36, paddingBottom: 64 }}>
-        <div className="doc-about-head">
-          <img
-            src="/assets/mama-mascot.svg"
-            alt="Mama Dish logo"
-            width={56}
-            height={56}
-            className="doc-mascot"
-          />
-          <p className="doc-eyebrow">Built by the {TEAM_NAME}</p>
-          <h1 className="doc-h1">{BRAND_TAGLINE}</h1>
-          <p className="doc-lead">
-            Mama Dish is built by the {TEAM_NAME} for everyday kitchens around the world. Our goal is practical: cut down daily food decision fatigue by starting with the ingredients you already own, supporting local budgets and currencies, and keeping planning simple.
-          </p>
-          <div className="doc-actions">
-            <Link href="/feed?scan=1" className="doc-btn-primary" style={{ gap: 7 }}>
-              <ScanLine size={16} />
-              <span>Scan your kitchen</span>
-            </Link>
-            <Link href="/contact" className="doc-btn-ghost">
-              Contact us
-            </Link>
-          </div>
-        </div>
+      <h2 id="global">2. Built for every kitchen</h2>
+      <p>
+        {BRAND_NAME} supports local currencies, editable market prices, and everyday dishes from African, Caribbean, Asian, European, Middle Eastern, and Americas kitchens worldwide.
+      </p>
 
-        <hr className="doc-hr" />
+      <h2 id="pricing">3. Free and Pro plans</h2>
+      <p>
+        The meal video feed, Daily Energy goal, smart shopping list, and starter kitchen scans are free. Optional <strong>{BRAND_NAME} Pro</strong> unlocks unlimited scans, all specialized wellness goals, full Ask Mama coaching, and 90-day calendar history. Web orders are processed by <strong>Paddle.com</strong>, our Merchant of Record.
+      </p>
 
-        <div className="doc-list-grid">
-          <div>
-            <h2>Start with what you have</h2>
-            <p>Scan or enter your ingredients, edit quantities anytime, and keep one shared pantry across the app.</p>
-          </div>
-          <div>
-            <h2>Global, not one-country</h2>
-            <p>Supports local currencies and everyday food pairings from West African, Caribbean, Asian, European, Middle Eastern, and Americas kitchens.</p>
-          </div>
-          <div>
-            <h2>Draft guides &amp; transparency</h2>
-            <p>Our 20 public cooking guides are currently marked as drafts awaiting kitchen review by the {TEAM_NAME}. We do not publish fake ratings or invented reviews.</p>
-          </div>
-          <div>
-            <h2>General food information</h2>
-            <p>Mama Dish provides everyday cooking suggestions and pantry organization, not medical or nutritional diagnosis.</p>
-          </div>
-        </div>
-      </main>
-
-      <SiteFooter />
-    </div>
+      <h2 id="transparency">4. Transparency</h2>
+      <p>
+        Public cooking guides marked as drafts are still under kitchen review by the {TEAM_NAME}. We do not publish fake ratings or invented reviews, and {BRAND_NAME} provides general cooking ideas — not medical or clinical advice. For billing, refunds, or support, see our <Link href="/refund">Refund Policy</Link> or <Link href="/contact">Contact page</Link>.
+      </p>
+    </LegalLayout>
   );
 }

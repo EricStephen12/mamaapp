@@ -17,6 +17,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${origin}/contact`, lastModified: now, changeFrequency: 'monthly', priority: 0.5 },
     { url: `${origin}/privacy`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
     { url: `${origin}/terms`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
+    { url: `${origin}/refund`, lastModified: now, changeFrequency: 'monthly', priority: 0.3 },
   ];
 
   // 20 focused, interlinked cooking guides (draft-marked until owner reviews)

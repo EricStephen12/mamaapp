@@ -1,60 +1,78 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { SiteFooter } from '@/components/SiteFooter';
-import { SiteHeader } from '@/components/SiteHeader';
+import { LegalLayout, type LegalSection } from '@/components/LegalLayout';
 import {
+  BRAND_NAME,
   getEnAlternates,
   getPublicContactEmail,
   TEAM_NAME,
 } from '@/lib/server/siteConfig';
 
 export const metadata: Metadata = {
-  title: 'Contact Mama Dish',
+  title: 'Contact & Support',
   description:
-    'How to reach the Mama Dish team for support, feedback, corrections, and privacy requests.',
+    'Contact the Mama Dish team for product support, billing and refund help via Paddle, recipe corrections, or privacy requests.',
   alternates: getEnAlternates('/contact'),
 };
+
+const SECTIONS: LegalSection[] = [
+  { id: 'support', title: '1. Product & Account Support' },
+  { id: 'billing', title: '2. Billing & Refunds (Paddle)' },
+  { id: 'deletion', title: '3. Account & Data Deletion' },
+  { id: 'legal-links', title: '4. Legal Documents' },
+];
 
 export default function ContactPage() {
   const contactEmail = getPublicContactEmail();
 
   return (
-    <div className="doc-shell" style={{ background: '#FAF7F2', color: '#242820' }}>
-      <SiteHeader active="contact" />
-
-      <main className="doc-main" style={{ maxWidth: 720, paddingTop: 36, paddingBottom: 64 }}>
-        <p className="doc-eyebrow">Support &amp; feedback</p>
-        <h1 className="doc-h1">Contact the {TEAM_NAME}</h1>
-        <p className="doc-lead">
-          Questions about the app, ingredient prices, a draft recipe correction, or privacy requests? Here is how to reach us.
+    <LegalLayout
+      active="contact"
+      title="Contact & Support"
+      effectiveDate="December 29, 2026"
+      lastUpdated="December 29, 2026"
+      intro="Need help with your account, a web subscription, ingredient pricing, or a privacy request? Choose the right channel below for the fastest response."
+      sections={SECTIONS}
+    >
+      <h2 id="support">1. Product &amp; Account Support</h2>
+      {contactEmail ? (
+        <p>
+          Email the {TEAM_NAME} at <a href={`mailto:${contactEmail}`}>{contactEmail}</a> for product help, account questions, content corrections, or privacy inquiries.
         </p>
+      ) : (
+        <p>
+          Our direct support inbox is being connected. Please use the self-service links below for billing, refunds, and account deletion while our public email is being finalized.
+        </p>
+      )}
 
-        <article className="doc-prose">
-          <h2>Email support</h2>
-          {contactEmail ? (
-            <p>
-              Write to us at <a href={`mailto:${contactEmail}`}>{contactEmail}</a> for general support, recipe corrections, or privacy requests.
-            </p>
-          ) : (
-            <p>
-              Our public support email is being finalized and will be listed here once live. During early testing, please send feedback directly to the {TEAM_NAME} member who shared the preview link with you.
-            </p>
-          )}
+      <h2 id="billing">2. Billing &amp; Refunds (Paddle)</h2>
+      <p>
+        Web orders for {BRAND_NAME} Pro are handled by our Merchant of Record,{' '}
+        <strong>Paddle.com</strong>. To download an invoice, update your payment method, cancel a subscription, or request a refund, visit{' '}
+        <a href="https://paddle.net" target="_blank" rel="noopener noreferrer">
+          paddle.net
+        </a>{' '}
+        or read our <Link href="/refund">Refund &amp; Cancellation Policy</Link>.
+      </p>
 
-          <h2>Account &amp; data deletion</h2>
-          <p>
-            If you created an account and want your synced data removed, you can use the{' '}
-            <Link href="/delete-account">Account Deletion page</Link> anytime.
-          </p>
+      <h2 id="deletion">3. Account &amp; Data Deletion</h2>
+      <p>
+        You can permanently erase your account and all synced kitchen data anytime using the{' '}
+        <Link href="/delete-account">Account Deletion page</Link>.
+      </p>
 
-          <h2>Corrections &amp; media rights</h2>
-          <p>
-            Every cooking guide on Mama Dish is clearly labeled while in draft. If you spot an unclear measurement or cooking step, let us know and we will update it.
-          </p>
-        </article>
-      </main>
-
-      <SiteFooter />
-    </div>
+      <h2 id="legal-links">4. Legal Documents</h2>
+      <ul>
+        <li>
+          <Link href="/terms">Terms of Service</Link>
+        </li>
+        <li>
+          <Link href="/privacy">Privacy Policy</Link>
+        </li>
+        <li>
+          <Link href="/refund">Refund &amp; Cancellation Policy</Link>
+        </li>
+      </ul>
+    </LegalLayout>
   );
 }

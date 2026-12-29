@@ -216,7 +216,7 @@ export function MamaPaywallModal({
                 <span className={styles.planTitleRow}>
                   <span className={styles.planTitle}>Yearly Pass</span>
                   <span className={`${styles.pillTag} ${styles.pillTagHighlight}`}>
-                    SAVE 17%
+                    SAVE 58%
                   </span>
                 </span>
                 <span className={styles.planSub}>Best value billed annually</span>
@@ -225,15 +225,19 @@ export function MamaPaywallModal({
             </button>
 
             <p className={styles.legalNote}>
-              Auto-renews unless canceled at least 24 hours before renewal in Google Play or App Store subscriptions.
+              Auto-renews until canceled. Web orders are processed by Paddle.com; mobile orders by Google Play or App Store. Cancel anytime.
             </p>
             <div className={styles.legalLinksRow}>
               <Link href="/terms" className={styles.legalLink}>
-                Terms of Service
+                Terms
               </Link>
               <span className={styles.legalDot}>·</span>
               <Link href="/privacy" className={styles.legalLink}>
-                Privacy Policy
+                Privacy
+              </Link>
+              <span className={styles.legalDot}>·</span>
+              <Link href="/refund" className={styles.legalLink}>
+                Refunds
               </Link>
             </div>
           </div>
