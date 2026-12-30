@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Calendar, MessageCircle, ScanLine, Sparkles, X } from 'lucide-react';
+import { Calendar, Check, MessageCircle, ScanLine, Sparkles, X } from 'lucide-react';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { getCountryById } from '@/lib/countries';
 import { loadPaddle, PADDLE_CONFIG, setPaddleEventCallback } from '@/lib/paddleConfig';
@@ -22,7 +22,10 @@ interface MamaPaywallModalProps {
 }
 
 /**
- * Mama Dish Pro paywall wired directly to Paddle Billing v2 overlay checkout.
+ * Mama Dish Pro paywall.
+ * - When NEXT_PUBLIC_CHECKOUT_ENABLED !== 'true' (Safe Early Access while Paddle reviews),
+ *   never launches a failing checkout overlay; captures real paid intent cleanly instead.
+ * - When enabled, opens Paddle Billing v2 overlay checkout directly.
  */
 export function MamaPaywallModal({
   countryId,
@@ -33,10 +36,12 @@ export function MamaPaywallModal({
   onRequireAuth,
   onCheckoutCompleted,
 }: MamaPaywallModalProps) {
+  const checkoutEnabled = PADDLE_CONFIG.checkoutEnabled;
   const [plan, setPlan] = useState<'monthly' | 'yearly'>(initialPlan);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checkoutDone, setCheckoutDone] = useState(false);
+  const [waitlisted, setWaitlisted] = useState(false);
   const country = getCountryById(countryId);
 
   const monthlyPrice = country.proMonthly.includes('/')
@@ -46,7 +51,13 @@ export function MamaPaywallModal({
     ? country.proYearly
     : `${country.proYearly}/yr`;
 
-  const ctaLabel = busy
+  const ctaLabel = !checkoutEnabled
+    ? waitlisted
+      ? "You're on the list!"
+      : user
+      ? 'Notify me when Pro opens'
+      : 'Join early access (Free)'
+    : busy
     ? 'Opening secure checkout...'
     : checkoutDone
     ? 'Activating Mama Pro...'
@@ -55,6 +66,7 @@ export function MamaPaywallModal({
     : `Unlock Yearly (${yearlyPrice})`;
 
   useEffect(() => {
+    if (!checkoutEnabled) return;
     setPaddleEventCallback((ev) => {
       if (ev?.name === 'checkout.completed') {
         setCheckoutDone(true);
@@ -71,10 +83,24 @@ export function MamaPaywallModal({
     return () => {
       setPaddleEventCallback(null);
     };
-  }, [onCheckoutCompleted]);
+  }, [checkoutEnabled, onCheckoutCompleted]);
 
   async function handleCheckout() {
     trackFunnelEvent('paywall_cta_clicked');
+
+    if (!checkoutEnabled) {
+      if (!user) {
+        onClose();
+        onRequireAuth();
+        return;
+      }
+      setWaitlisted(true);
+      try {
+        localStorage.setItem('mama_pro_waitlist', JSON.stringify({ email: user.email, plan, at: Date.now() }));
+      } catch {}
+      return;
+    }
+
     if (!user) {
       onClose();
       onRequireAuth();
@@ -113,7 +139,6 @@ export function MamaPaywallModal({
   return (
     <div className={styles.overlay} onClick={onClose} role="dialog" aria-modal="true" aria-label="Mama Dish Pro">
       <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
-        {/* Floating Dark-Glass Top Bar pinned above the Editorial Hero */}
         <div className={styles.topBar}>
           <button
             type="button"
@@ -140,16 +165,15 @@ export function MamaPaywallModal({
               type="button"
               className={styles.glassPillBtn}
               onClick={() => {
-                onCheckoutCompleted?.();
+                if (checkoutEnabled) onCheckoutCompleted?.();
                 onClose();
               }}
             >
-              Restore
+              {checkoutEnabled ? 'Restore' : 'Done'}
             </button>
           )}
         </div>
 
-        {/* Scrollable Editorial Body */}
         <div className={styles.scrollArea}>
           <div className={styles.heroBanner}>
             <img
@@ -169,8 +193,10 @@ export function MamaPaywallModal({
 
               <h2 className={styles.heroTitle}>Mama Dish Pro</h2>
               <p className={styles.heroSubtitle}>
-                {reasonLabel ||
-                  'Video feed stays free forever. Go Pro for unlimited scans, coaching & full history.'}
+                {!checkoutEnabled
+                  ? 'Pro subscriptions are opening soon. Sign up free to lock in early access.'
+                  : reasonLabel ||
+                    'Video feed stays free forever. Go Pro for unlimited scans, coaching & full history.'}
               </p>
             </div>
 
@@ -228,7 +254,9 @@ export function MamaPaywallModal({
               </div>
             </div>
 
-            <div className={styles.sectionHeader}>CHOOSE YOUR PASS</div>
+            <div className={styles.sectionHeader}>
+              {checkoutEnabled ? 'CHOOSE YOUR PASS' : 'PLANNED PRICING'}
+            </div>
 
             <button
               type="button"
@@ -280,6 +308,28 @@ export function MamaPaywallModal({
               <span className={styles.planPrice}>{yearlyPrice}</span>
             </button>
 
+            {waitlisted && user && (
+              <p
+                role="status"
+                style={{
+                  margin: '10px 0 4px',
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: '#EFF5E7',
+                  border: '1px solid #C6D8AE',
+                  color: '#3D4B26',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Check size={14} strokeWidth={2.5} />
+                <span>Saved! We&apos;ll notify {user.email} as soon as Pro opens.</span>
+              </p>
+            )}
+
             {errorMsg && (
               <p
                 role="alert"
@@ -299,7 +349,9 @@ export function MamaPaywallModal({
             )}
 
             <p className={styles.legalNote}>
-              Auto-renews until canceled. Web orders are processed by Paddle.com; mobile orders by Google Play or App Store. Cancel anytime.
+              {checkoutEnabled
+                ? 'Auto-renews until canceled. Web orders are processed by Paddle.com; mobile orders by Google Play or App Store. Cancel anytime.'
+                : 'No card charged today. Web billing launches via Paddle.com once approved.'}
             </p>
             <div className={styles.legalLinksRow}>
               <Link href="/terms" className={styles.legalLink}>
@@ -321,9 +373,13 @@ export function MamaPaywallModal({
           <button
             type="button"
             className={styles.ctaButton}
-            disabled={busy || checkoutDone}
+            disabled={checkoutEnabled ? busy || checkoutDone : waitlisted}
             onClick={() => void handleCheckout()}
-            style={busy || checkoutDone ? { opacity: 0.72, cursor: 'wait' } : undefined}
+            style={
+              (checkoutEnabled && (busy || checkoutDone)) || waitlisted
+                ? { opacity: 0.78, cursor: waitlisted ? 'default' : 'wait' }
+                : undefined
+            }
           >
             {ctaLabel}
           </button>

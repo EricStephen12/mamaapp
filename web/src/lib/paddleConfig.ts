@@ -4,6 +4,15 @@
  * Server-side secrets (PADDLE_WEBHOOK_SECRET, PADDLE_API_KEY) MUST stay server-only.
  */
 export const PADDLE_CONFIG = {
+  /**
+   * Safety switch while Paddle account review is pending.
+   * Keep unset / false until approved so visitors never hit a broken checkout error.
+   * Set NEXT_PUBLIC_CHECKOUT_ENABLED=true in Cloudflare Workers build env (and redeploy) to go live.
+   */
+  get checkoutEnabled(): boolean {
+    const raw = (process.env.NEXT_PUBLIC_CHECKOUT_ENABLED || '').trim().toLowerCase();
+    return raw === 'true' || raw === '1';
+  },
   get clientToken(): string {
     return (
       process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN || 'live_dcf2b9865edd8f2f8b621b6522c'
